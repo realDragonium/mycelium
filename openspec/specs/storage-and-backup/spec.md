@@ -51,11 +51,15 @@ The system SHALL record the substrate schema version in `mycelium.db`'s `user_ve
 - **THEN** no migration runs
 
 ### Requirement: Upgrade floor
-The system MUST refuse to start on, and to export, a substrate below schema version 32, the version release v0.8.4 leaves behind, including one from before schema versions were recorded. The refusal MUST come before any database in the data directory is created or changed, from a read-only look at the substrate, and SHALL say to start the instance once on v0.8.4 and then upgrade. Every `mycelium` command that opens the instance SHALL print that message and exit with status 1.
+The system MUST refuse to start on, and to export, a substrate below schema version 32, the version release v0.8.4 leaves behind, including one from before schema versions were recorded. The refusal MUST come before any database in the data directory is created or changed, from a read-only look at the substrate and at the tables of the auth and drafts databases, which commit their own upgrades, and SHALL say to start the instance once on v0.8.4 and then upgrade. Every `mycelium` command that opens the instance SHALL print that message and exit with status 1.
 
 #### Scenario: Instance last run on an older release
 - **WHEN** a substrate at schema version 27 starts on the current build
 - **THEN** startup fails with "This Mycelium database is at schema version 27; this build upgrades one from v0.8.4 (schema version 32) or newer", and no database is changed
+
+#### Scenario: Auth or drafts database the floor release did not finish
+- **WHEN** a substrate at schema version 32 sits beside a `mycelium-auth.db` or `mycelium-drafts.db` in which a table lacks a column v0.8.4 leaves, or still has a column v0.8.4 drops
+- **THEN** startup fails naming that file and saying to start the instance once on v0.8.4 until it is ready, and no database is changed
 
 #### Scenario: Unversioned database holding tables
 - **WHEN** a `mycelium.db` at `user_version` 0 that already holds tables starts on the current build
