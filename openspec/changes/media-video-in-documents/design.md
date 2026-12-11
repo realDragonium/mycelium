@@ -18,7 +18,7 @@ Guessing from the URL was rejected: the content route's URL has no extension.
 
 ### Published Markdown links a recording instead of embedding it
 
-A Markdown image whose target is an MP4 shows as broken wherever the Markdown is rendered. A plain link `[alt](<stem>-media/<id>-v<n>.mp4)` works everywhere, and a site built from the published Markdown can turn it into a player if it wants. An inline `<video>` element was rejected because Markdown renderers commonly strip it; whether GitHub's own view does is to be confirmed (task 3.3) but does not change this decision.
+A Markdown image whose target is an MP4 shows as broken wherever the Markdown is rendered. A plain link `[alt](<stem>-media/<id>-v<n>.mp4)` works everywhere, and a site built from the published Markdown can turn it into a player if it wants. An inline `<video>` element was rejected because Markdown renderers commonly strip it; whether GitHub's own view does is to be confirmed (task 3.2) but does not change this decision.
 
 ## Risks
 

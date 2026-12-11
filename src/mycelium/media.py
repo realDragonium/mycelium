@@ -766,13 +766,13 @@ def published_files(
 
 
 def is_recording(content_type: str) -> bool:
-    return content_type.startswith("video/")
+    return media_formats.EXTENSIONS.get(content_type) in media_formats.VIDEO
 
 
 def recordings(body: str) -> set[str]:
     """The media a document body places that are recordings."""
     wanted = referenced(body)
-    if not wanted:
+    if not wanted or not media_store.is_configured():
         return set()
     return {
         str(row["id"])

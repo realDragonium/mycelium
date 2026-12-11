@@ -26,6 +26,7 @@ from urllib.parse import quote, urlsplit
 import httpx
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from .. import media_formats
 from .destinations import (
     Delivery,
     DeliveryDocument,
@@ -55,8 +56,10 @@ JsonValue: TypeAlias = (
 JsonObject: TypeAlias = dict[str, JsonValue]
 JsonList: TypeAlias = list[JsonValue]
 _MEDIA_LINK_RE = re.compile(r"\]\(media:(med_[0-9a-f]{12})\)")
-_IMAGE_LINK_RE = re.compile(r"!(\[[^\]\n]*\]\(([^)\n]+)\))")
-_RECORDINGS = frozenset({"mp4", "webm"})
+# The `!` of an image whose target is a media reference.
+_MEDIA_IMAGE_MARK_RE = re.compile(
+    r"!(?=\[(?:[^\]\n]|\](?!\())*\]\(media:(med_[0-9a-f]{12})\))"
+)
 
 
 class _Response(BaseModel):
@@ -258,18 +261,15 @@ def _with_media_files(
     if not document.media:
         return document, []
     names = {item.id: _media_name(path, item) for item in document.media}
+    recordings = {
+        item.id for item in document.media if item.extension in media_formats.VIDEO
+    }
+    body = _MEDIA_IMAGE_MARK_RE.sub(
+        lambda match: "" if match.group(1) in recordings else "!", document.body
+    )
     body = _MEDIA_LINK_RE.sub(
         lambda match: (
             f"]({names[match.group(1)]})" if match.group(1) in names else match.group(0)
-        ),
-        document.body,
-    )
-    recordings = {
-        names[item.id] for item in document.media if item.extension in _RECORDINGS
-    }
-    body = _IMAGE_LINK_RE.sub(
-        lambda match: (
-            match.group(1) if match.group(2) in recordings else match.group(0)
         ),
         body,
     )
