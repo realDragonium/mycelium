@@ -93,9 +93,6 @@ def submit_draft(draft_id: str | None = None) -> dict[str, Any]:
 
     Returns the submitted draft's id and final op count.
     """
-    from .. import auth as _auth
-    from .. import drafts_store
-
     principal = _auth.current_principal.get()
 
     if draft_id is None:
@@ -117,8 +114,6 @@ def submit_draft(draft_id: str | None = None) -> dict[str, Any]:
 
 def submit(draft_id: str, principal: AuthPrincipal | None) -> None:
     """Submit `principal`'s open draft, or any open draft for a curator."""
-    from .. import drafts_store
-
     row = drafts_store.get_draft(_drafts_db(), draft_id)
     if row is None:
         raise LookupError(f"draft '{draft_id}' not found")
@@ -132,7 +127,7 @@ def submit(draft_id: str, principal: AuthPrincipal | None) -> None:
 
 
 def _submit_for_review(draft_id: str) -> None:
-    from .. import draft_review_runs, drafts_store
+    from .. import draft_review_runs
 
     with store.transaction(_drafts_db()):
         drafts_store.set_submitted(_drafts_db(), draft_id)
@@ -143,7 +138,7 @@ def _auto_submit(draft_id: str) -> bool:
     """Submit a model-produced draft while internal review is on, so it reaches
     the reviewer instead of waiting for someone to submit it. With review off
     the draft stays open for a person to curate."""
-    from .. import draft_review_runs, draft_review_settings, drafts_store
+    from .. import draft_review_runs, draft_review_settings
 
     try:
         if draft_review_runs.mode() == "off":
@@ -181,8 +176,6 @@ def set_draft_review_evidence(
     Supply source excerpts, change descriptions, or concrete supporting facts,
     up to 30000 characters. URLs alone do not provide their contents.
     """
-    from .. import drafts_store
-
     principal = _identified_principal()
     if len(evidence) > 30000:
         raise ValueError("review evidence exceeds 30000 characters")
@@ -190,8 +183,6 @@ def set_draft_review_evidence(
     with store.transaction(conn):
         row = _require_mutable_draft(draft_id)
         if row["created_by"] != principal.id:
-            from .. import auth as _auth
-
             raise _auth.RoleRequired(
                 "only the draft creator can supply review evidence"
             )
@@ -256,9 +247,6 @@ def list_my_drafts() -> list[dict[str, Any]]:
     Useful for an agent to inspect what it queued in earlier sessions
     or check on the review state of submitted work.
     """
-    from .. import auth as _auth
-    from .. import drafts_store
-
     principal = _auth.current_principal.get()
     creator = principal.id if principal is not None else None
     rows = drafts_store.list_drafts_by_creator(_drafts_db(), creator)
@@ -301,9 +289,6 @@ def list_drafts(
     rejecting a draft. Drafters (whose writes get redirected into their own
     draft) do not pass, so they can't enumerate other people's drafts.
     """
-    from .. import auth as _auth
-    from .. import drafts_store
-
     # The role gate is the decorator's (`real_role=True`, so a drafter does
     # not clear it). What remains here is the identity requirement: the
     # review queue spans every creator, so an anonymous caller has no
@@ -343,8 +328,6 @@ def get_draft(draft_id: str) -> dict[str, Any]:
     rejected, reopened or asked about the draft, with their reason and
     evidence.
     """
-    from .. import drafts_store
-
     conn = _drafts_db()
     row, ops = drafts_store.get_draft_snapshot(conn, draft_id)
     if row is None:
@@ -371,8 +354,6 @@ class DraftMutationReceipt(TypedDict):
 
 
 def _identified_principal() -> AuthPrincipal:
-    from .. import auth as _auth
-
     principal = _auth.current_principal.get()
     if principal is None:
         raise _auth.RoleRequired("draft source operations require an identified caller")
@@ -380,8 +361,6 @@ def _identified_principal() -> AuthPrincipal:
 
 
 def _require_mutable_draft(draft_id: str) -> sqlite3.Row:
-    from .. import drafts_store
-
     row = drafts_store.get_draft(_drafts_db(), draft_id)
     if row is None:
         raise ValueError(f"draft '{draft_id}' not found")
@@ -402,15 +381,11 @@ def attach_draft_source(
     expected_revision: int | None = None,
 ) -> dict[str, JsonValue]:
     """Attach complete PR and workflow evidence to the caller's draft."""
-    from .. import drafts_store
-
     principal = _identified_principal()
     conn = _drafts_db()
     with store.transaction(conn):
         row = _require_mutable_draft(draft_id)
         if row["created_by"] != principal.id:
-            from .. import auth as _auth
-
             raise _auth.RoleRequired(
                 "draft source evidence may only be set by its creator"
             )
@@ -430,8 +405,6 @@ def attach_draft_source(
 @tool(role="drafter")
 def find_my_draft_by_source(source: DraftSourceInput) -> dict[str, JsonValue]:
     """Locate the caller's draft from its complete PR workflow identity."""
-    from .. import drafts_store
-
     principal = _identified_principal()
     row = drafts_store.find_draft_by_source(_drafts_db(), principal.id, source)
     if row is None:
@@ -447,8 +420,6 @@ def revise_draft_operation(
     expected_revision: int | None = None,
 ) -> DraftMutationReceipt:
     """Replace one operation payload using its stable reference."""
-    from .. import drafts_store
-
     conn = _drafts_db()
     with store.transaction(conn):
         _require_mutable_draft(draft_id)
@@ -471,8 +442,6 @@ def strike_draft_operation(
     expected_revision: int | None = None,
 ) -> DraftMutationReceipt:
     """Remove one operation using its stable reference."""
-    from .. import drafts_store
-
     conn = _drafts_db()
     with store.transaction(conn):
         _require_mutable_draft(draft_id)
@@ -498,8 +467,6 @@ def discard_draft_op(
     sequence numbers (no renumbering) so any external references to a
     `(draft_id, seq)` pair stay stable.
     """
-    from .. import drafts_store
-
     row = drafts_store.get_draft(_drafts_db(), draft_id)
     if row is None:
         raise ValueError(f"draft '{draft_id}' not found")
@@ -528,16 +495,11 @@ def withdraw_draft(draft_id: str) -> dict[str, Any]:
     """Withdraw an open or submitted draft, as Withdraw does on the Drafts
     screen: nothing in it is applied and its review stops. Only the draft's
     creator, or a real writer or admin, may withdraw it."""
-    from .. import auth as _auth
-
     withdraw(draft_id, _auth.current_principal.get())
     return {"ok": True}
 
 
 def withdraw(draft_id: str, principal: AuthPrincipal | None) -> None:
-    from .. import auth as _auth
-    from .. import drafts_store
-
     conn = _drafts_db()
     row = drafts_store.get_draft(conn, draft_id)
     if row is None:
@@ -578,8 +540,6 @@ def answer_draft_review(
     writers and admins only. An agent answering from the product's code
     with evidence uses the curation queue's `question` items instead.
     Returns the new review run."""
-    from .. import auth as _auth
-
     return answer_review(
         draft_id, run_id, answer, _auth.current_principal.get() or _auth.LOCAL_ADMIN
     )

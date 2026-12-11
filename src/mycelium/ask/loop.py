@@ -115,7 +115,7 @@ def run_ask(
     )
 
     if config.trace_log_path:
-        from .trace import write_record
+        from ..agentloop import write_record
 
         write_record(config.trace_log_path, result.trace)
     return result
@@ -202,7 +202,7 @@ def _execute(
         trace.notes.append(f"run ended: {outcome}")
         record = _build_trace(ctx, outcome)
         if config.trace_log_path:
-            from .trace import write_record
+            from ..agentloop import write_record
 
             write_record(config.trace_log_path, record)
         raise

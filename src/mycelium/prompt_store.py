@@ -331,7 +331,10 @@ def _append(
             name,
         ),
     )
-    return conn.execute("SELECT * FROM prompt_texts WHERE id = ?", (row_id,)).fetchone()
+    row: sqlite3.Row = conn.execute(
+        "SELECT * FROM prompt_texts WHERE id = ?", (row_id,)
+    ).fetchone()
+    return row
 
 
 def save(
@@ -443,7 +446,7 @@ def list_current(
     return list(conn.execute(sql + " ORDER BY type, name", params).fetchall())
 
 
-def serialize(row: sqlite3.Row) -> dict:
+def serialize(row: sqlite3.Row) -> dict[str, object]:
     return {
         "id": row["id"],
         "type": row["type"],
@@ -456,7 +459,7 @@ def serialize(row: sqlite3.Row) -> dict:
     }
 
 
-def serialize_summary(row: sqlite3.Row) -> dict:
+def serialize_summary(row: sqlite3.Row) -> dict[str, object]:
     """Listing shape: everything but the body. Steering texts run to
     kilobytes, and a caller listing them wants to know what exists."""
     return {
