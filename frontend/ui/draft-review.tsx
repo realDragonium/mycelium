@@ -160,12 +160,13 @@ function CorrectionLine({ c }: { c: Correction }) {
 
 /* ============================ operations ============================ */
 type Category = 'statements' | 'entities' | 'names' | 'links';
-function categoryOf(op: DraftOp): Category {
+function categoryOf(op: DraftOp): Category | null {
   const k = op.kind;
   if (['upsert_statement', 'upsert_statements', 'patch_statement', 'replace_text', 'merge_statements', 'delete_statement'].includes(k)) return 'statements';
   if (['upsert_entity', 'delete_entity', 'merge_entities'].includes(k)) return 'entities';
   if (['upsert_name', 'alias_suggestion', 'rename_name', 'move_name', 'delete_name'].includes(k)) return 'names';
-  return 'links';
+  if (['add_links', 'remove_links', 'add_entity_links', 'remove_entity_links'].includes(k)) return 'links';
+  return null;
 }
 
 function routeFor(id: string): Route | null {
@@ -564,7 +565,7 @@ export function DraftReview({ id }: { id: string }) {
   const active = isActive(draft);
   const pendingAliases = ops.some(op => op.kind === 'alias_suggestion' && op.payload.status === 'pending');
   const counts: Record<'all' | Category, number> = { all: ops.length, statements: 0, entities: 0, names: 0, links: 0 };
-  ops.forEach(o => { counts[categoryOf(o)]++; });
+  ops.forEach(o => { const category = categoryOf(o); if (category) counts[category]++; });
   const shown = ops.filter(o => filter === 'all' || categoryOf(o) === filter);
   const canRunReview = draft.status === 'submitted' && !!settings?.can_review && settings.mode !== 'off' && !running;
   const source = draft.source;
