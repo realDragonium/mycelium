@@ -6,6 +6,7 @@ import pytest
 
 from mycelium import auth, docs_store, drafts_store, server
 from mycelium.ask.substrate import InProcessSubstrate
+from mycelium.server.registry import gate_of
 
 
 def _conn(tmp_path) -> sqlite3.Connection:
@@ -1155,11 +1156,7 @@ def test_migrating_an_already_rekeyed_database_is_a_no_op(tmp_path):
 
 
 def test_documentation_tools_are_registered_with_reader_role():
-    """The registered wrappers carry the role that callers actually enforce.
-
-    Reading it there matters: `auth.required_role_for` answers "reader" for any
-    list/get name, even one nobody registered, so it cannot witness registration.
-    """
+    """The registered wrappers carry the role that callers actually enforce."""
     tool_names = {
         "list_documentation_runs",
         "get_documentation_run",
@@ -1332,9 +1329,9 @@ def test_a_refused_draft_is_gated_exactly_where_its_source_material_is():
     `get_statements` would protect nothing: the same caller can read every
     statement the draft was built from, and every document that passed review.
     """
-    required = auth.required_role_for("get_documentation_run")
-    assert required == auth.required_role_for("get_statements")
-    assert required == auth.required_role_for("get_generated_document")
+    required = gate_of(server.get_documentation_run).role
+    assert required == gate_of(server.get_statements).role
+    assert required == gate_of(server.get_generated_document).role
 
     assert auth.principal_satisfies(
         auth.Principal(id="t", name="t", role="reader", type="human"), required

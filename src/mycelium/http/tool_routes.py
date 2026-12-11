@@ -23,8 +23,9 @@ from typing import Any
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, create_model
 
-from .. import auth, request_timing, server, tracing
+from .. import request_timing, server, tracing
 from ..request_timing import TimedRoute
+from ..server.registry import Gate, gate_of
 from .access import _enforce_role
 
 router = APIRouter(route_class=TimedRoute)
@@ -39,12 +40,10 @@ def _model_name_for(func_name: str) -> str:
 
 
 def _make_post_handler(
-    func: Callable[..., Any], BodyModel: type[BaseModel], required_role: str
+    func: Callable[..., Any], BodyModel: type[BaseModel], gate: Gate
 ) -> Callable[..., Any]:
     def handler(body: BaseModel, request: Request) -> object:
-        _enforce_role(
-            request, required_role, getattr(func, "_mycelium_real_role", False)
-        )
+        _enforce_role(request, gate.role, gate.real_role)
         return func(**body.model_dump())
 
     handler.__name__ = func.__name__
@@ -89,16 +88,14 @@ def _offload(func: Callable[..., Any], kwargs: dict[str, Any]) -> Awaitable[Any]
 
 
 def _make_offloaded_post_handler(
-    func: Callable[..., Any], BodyModel: type[BaseModel], required_role: str
+    func: Callable[..., Any], BodyModel: type[BaseModel], gate: Gate
 ) -> Callable[..., Any]:
     """For bounded tools that aren't streamed. A plain sync handler would take a
     worker thread and hold it while waiting on the bound; this waits on the
     limiter first and only then occupies a thread."""
 
     async def handler(body: BaseModel, request: Request) -> object:
-        _enforce_role(
-            request, required_role, getattr(func, "_mycelium_real_role", False)
-        )
+        _enforce_role(request, gate.role, gate.real_role)
         return await _offload(func, body.model_dump())
 
     handler.__name__ = func.__name__
@@ -108,12 +105,10 @@ def _make_offloaded_post_handler(
 
 
 def _make_streaming_post_handler(
-    func: Callable[..., Any], BodyModel: type[BaseModel], required_role: str
+    func: Callable[..., Any], BodyModel: type[BaseModel], gate: Gate
 ) -> Callable[..., Any]:
     async def handler(body: BaseModel, request: Request) -> object:
-        _enforce_role(
-            request, required_role, getattr(func, "_mycelium_real_role", False)
-        )
+        _enforce_role(request, gate.role, gate.real_role)
         from ..ask.transport import respond
 
         return await respond(
@@ -139,12 +134,10 @@ _TRACED_TOOLS = {"search_statements", "grep_statements"}
 
 
 def _make_traced_post_handler(
-    func: Callable[..., Any], BodyModel: type[BaseModel], required_role: str
+    func: Callable[..., Any], BodyModel: type[BaseModel], gate: Gate
 ) -> Callable[..., Any]:
     def handler(body: BaseModel, request: Request) -> object:
-        _enforce_role(
-            request, required_role, getattr(func, "_mycelium_real_role", False)
-        )
+        _enforce_role(request, gate.role, gate.real_role)
         kwargs = body.model_dump()
         if not tracing.tracing_enabled():
             return func(**kwargs)  # tracing off: zero overhead on the hot path
@@ -172,13 +165,9 @@ def _make_traced_post_handler(
     return handler
 
 
-def _make_get_handler(
-    func: Callable[..., Any], required_role: str
-) -> Callable[..., Any]:
+def _make_get_handler(func: Callable[..., Any], gate: Gate) -> Callable[..., Any]:
     def handler(request: Request) -> object:
-        _enforce_role(
-            request, required_role, getattr(func, "_mycelium_real_role", False)
-        )
+        _enforce_role(request, gate.role, gate.real_role)
         return func()
 
     handler.__name__ = func.__name__
@@ -191,19 +180,13 @@ def _register(func: Callable[..., Any]) -> None:
     sig = inspect.signature(func)
     hints = inspect.get_annotations(func, eval_str=True)
     path = _path_for(func.__name__)
-    # Honor an explicit per-tool override stamped by `server.tool(role=...)`,
-    # otherwise fall back to prefix-derivation. Keeps the REST mirror's
-    # role gate aligned with the MCP `tools/list` filter — both look at
-    # the same attribute.
-    required = getattr(func, "_mycelium_required_role", None) or auth.required_role_for(
-        func.__name__
-    )
+    gate = gate_of(func)
 
     # GET only for reads: a browser sends GET with the session cookie from
     # any site that links or embeds the URL.
-    readable = required == "reader"
+    readable = gate.role == "reader"
     if readable and not sig.parameters:
-        router.get(path, name=func.__name__)(_make_get_handler(func, required))
+        router.get(path, name=func.__name__)(_make_get_handler(func, gate))
         return
 
     if (
@@ -212,7 +195,7 @@ def _register(func: Callable[..., Any]) -> None:
         and "draft_id" in sig.parameters
         and sig.parameters["draft_id"].default is None
     ):
-        router.get(path, name=func.__name__)(_make_get_handler(func, required))
+        router.get(path, name=func.__name__)(_make_get_handler(func, gate))
 
     fields: dict[str, tuple[Any, Any]] = {}
     for name, param in sig.parameters.items():
@@ -231,7 +214,7 @@ def _register(func: Callable[..., Any]) -> None:
         make = _make_traced_post_handler
     else:
         make = _make_post_handler
-    router.post(path, name=func.__name__)(make(func, BodyModel, required))
+    router.post(path, name=func.__name__)(make(func, BodyModel, gate))
 
 
 for _func in server.TOOLS:

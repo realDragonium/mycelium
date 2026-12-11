@@ -106,8 +106,8 @@ def test_draft_redirection_is_declared_by_the_decorator() -> None:
     def list_widgets() -> None: ...
 
     with pytest.raises(TypeError, match="draftable_tool"):
-        server.tool(upsert_widget)
+        server.tool(role="writer")(upsert_widget)
     with pytest.raises(TypeError, match="@tool"):
-        server.registry.draftable_tool(list_widgets)
+        server.registry.draftable_tool(role="reader")(list_widgets)
     assert "upsert_widget" not in _registered()
     assert "list_widgets" not in _registered()

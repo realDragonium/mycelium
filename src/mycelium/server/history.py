@@ -68,7 +68,7 @@ def _history_target_id(
     return "|".join(str(p) for p in parts)
 
 
-@tool
+@tool(role="reader")
 def get_history(
     limit: int = 50,
     offset: int = 0,
