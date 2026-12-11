@@ -379,6 +379,35 @@ def test_media_bytes_that_do_not_match_their_hash_refuse_the_restore(tmp_path):
     assert not (tmp_path / "dst" / "mycelium.db").exists()
 
 
+def test_a_refused_forced_restore_leaves_the_target_media_database_as_it_was(
+    tmp_path,
+):
+    src = tmp_path / "src"
+    src.mkdir()
+    _seed_substrate(src)
+    key = _seed_media(src)
+    archive = tmp_path / "snap.tar.gz"
+    backup.export_substrate(src, archive)
+    _rewrite_archive(
+        archive,
+        lambda staging: (staging / "media" / key.media_id / key.sha256).write_bytes(
+            b"other bytes"
+        ),
+    )
+    dst = tmp_path / "dst"
+    dst.mkdir()
+    _seed_substrate(dst)
+    _seed_media(dst)
+    for name in ("mycelium.db", media_store.DB_NAME):
+        _leave_wal_mode(dst / name)
+    before = {path.name: path.read_bytes() for path in dst.glob("*.db*")}
+
+    with pytest.raises(ValueError, match="do not match"):
+        backup.import_substrate(archive, dst, force=True)
+
+    assert {path.name: path.read_bytes() for path in dst.glob("*.db*")} == before
+
+
 def test_bytes_that_no_longer_match_their_hash_are_left_out_of_the_archive(
     tmp_path, caplog
 ):
@@ -1300,6 +1329,12 @@ def test_export_refuses_a_substrate_below_the_floor(tmp_path):
     assert {path.name: path.read_bytes() for path in src.iterdir()} == before
 
 
+def _leave_wal_mode(path: Path) -> None:
+    """So that reading the database leaves no file beside it."""
+    with closing(sqlite3.connect(path)) as conn:
+        conn.execute("PRAGMA journal_mode = DELETE")
+
+
 def _hand_built_archive(path: Path, records: list[object]) -> Path:
     work = path.parent / f"{path.name}.work"
     work.mkdir()
@@ -1336,8 +1371,14 @@ _STATEMENT = {"_kind": "statement", "id": "stm_a", "kind": "event", "text": "A."
         ],
         [{"_kind": "statement", "id": "stm_a", "text": "No kind."}],
         [_STATEMENT, []],
+        [_STATEMENT | {"_kind": ["statement"]}],
     ],
-    ids=["unexpected_column", "missing_required_value", "not_an_object"],
+    ids=[
+        "unexpected_column",
+        "missing_required_value",
+        "not_an_object",
+        "kind_not_a_name",
+    ],
 )
 @pytest.mark.parametrize("force", [False, True])
 def test_import_refuses_substrate_data_it_cannot_load_before_touching_the_target(
@@ -1348,6 +1389,7 @@ def test_import_refuses_substrate_data_it_cannot_load_before_touching_the_target
     dst.mkdir()
     if force:
         _seed_substrate(dst)
+        _leave_wal_mode(dst / "mycelium.db")
     before = {path.name: path.read_bytes() for path in dst.iterdir()}
 
     with pytest.raises(backup.ArchiveRefused) as refusal:

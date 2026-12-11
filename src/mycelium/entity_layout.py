@@ -415,6 +415,9 @@ def main(argv: list[str] | None = None) -> None:
     if not args.db.exists():
         raise SystemExit(f"DB not found: {args.db}")
 
+    from . import databases
+
+    databases.require_openable(args.db.parent)
     print(f"loading graph from {args.db} …")
     entities, edges = load_graph(args.db)
     n = len(entities)

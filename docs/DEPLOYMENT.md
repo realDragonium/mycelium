@@ -452,9 +452,10 @@ it and exits with status 1. The check only reads `mycelium.db`. A `mycelium.db`
 at `user_version` 0 that already holds tables is from before versions were
 recorded and is refused the same way.
 
-A data directory that holds other databases but no `mycelium.db`, or an empty
-one, is refused as well: that is a restore that lost its substrate, and
-starting on it would create an empty knowledge base beside the old data.
+A data directory that holds other databases but no `mycelium.db`, or one
+without tables, is refused as well: that is a restore that lost its
+substrate, and starting on it would create an empty knowledge base beside the
+old data.
 Restore `mycelium.db` with the other files, or move those files away to start
 a new instance.
 
@@ -708,12 +709,15 @@ below 32) is refused, before the target is touched, with a message that names
 the way through: import it with v0.8.4 into an empty data dir, export again
 with that build, and import the new archive with the current build.
 
-The manifest records the build that exported, not the database it read. So
-import also loads the archive's knowledge into a scratch database first, and
-refuses, again before the target is touched, when a record does not fit this
-build's schema. That happens with an archive v0.8.4 exported from an instance
-that never finished starting on it: start that instance once on v0.8.4 until
-it is ready, then export again.
+An archive must come from an instance that reached ready on v0.8.4 or newer.
+The manifest records the build that exported, not the database it read, so
+an archive v0.8.4 exported from an instance that never finished starting on
+it says 32 and can still hold data in an older shape. Import builds the
+restored knowledge beside the target first and refuses, again before the
+target is touched, when a record does not fit this build's schema. That
+catches some older shapes, not all of them: one whose records still fit is
+imported as it is. If in doubt, start the source instance once on v0.8.4
+until it is ready, then export again.
 
 1. Stop writes so nothing is lost between export and switch-over, then
    export:

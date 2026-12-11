@@ -70,11 +70,15 @@ The system MUST refuse to start on, and to export, a substrate below schema vers
 - **THEN** the command prints the refusal, exits with status 1 and writes nothing
 
 ### Requirement: Substrate missing beside other databases
-The system MUST refuse to start on a data directory that holds other instance databases but no `mycelium.db`, or an empty one, without changing it, and SHALL say to restore the substrate or move the other files away. A new substrate SHALL receive its version before any other database is written, so a first start that was interrupted is retried as a new instance.
+The system MUST refuse to start on a data directory that holds other instance databases but no `mycelium.db`, or one without tables, without changing it, and SHALL say to restore the substrate or move the other files away. A new substrate SHALL receive its first tables and its version in one transaction, before any other database is written, so an interrupted first start is retried as a new instance.
 
 #### Scenario: Restore without the substrate
 - **WHEN** a data directory holding `mycelium-auth.db` and `mycelium-drafts.db` but no `mycelium.db` starts
 - **THEN** startup fails naming those files, and no database is created or changed
+
+#### Scenario: Version without tables
+- **WHEN** a data directory holding a populated `mycelium-auth.db` and a `mycelium.db` that carries the current version but no tables starts
+- **THEN** startup fails naming `mycelium-auth.db`, and no database is created or changed
 
 #### Scenario: Interrupted first start
 - **WHEN** the first start of a new instance stops after `mycelium.db` was created and the instance is started again

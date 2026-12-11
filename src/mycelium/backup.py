@@ -747,27 +747,34 @@ class ArchiveRefused(ValueError):
     """The archive's substrate data does not load into this build's schema."""
 
 
-def _prepare_restore_target(data_dir: Path, *, force: bool) -> None:
+def _check_restore_target(data_dir: Path, *, force: bool) -> bool:
+    """Refuse a target a restore must not replace, reading it only. Returns
+    whether it holds an instance to snapshot and wipe first."""
     db_path = data_dir / "mycelium.db"
-    if db_path.exists() or any(
+    if not db_path.exists() and not any(
         (data_dir / name).exists()
         for name in (PROMPTS_DB_NAME, *(section.db_name for section in _SECTIONS))
     ):
-        if not force:
-            raise FileExistsError(
-                f"data dir {data_dir!r} already contains an instance; "
-                "pass force=True to clobber (auto-snapshots first)"
-            )
-        if not db_path.exists() and (data_dir / documentation_archive.DB_NAME).exists():
-            raise ValueError(
-                "Cannot safely overwrite documentation without its substrate database. "
-                "Restore into an empty directory instead."
-            )
-        if db_path.exists():
-            _safety_snapshot(data_dir)
-        _wipe_data_dir(data_dir)
+        return False
+    if not force:
+        raise FileExistsError(
+            f"data dir {data_dir!r} already contains an instance; "
+            "pass force=True to clobber (auto-snapshots first)"
+        )
+    if not db_path.exists() and (data_dir / documentation_archive.DB_NAME).exists():
+        raise ValueError(
+            "Cannot safely overwrite documentation without its substrate database. "
+            "Restore into an empty directory instead."
+        )
+    if db_path.exists():
+        databases.require_openable(data_dir)
+    return True
 
-    data_dir.mkdir(parents=True, exist_ok=True)
+
+def _prepare_restore_target(data_dir: Path) -> None:
+    if (data_dir / "mycelium.db").exists():
+        _safety_snapshot(data_dir)
+    _wipe_data_dir(data_dir)
 
 
 def import_substrate(
@@ -792,9 +799,16 @@ def import_substrate(
     archive_path = Path(archive_path)
     data_dir = Path(data_dir)
 
-    db_path = data_dir / "mycelium.db"
-    with tempfile.TemporaryDirectory() as staging_str:
+    data_dir.parent.mkdir(parents=True, exist_ok=True)
+    with (
+        tempfile.TemporaryDirectory() as staging_str,
+        # Beside the target, so the built substrate moves into place whole.
+        tempfile.TemporaryDirectory(
+            dir=data_dir.parent, prefix=f".{data_dir.name}.restoring-"
+        ) as built_str,
+    ):
         staging = Path(staging_str)
+        built = Path(built_str)
         with tarfile.open(archive_path, "r:gz") as tar:
             # `filter="data"` rejects unsafe paths (path traversal, absolute
             # paths, etc.) — the Python 3.14+ default. We make it explicit
@@ -832,6 +846,7 @@ def import_substrate(
                 f"this build's schema_version {SCHEMA_VERSION}; this build is too "
                 "old for the archive"
             )
+        occupied = _check_restore_target(data_dir, force=force)
         review_settings = _archived_review_settings(
             staging, bool(manifest.get("includes_draft_review_settings"))
         )
@@ -845,7 +860,7 @@ def import_substrate(
             staging, required=bool(manifest.get("includes_documentation"))
         )
         with_history = bool(manifest.get("includes_history"))
-        _check_substrate_loads(staging, history=with_history)
+        _stage_substrate(staging, built, history=with_history)
         _unpack_legacy_media_bytes(staging)
         sections = {
             section: rows
@@ -860,7 +875,9 @@ def import_substrate(
             ),
             None,
         )
-        _prepare_restore_target(data_dir, force=force)
+        if occupied:
+            _prepare_restore_target(data_dir)
+        data_dir.mkdir(parents=True, exist_ok=True)
         from . import prompt_store
 
         settings_db = prompt_store.connect(data_dir / PROMPTS_DB_NAME)
@@ -869,12 +886,10 @@ def import_substrate(
         finally:
             settings_db.close()
 
-        # Restore relational data into a fresh DB. History DB is only
-        # attached when the archive carries one — keeps the import side
+        # The history DB is among them only when the archive carries one,
         # symmetric with how `connect` works at runtime.
-        history_db_path = data_dir / "mycelium-history.db" if with_history else None
-        with closing(store.connect(db_path, history_path=history_db_path)) as conn:
-            _load_substrate(conn, staging, history=with_history)
+        for path in built.iterdir():
+            os.replace(path, data_dir / path.name)
 
         # Prompt texts: keyed on the section actually being in the archive,
         # not on what the manifest claims, so a truncated archive degrades
@@ -902,7 +917,7 @@ def import_substrate(
         # stored statement or name text.
         vectors_src = staging / "vectors"
         if vectors_src.is_dir():
-            with closing(store.connect(db_path)) as conn:
+            with closing(store.connect(data_dir / "mycelium.db")) as conn:
                 mapped = {
                     vf: {
                         row[0] for row in conn.execute(f"SELECT vector_id FROM {table}")
@@ -932,11 +947,15 @@ def _load_substrate(conn: sqlite3.Connection, staging: Path, *, history: bool) -
             _load_history_jsonl(conn, staging / "history.jsonl")
 
 
-def _check_substrate_loads(staging: Path, *, history: bool) -> None:
-    """Prove the archive's substrate data loads into this build's schema,
-    before a restore touches the target."""
+def _stage_substrate(staging: Path, built: Path, *, history: bool) -> None:
+    """Build the restored substrate in `built` from the archive, before a
+    restore touches the target: data that does not load into this build's
+    schema refuses the archive there."""
     with closing(
-        store.connect(":memory:", history_path=":memory:" if history else None)
+        store.connect(
+            built / "mycelium.db",
+            history_path=built / "mycelium-history.db" if history else None,
+        )
     ) as conn:
         try:
             _load_substrate(conn, staging, history=history)
@@ -1074,7 +1093,8 @@ def _prepare_media_restore(
     blobs = media_bytes.configured(data_dir)
     existing = data_dir / media_store.DB_NAME
     if existing.exists():
-        with closing(media_store.connect(existing)) as conn:
+        with closing(databases.read_only(existing)) as conn:
+            conn.row_factory = sqlite3.Row
             media_store.check_store(conn, blobs, record=False)
     files: dict[BlobKey, Path] = {}
     absent: list[str] = []
@@ -1216,7 +1236,7 @@ def _load_data_jsonl(conn: sqlite3.Connection, path: Path) -> None:
             if not isinstance(row, dict):
                 raise ValueError("data.jsonl records must be JSON objects")
             kind = row.pop("_kind", None)
-            table = _KIND_TO_TABLE.get(kind)
+            table = _KIND_TO_TABLE.get(kind) if isinstance(kind, str) else None
             if table is None:
                 raise ValueError(f"unknown record kind in archive: {kind!r}")
             if table == "link_type_aliases" and "direction" not in row:

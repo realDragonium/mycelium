@@ -50,9 +50,7 @@ def require_openable(data_dir: Path) -> None:
     their substrate, which is a partial restore and not a new instance."""
     substrate = data_dir / SUBSTRATE
     if substrate.exists():
-        with closing(
-            sqlite3.connect(f"{substrate.resolve().as_uri()}?mode=ro", uri=True)
-        ) as conn:
+        with closing(read_only(substrate)) as conn:
             created = migrations.require_supported(conn)
         if created:
             return
@@ -68,6 +66,12 @@ def require_openable(data_dir: Path) -> None:
             "files `mycelium databases` lists, or move these files away to "
             "start a new instance. Nothing was changed."
         )
+
+
+def read_only(path: Path) -> sqlite3.Connection:
+    """A connection that cannot change the database, not even its journal
+    mode, for checks that must leave a refused instance as it was found."""
+    return sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
 
 
 def partial_restore(data_dir: Path) -> tuple[str, ...]:

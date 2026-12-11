@@ -55,8 +55,9 @@ CURRENT_VERSION: int = MIGRATIONS[-1][0] if MIGRATIONS else FLOOR_VERSION
 def require_supported(conn: sqlite3.Connection) -> bool:
     """Refuse a substrate older than the upgrade floor or newer than this
     build, without changing it. An empty unversioned database passes, since
-    it is a new one; the result says whether the substrate has been created,
-    which is so once it carries a version."""
+    it is a new one; the result says whether the substrate has been created.
+    A new one gets its first tables and its version together, so a version without
+    tables is damage and never counts as created."""
     version, empty = _version_and_emptiness(conn)
     if version > CURRENT_VERSION:
         raise RuntimeError(
@@ -65,7 +66,7 @@ def require_supported(conn: sqlite3.Connection) -> bool:
             "against an unknown-future schema (downgrade or upgrade the build)"
         )
     if version >= FLOOR_VERSION:
-        return True
+        return not empty
     if version == 0 and empty:
         return False
     found = (
@@ -81,16 +82,11 @@ def require_supported(conn: sqlite3.Connection) -> bool:
     )
 
 
-def admit(conn: sqlite3.Connection) -> None:
-    """Pass a substrate this build can serve (see `require_supported`), and
-    stamp a new database with the current version.
-
-    The stamp lands before the first table and before any other database of
-    the instance is written, so a start interrupted after it is retried as a
-    new instance rather than refused as an old or partly restored one."""
-    if not require_supported(conn):
-        _set_user_version(conn, CURRENT_VERSION)
-        conn.commit()
+def stamp_new(conn: sqlite3.Connection) -> None:
+    """Give a new substrate the current version, inside the transaction that
+    creates its first tables: an interrupted first start then leaves either
+    nothing or a substrate a retry admits."""
+    _set_user_version(conn, CURRENT_VERSION)
 
 
 def apply_migrations(conn: sqlite3.Connection) -> None:

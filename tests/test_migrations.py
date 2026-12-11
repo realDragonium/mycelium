@@ -13,6 +13,7 @@ from contextlib import closing
 import pytest
 
 from mycelium import migrations, store
+from mycelium.store import glossary
 
 
 def _user_version(conn):
@@ -27,6 +28,20 @@ def test_new_db_is_stamped_current():
     conn = store.connect(":memory:")
     store.migrate(conn)
     assert _user_version(conn) == migrations.CURRENT_VERSION
+
+
+def test_an_interrupted_first_migrate_leaves_neither_tables_nor_version(monkeypatch):
+    def interrupted(*args: object) -> None:
+        raise RuntimeError("interrupted")
+
+    conn = store.connect(":memory:")
+    monkeypatch.setattr(glossary, "seed_glossaries", interrupted)
+
+    with pytest.raises(RuntimeError, match="interrupted"):
+        store.migrate(conn)
+
+    assert _user_version(conn) == 0
+    assert _objects(conn) == []
 
 
 def test_db_below_the_floor_is_refused_unchanged():

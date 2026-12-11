@@ -707,7 +707,7 @@ def migrate(conn: sqlite3.Connection) -> None:
 
     First refuse a database this build cannot upgrade, before anything is
     written to it. Then create and seed missing glossary tables atomically,
-    apply `SCHEMA` (CREATE TABLE IF NOT EXISTS, which fully creates a new
+    stamping a new database's version in that same transaction, apply `SCHEMA` (CREATE TABLE IF NOT EXISTS, which fully creates a new
     database but is a no-op on existing tables) and run the pending versioned
     migrations. See `mycelium.migrations` for details."""
     from .. import migrations
@@ -724,17 +724,17 @@ def migrate(conn: sqlite3.Connection) -> None:
             is None
         )
 
-    migrations.admit(conn)
-    new_glossary_tables = absent_glossary_tables()
-    if new_glossary_tables:
+    if not migrations.require_supported(conn) or absent_glossary_tables():
         # Close any pending implicit transaction, as executescript did here.
         conn.commit()
         # sqlite3's legacy mode autocommits bare DDL, so BEGIN IMMEDIATE makes
         # create + seed atomic and serializes concurrent first starts.
         conn.execute("BEGIN IMMEDIATE")
         try:
-            # This recheck makes the gate authoritative: a racer that lost the
-            # create race must not re-seed tables that now exist.
+            # These rechecks make the gate authoritative: a racer that lost
+            # the create race must not re-seed tables that now exist.
+            if not migrations.require_supported(conn):
+                migrations.stamp_new(conn)
             new_glossary_tables = absent_glossary_tables()
             if new_glossary_tables:
                 for table in new_glossary_tables:
