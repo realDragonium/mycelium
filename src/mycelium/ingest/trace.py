@@ -18,6 +18,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from ..agentloop import RunTrace
+from .tools import LedgerRow
 
 
 @dataclass
@@ -25,8 +26,8 @@ class TraceBuilder:
     run: RunTrace
     #: length of the input text actually processed (after any truncation).
     input_chars: int = 0
-    #: the per-candidate reconcile ledger (list of dicts from CandidateLedger).
-    candidate_ledger: list[dict[str, object]] = field(default_factory=list)
+    #: the per-candidate reconcile ledger.
+    candidate_ledger: list[LedgerRow] = field(default_factory=list)
     #: the ops queued into the draft (list of dicts from ProposedOp).
     proposed_ops: list[dict[str, object]] = field(default_factory=list)
     #: contradictions + hard-validation failures, with reasons.
