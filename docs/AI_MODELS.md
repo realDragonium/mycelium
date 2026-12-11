@@ -126,8 +126,6 @@ of known models.
 A fresh instance starts every action on Claude, and Draft review on OpenAI,
 with no model chosen and an empty catalog. Each action’s provider and both model IDs come
 entirely from saved settings; no environment variable selects or overrides them.
-Instances that predate saved settings imported their environment once; see
-[Upgrading from pre-settings versions](#upgrading-from-pre-settings-versions).
 The administrator controls **Allow applying accepted reviews** in **Settings → Draft review**. This separate permission covers manual curator application and automatic application.
 
 ## Persistence and API
@@ -140,7 +138,7 @@ an invalid action, reports the configuration error, and presents blank fields
 for an administrator to repair with an explicit save. Other actions remain
 editable. Database-level failures still require operator repair. Backup refuses to omit
 unreadable instance configuration, and restore validates required settings
-sections before replacing the target. Older archives without settings restore with no models chosen and automation off; restore never imports the target environment.
+sections before replacing the target. An archive without settings restores with no models chosen and automation off.
 
 Authenticated `GET /api/model-settings` returns every action, their effective
 provider, selected model, remembered model IDs, source, and revision. Admin-only
@@ -296,72 +294,18 @@ references in `product-settings.json`, validates them before restore, and
 refuses to silently omit corrupt saved configuration. Tokens remain outside the
 archive.
 
-## Upgrading to the model catalog
+## Instances that predate saved settings
 
-Earlier versions fell back to a built-in Claude model for an action without
-one saved. The first start of a version with the model catalog saves that
-model explicitly for each such action and logs it, so no action changes the
-model it runs on. It then seeds the catalog with every model the actions and
-Draft review have saved, including models imported from the environment.
+An instance first started before AI settings existed imported its environment
+configuration once, on a release older than v0.8.4. Two things from that
+import can still be present:
 
-## Upgrading to token limits
+- Credential host/reference pairs from its documentation destinations, saved
+  as `imported-` bindings in a registry the settings API cannot edit. An
+  explicit deployment binding overrides a registry entry with the same name.
+- A section whose environment configuration was invalid, recorded as disabled
+  without its raw text. An administrator repairs it by saving that section.
 
-Earlier versions capped spending in US dollars, estimated from built-in list
-prices. Those prices are gone, and every limit is now a token count. A dollar
-amount has no token equivalent that holds across models, so the first start
-of this version converts saved limits by one rule: a value still at its
-shipped default takes the new token default, and any other value becomes no
-limit, with a warning in the log naming the old amount.
-
-| Old field | New field | Old default → new default |
-| --- | --- | --- |
-| `draft_review.max_cost_usd` | `max_draft_tokens` | $1 → 300,000 |
-| `connect.max_cost_usd` | `max_run_tokens` | $0.50 → 2,000,000 |
-
-Restoring an older backup applies the same rule.
-
-## Upgrading past the AI budget
-
-Earlier versions had an optional monthly token budget (the `ai_budget`
-settings section) that warned admins and could pause background actions,
-and a token budget for a backlog review. Both are gone. The first start of
-this version drops the saved section, logging the limit when one was set,
-and the setup checklist's budget step; restoring an older backup does the
-same. A draft review the budget had paused counts as a failed one: retried by
-the review sweep if it is recent enough, left for the backlog review otherwise.
-Set spend limits in each provider's console instead.
-
-## Upgrading from pre-settings versions
-
-Before AI settings existed, these actions were configured with environment
-variables. The first start of a version with saved settings imports them once,
-into saved settings, and records that the import happened. After that they have
-no effect, and fresh and restored instances never read them. They are listed
-here only so an operator upgrading an old instance knows what carried over.
-
-| Action | Provider | Claude model | OpenAI model |
-| --- | --- | --- | --- |
-| Ask | `MYCELIUM_ASK_PROVIDER` | `MYCELIUM_ASK_MODEL` | `MYCELIUM_ASK_OPENAI_MODEL` |
-| Ingest | `MYCELIUM_INGEST_PROVIDER` | `MYCELIUM_INGEST_MODEL` | `MYCELIUM_INGEST_OPENAI_MODEL` |
-| Documentation | `MYCELIUM_DOCGEN_PROVIDER` | `MYCELIUM_DOCGEN_MODEL` | `MYCELIUM_DOCGEN_OPENAI_MODEL` |
-| Draft review | `MYCELIUM_DRAFT_REVIEW_PROVIDER` | `MYCELIUM_DRAFT_REVIEW_CLAUDE_MODEL` | `MYCELIUM_DRAFT_REVIEW_OPENAI_MODEL` |
-
-Documentation falls back to `MYCELIUM_INGEST_MODEL` for its Claude model. Draft review takes `MYCELIUM_DRAFT_REVIEW_MODEL` as the selected
-provider's model when the provider-specific variable is absent. Its mode,
-reviewer and application permission are covered in
-[Draft review](DRAFT_REVIEW.md#upgrading-from-pre-settings-versions).
-
-The same import reads:
-
-- task budgets as `MYCELIUM_<ACTION>_<FIELD>`, for example
-  `MYCELIUM_ASK_WALL_CLOCK_S` or `MYCELIUM_INGEST_OP_CAP`;
-- `MYCELIUM_MODEL_LOOP_MAX_CONCURRENT` and `MYCELIUM_DOCGEN_MAX_ACTIVE` for the
-  concurrency limits;
-- `MYCELIUM_DOC_DESTINATIONS` for documentation destinations, and
-  `MYCELIUM_DOCGEN_GUIDELINE_SET`.
-
-Credential host/reference pairs from destinations become stable
-`imported-` bindings in a separate registry that the settings API cannot edit.
-Explicit deployment bindings override a registry entry with the same name.
-Invalid legacy sections are recorded as disabled without storing their raw
-text; an administrator must repair that section.
+Both are carried in backups. See
+[Upgrading from a release before v0.8.4](DEPLOYMENT.md#upgrading-from-a-release-before-v084)
+for instances that have not run v0.8.4 yet.

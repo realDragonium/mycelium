@@ -78,16 +78,11 @@ The system SHALL apply a saved model selection, limit or instruction to work adm
 - **THEN** that run keeps the model it was admitted with and the next run uses the new one
 
 ### Requirement: No environment model selection
-The system SHALL take each action's provider and model only from saved settings; environment variables MUST NOT select or override them, except for a one-time import on the first start of an instance that predates saved settings.
+The system SHALL take each action's provider and model only from saved settings; environment variables MUST NOT select or override them.
 
-#### Scenario: Fresh instance ignores legacy variables
+#### Scenario: Model variable in the environment
 - **WHEN** a fresh data directory starts with `MYCELIUM_ASK_MODEL` set
 - **THEN** the `ask` action has no model and the variable has no effect
-
-#### Scenario: One-time upgrade import
-- **WHEN** an instance that already holds data but has no saved model settings starts with `MYCELIUM_INGEST_PROVIDER=openai` and `MYCELIUM_INGEST_OPENAI_MODEL` set
-- **THEN** those values are saved as the `ingest` selection, the model is added to the catalog and the import is recorded
-- **AND** later changes to those variables have no effect
 
 ### Requirement: Unreadable configuration fails closed
 The system MUST disable an action whose saved model or product settings cannot be read, rather than falling back to defaults or environment values, and SHALL let an admin repair it with an explicit save while other actions stay editable.
@@ -185,14 +180,6 @@ The system SHALL bound `draft_review` and `alias_discovery` model requests by sa
 #### Scenario: Fresh review limits
 - **WHEN** an authenticated caller reads `GET /api/product-settings` on a fresh instance
 - **THEN** the `draft_review` section has `max_tokens` 6000, `request_timeout_s` 90 and `max_retries` 0
-
-### Requirement: Outgrown limit defaults are raised once
-The system SHALL, once per instance, raise a saved `ingest` `max_tokens` of 8,000 and a saved `docgen` `max_tokens` of 12,000 to 32,000, and a saved `ingest` `wall_clock_s` of 120 to 300, leaving any other saved value alone.
-
-#### Scenario: Upgrade with the old ingest default
-- **WHEN** an instance whose saved `ingest` limits still hold `max_tokens` 8000 starts on this build
-- **THEN** the saved value becomes 32000 with a new revision
-- **AND** if an admin later saves 8000 again, it is not raised a second time
 
 ### Requirement: Product settings API
 The system SHALL return every product settings section with its own `revision` from `GET /api/product-settings` to any authenticated caller, and SHALL save one section per admin-only `PATCH /api/product-settings` carrying `{revision, settings: {kind, ...}}`, refusing a stale revision with 409.
@@ -354,35 +341,6 @@ The system SHALL start a fresh instance with an empty catalog and every action o
 - **WHEN** a new data directory starts for the first time
 - **THEN** `ingest` reports provider `claude` with an empty `model`
 - **AND** an ingest call fails with "Choose a Claude model for ingestion in AI settings."
-
-### Requirement: Upgrade keeps each action on its model
-The system SHALL, once, on the first start of an instance with saved settings but no catalog, save the former built-in model for each action that has none saved, logging each, and SHALL add every saved Claude and OpenAI model to the catalog.
-
-#### Scenario: Action that ran on a built-in default
-- **WHEN** an instance whose `connect` action has no saved selection upgrades
-- **THEN** `connect` is saved on `claude-sonnet-4-6`, the log says so, and `claude-sonnet-4-6` is in the Claude catalog
-
-### Requirement: Upgrade replaces dollar limits
-The system SHALL, on start and on restoring an archive, replace a saved dollar limit by its token field: `max_cost_usd` by `max_draft_tokens` for draft review and by `max_run_tokens` for connect. A value still at its shipped default ($1 and $0.50) SHALL take the token default; any other value SHALL become 0, meaning no limit, with a log warning naming the old amount. A saved monthly dollar budget SHALL be dropped with the AI budget.
-
-#### Scenario: A set monthly budget
-- **WHEN** an instance with `monthly_limit_usd` 50 upgrades
-- **THEN** no `ai_budget` section remains and the log says the $50 budget was removed
-
-#### Scenario: A default review cap
-- **WHEN** an instance with draft review `max_cost_usd` 1.0 upgrades
-- **THEN** `max_draft_tokens` is 300,000
-
-### Requirement: Upgrade drops the AI budget
-The system SHALL, on start and on restoring an archive, drop a saved `ai_budget` settings section and a dismissed `budget` setup step, logging a warning that names the removed monthly limit when one was set, in tokens or in dollars.
-
-#### Scenario: A set monthly budget
-- **WHEN** an instance with `monthly_limit_tokens` 5,000,000 upgrades
-- **THEN** no `ai_budget` section remains and the log says the budget of 5,000,000 tokens was removed
-
-#### Scenario: An older archive
-- **WHEN** an admin restores an archive with an `ai_budget` section and the `budget` setup step dismissed
-- **THEN** the restore succeeds without the section, and the other dismissed steps stay dismissed
 
 ### Requirement: Retired defaults stay on instances that ran with them
 The system SHALL, on start, save a default instruction text a release stopped shipping as an action's version authored by `upgrade` when the instance recorded serving it and the action has no saved version, and SHALL do this for the previous `audience_labelling` default.
