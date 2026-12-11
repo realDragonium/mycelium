@@ -17,7 +17,7 @@ from .registry import tool
 from .runtime import _prompts_db
 
 
-@tool
+@tool(role="reader")
 def list_writing_profiles() -> dict[str, Any]:
     """List every writing profile with its audience, policies, destinations,
     template names, readiness and `revision`, retired ones included.
@@ -41,7 +41,7 @@ def list_writing_profiles() -> dict[str, Any]:
     }
 
 
-@tool
+@tool(role="reader")
 def get_writing_profile(name: str) -> dict[str, Any]:
     """Read one writing profile in full: guidance, disclosure rules
     (`exposure`), every template, audience, policies, destinations,
@@ -63,7 +63,7 @@ def get_writing_profile(name: str) -> dict[str, Any]:
     }
 
 
-@tool(real_role=True)
+@tool(role="writer", real_role=True)
 def save_writing_profile(
     name: str,
     revision: str,

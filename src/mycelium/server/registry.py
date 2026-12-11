@@ -13,7 +13,7 @@ import functools
 import inspect
 import os
 from collections.abc import Callable, Sequence
-from typing import Any, ParamSpec, TypeVar, overload
+from typing import Any, NamedTuple, ParamSpec, TypeVar
 
 from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
 from mcp.server.mcpserver import MCPServer
@@ -129,22 +129,13 @@ class _RoleFilteredTools:
                 ],
             }
 
-        # Resolve each tool's gate through the wrapper registered in
-        # `TOOLS`, so `@tool(role=..., real_role=...)` overrides are
-        # honored. Fall back to prefix-derivation if a wrapper is missing
-        # for some reason (shouldn't happen in practice).
-        wrappers_by_name = {w.__name__: w for w in TOOLS}
+        gates = {w.__name__: gate_of(w) for w in TOOLS}
 
         def _invocable(name: str) -> bool:
             if name in hidden:
                 return False
-            w = wrappers_by_name.get(name)
-            required = getattr(
-                w, "_mycelium_required_role", None
-            ) or _auth.required_role_for(name)
-            return _satisfies(
-                principal, required, getattr(w, "_mycelium_real_role", False)
-            )
+            gate = gates[name]
+            return _satisfies(principal, gate.role, gate.real_role)
 
         kept = [t for t in result.get("tools", ()) if _invocable(t["name"])]
         return {**result, "tools": kept}
@@ -277,6 +268,23 @@ MCP_TOOLS = frozenset(
 )
 
 
+class Gate(NamedTuple):
+    """Who may call a tool, as its decorator declared it."""
+
+    role: _auth.Role
+    real_role: bool
+
+
+def gate_of(tool: Callable[..., object]) -> Gate:
+    """The gate `tool` was registered with.
+
+    The one read every surface makes: the MCP listing filter, the REST mirror
+    and the wrapper's own call-time check all enforce this declaration.
+    """
+    declared = tool.__dict__
+    return Gate(declared["_mycelium_required_role"], declared["_mycelium_real_role"])
+
+
 def _check_role(name: str, required: str, real_role: bool) -> _auth.Principal | None:
     """Raise unless the current caller clears the tool's role gate; return them."""
     principal = _auth.current_principal.get()
@@ -293,11 +301,11 @@ def _register(
     func: Callable[..., object],
     wrapper: Callable[..., object],
     *,
-    required: str,
+    required: _auth.Role,
     real_role: bool,
     draftable: bool,
 ) -> None:
-    """Record `wrapper` in `TOOLS`, with the gate its other surfaces read.
+    """Record `wrapper` in `TOOLS`, with the gate `gate_of` reads back.
 
     `draftable` is what the decorator declared, and the name rule in
     `draft_queue` is what the wrapper acts on; refusing a mismatch keeps the
@@ -313,9 +321,6 @@ def _register(
         _add_draft_id_to_signature(func, wrapper)
     elif draftable:
         raise TypeError(f"'{name}' cannot be routed onto a draft; use @tool")
-    # Exposed on the wrapper so other layers (e.g. http/tool_routes.py's
-    # role-classifier loop and the tools/list filter in this module) can read
-    # it without re-deriving.
     wrapper.__dict__.update(
         _mycelium_required_role=required, _mycelium_real_role=real_role
     )
@@ -330,38 +335,19 @@ def _pop_draft_id(kwargs: dict[str, object]) -> str | None:
     return draft_id
 
 
-@overload
-def tool(func: Callable[P, R], /) -> Callable[P, R]: ...
-
-
-@overload
 def tool(
-    *, role: str | None = None, real_role: bool = False
-) -> Callable[[Callable[P, R]], Callable[P, R]]: ...
+    *, role: _auth.Role, real_role: bool = False
+) -> Callable[[Callable[P, R]], Callable[P, R]]:
+    """Register a function as an HTTP endpoint, and as an MCP tool when its
+    name is in `MCP_TOOLS`.
 
-
-def tool(
-    func: Callable[P, R] | None = None,
-    *,
-    role: str | None = None,
-    real_role: bool = False,
-) -> Callable[P, R] | Callable[[Callable[P, R]], Callable[P, R]]:
-    """Register `func` as an HTTP endpoint, and as an MCP tool when its name
-    is in `MCP_TOOLS`.
-
-    Also enforces the per-tool role gate when invoked through the MCP
-    transport. The REST mirror in `http/tool_routes.py` performs its own pre-call
-    check inside the FastAPI handler; we re-check here so the SAME
-    policy applies to MCP-over-stdio and MCP-over-HTTP. The check
-    short-circuits when no principal is in the contextvar (the stdio
-    process is single-user-local — there's no remote caller to authorize)
-    so existing local stdio usage stays unchanged.
-
-    The required role is derived from the function name by default
-    (read prefixes → reader, delete/merge → admin, otherwise writer).
-    Pass `role=` to override for tools that don't fit the naming
-    convention, e.g. `@tool(role="reader")` for a write-that-anyone-can-do
-    like reporting a knowledge gap.
+    `role` is the least role that may call it, and every tool states one:
+    nothing is inferred from the tool's name, so registering without a role
+    fails at import. The wrapper enforces it when the call arrives over MCP.
+    The REST mirror in `http/tool_routes.py` checks the same declaration in the
+    FastAPI handler before the call. The wrapper's check short-circuits when no
+    principal is in the contextvar (the stdio process is single-user-local —
+    there's no remote caller to authorize).
 
     `real_role=True` drops the drafter equivalence: a drafter normally
     clears writer and admin gates because the wrapper redirects their
@@ -377,55 +363,54 @@ def tool(
 
     def _decorate(func: Callable[P, R]) -> Callable[P, R]:
         name = func.__name__
-        required = role or _auth.required_role_for(name)
         budgeted = name in _MODEL_LOOP_TOOLS
 
         @functools.wraps(func)
         def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
-            _check_role(name, required, real_role)
+            _check_role(name, role, real_role)
             return _run_tool(lambda: func(*args, **kwargs), budgeted=budgeted)
 
-        _register(
-            func, wrapper, required=required, real_role=real_role, draftable=False
-        )
+        _register(func, wrapper, required=role, real_role=real_role, draftable=False)
         return wrapper
 
-    # Allow both `@tool` and `@tool(role="reader")` forms.
-    if func is not None:
-        return _decorate(func)
     return _decorate
 
 
-def draftable_tool(func: Callable[P, R]) -> Callable[P, R | DraftReceipt]:
+def draftable_tool(
+    *, role: _auth.Role
+) -> Callable[[Callable[P, R]], Callable[P, R | DraftReceipt]]:
     """Register a substrate write, which a draft can take in its place.
 
     A drafter's call, or any call naming a `draft_id`, is queued onto that
     draft and answers with its `DraftReceipt` rather than the tool's result.
     The published signature gains the optional `draft_id`.
     """
-    name = func.__name__
-    required = _auth.required_role_for(name)
 
-    @functools.wraps(func)
-    def wrapper(*args: P.args, **kwargs: P.kwargs) -> R | DraftReceipt:
-        principal = _check_role(name, required, False)
-        draft_id = _pop_draft_id(kwargs)
-        if name == "add_links":
-            bound = _ORIG_SIGNATURES[name].bind_partial(*args, **kwargs)
-            link_authoring.reject_entity_statement_additions(
-                bound.arguments.get("links")
-            )
-        redirect = _resolve_draft_target(principal, draft_id)
-        if redirect is not None:
-            # Bind the remaining kwargs against func's original signature so
-            # positional args become named — keeps the stored payload uniform
-            # regardless of how the caller invoked the tool.
-            bound = _ORIG_SIGNATURES[name].bind_partial(*args, **kwargs)
-            return _queue_draft_op(redirect, name, _draft_payload(bound), principal)
-        return _run_tool(lambda: func(*args, **kwargs), budgeted=False)
+    def _decorate(func: Callable[P, R]) -> Callable[P, R | DraftReceipt]:
+        name = func.__name__
 
-    _register(func, wrapper, required=required, real_role=False, draftable=True)
-    return wrapper
+        @functools.wraps(func)
+        def wrapper(*args: P.args, **kwargs: P.kwargs) -> R | DraftReceipt:
+            principal = _check_role(name, role, False)
+            draft_id = _pop_draft_id(kwargs)
+            if name == "add_links":
+                bound = _ORIG_SIGNATURES[name].bind_partial(*args, **kwargs)
+                link_authoring.reject_entity_statement_additions(
+                    bound.arguments.get("links")
+                )
+            redirect = _resolve_draft_target(principal, draft_id)
+            if redirect is not None:
+                # Bind the remaining kwargs against func's original signature so
+                # positional args become named — keeps the stored payload uniform
+                # regardless of how the caller invoked the tool.
+                bound = _ORIG_SIGNATURES[name].bind_partial(*args, **kwargs)
+                return _queue_draft_op(redirect, name, _draft_payload(bound), principal)
+            return _run_tool(lambda: func(*args, **kwargs), budgeted=False)
+
+        _register(func, wrapper, required=role, real_role=False, draftable=True)
+        return wrapper
+
+    return _decorate
 
 
 def _draft_payload(bound: inspect.BoundArguments) -> dict[str, Any]:
@@ -442,26 +427,31 @@ def _draft_payload(bound: inspect.BoundArguments) -> dict[str, Any]:
     }
 
 
-def draft_listing_tool(func: Callable[P, R]) -> Callable[P, R | list[QueuedOp]]:
+def draft_listing_tool(
+    *, role: _auth.Role
+) -> Callable[[Callable[P, R]], Callable[P, R | list[QueuedOp]]]:
     """Register a list read that can show a draft's queued ops instead.
 
     Called with a `draft_id`, it answers with that draft's ops of the kinds
     `_LIST_TOOL_KINDS` maps it to rather than reading the substrate. The
     published signature gains the optional `draft_id`.
     """
-    name = func.__name__
-    required = _auth.required_role_for(name)
 
-    @functools.wraps(func)
-    def wrapper(*args: P.args, **kwargs: P.kwargs) -> R | list[QueuedOp]:
-        _check_role(name, required, False)
-        draft_id = _pop_draft_id(kwargs)
-        if draft_id is not None:
-            return _list_from_draft(draft_id, _LIST_TOOL_KINDS[name])
-        return _run_tool(lambda: func(*args, **kwargs), budgeted=False)
+    def _decorate(func: Callable[P, R]) -> Callable[P, R | list[QueuedOp]]:
+        name = func.__name__
 
-    _register(func, wrapper, required=required, real_role=False, draftable=True)
-    return wrapper
+        @functools.wraps(func)
+        def wrapper(*args: P.args, **kwargs: P.kwargs) -> R | list[QueuedOp]:
+            _check_role(name, role, False)
+            draft_id = _pop_draft_id(kwargs)
+            if draft_id is not None:
+                return _list_from_draft(draft_id, _LIST_TOOL_KINDS[name])
+            return _run_tool(lambda: func(*args, **kwargs), budgeted=False)
+
+        _register(func, wrapper, required=role, real_role=False, draftable=True)
+        return wrapper
+
+    return _decorate
 
 
 #: Cached unmodified signatures of mutation tools, so the wrapper can

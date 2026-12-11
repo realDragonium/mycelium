@@ -509,13 +509,94 @@ def narrow_spot_check(
     return True
 
 
-def spot_checks(conn: sqlite3.Connection) -> list[sqlite3.Row]:
-    """Statements whose confirmed external grants an edit kept, newest first."""
+def spot_checks(
+    conn: sqlite3.Connection, *, oldest_first: bool = False
+) -> list[sqlite3.Row]:
+    """Statements whose confirmed external grants an edit kept, newest first
+    unless `oldest_first`."""
+    order = "ASC" if oldest_first else "DESC"
     return conn.execute(
         "SELECT s.id, s.kind, s.text, l.kept_on_edit FROM statement_audience_labels l "
         "JOIN statements s ON s.id = l.statement_id WHERE l.kept_on_edit IS NOT NULL "
-        "ORDER BY json_extract(l.kept_on_edit, '$.at') DESC, s.id"
+        f"ORDER BY json_extract(l.kept_on_edit, '$.at') {order}, s.id"
     ).fetchall()
+
+
+def pending_counts(conn: sqlite3.Connection) -> dict[str, int]:
+    """How many grants wait per audience id."""
+    return {
+        str(row["audience"]): int(row["n"])
+        for row in conn.execute(
+            "SELECT p.value AS audience, COUNT(*) AS n "
+            "FROM statement_audience_labels l, json_each(l.pending) p GROUP BY p.value"
+        )
+    }
+
+
+def pending_grants(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """Every waiting grant, one row per statement and audience, oldest label
+    first."""
+    return conn.execute(
+        "SELECT s.id, s.kind, s.text, l.reason, l.labelled_at, "
+        "p.value AS audience_id "
+        "FROM statement_audience_labels l JOIN statements s "
+        "ON s.id = l.statement_id, json_each(l.pending) p "
+        "ORDER BY l.labelled_at, s.id, p.value"
+    ).fetchall()
+
+
+def pending_statements(conn: sqlite3.Connection, audience_id: str) -> list[sqlite3.Row]:
+    """The statements with a grant to the audience waiting, newest first."""
+    return conn.execute(
+        "SELECT s.id, s.kind, s.text, l.reason, l.model, l.labelled_at "
+        "FROM statement_audience_labels l JOIN statements s ON s.id = l.statement_id "
+        "WHERE EXISTS (SELECT 1 FROM json_each(l.pending) WHERE value = ?) "
+        "ORDER BY s.created_at DESC, s.id",
+        (audience_id,),
+    ).fetchall()
+
+
+def pending_concepts(conn: sqlite3.Connection, audience_id: str) -> list[sqlite3.Row]:
+    """The concepts named by each statement with a grant to the audience
+    waiting, by name."""
+    return conn.execute(
+        "SELECT m.statement_id, e.id, "
+        "COALESCE((SELECT text FROM names WHERE id = e.preferred_name_id), "
+        "MIN(n.text)) AS name "
+        "FROM statement_mentions m JOIN names n ON n.id = m.name_id "
+        "JOIN entities e ON e.id = n.entity_id "
+        "WHERE m.statement_id IN (SELECT l.statement_id "
+        "FROM statement_audience_labels l, json_each(l.pending) p WHERE p.value = ?) "
+        "GROUP BY m.statement_id, e.id ORDER BY name",
+        (audience_id,),
+    ).fetchall()
+
+
+def changed_curator_labels(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """Curator labels whose statement text changed since, oldest change first."""
+    return conn.execute(
+        "SELECT s.id, s.kind, s.text, l.audiences, l.reason, l.labelled_by, "
+        "l.labelled_at FROM statement_audience_labels l JOIN statements s "
+        "ON s.id = l.statement_id "
+        "WHERE l.source = 'curator' AND l.text_changed_at IS NOT NULL "
+        "ORDER BY l.text_changed_at, s.id"
+    ).fetchall()
+
+
+def mentioned_concepts(
+    conn: sqlite3.Connection, statement_id: str
+) -> list[dict[str, str]]:
+    """The names a statement mentions with their concepts' descriptions, as
+    the labeller and its reviewer are shown them."""
+    return [
+        {"name": str(row["text"]), "description": str(row["description"] or "")}
+        for row in conn.execute(
+            "SELECT n.text, e.description FROM statement_mentions m "
+            "JOIN names n ON n.id = m.name_id JOIN entities e ON e.id = n.entity_id "
+            "WHERE m.statement_id = ? ORDER BY n.text",
+            (statement_id,),
+        )
+    ]
 
 
 def clear_label(conn: sqlite3.Connection, statement_id: str) -> None:

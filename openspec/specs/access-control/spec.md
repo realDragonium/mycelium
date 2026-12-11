@@ -45,7 +45,7 @@ Every request SHALL carry one principal, and substrate writes made during the re
 - **THEN** the statement's `created_by` is the service account's user id
 
 ### Requirement: Roles
-The system SHALL recognise the roles `reader`, `drafter`, `writer` and `admin`, ranked in that order, with `reader` the minimum: every account reads every statement. A tool's required role SHALL follow its name unless the tool declares one: names starting `delete_` or `merge_` require admin, names starting `list_`, `get_`, `search_`, `grep_`, `discover_` or `find_` require reader, and every other tool requires writer. `ask` and `report_knowledge_gap` SHALL require only reader.
+The system SHALL recognise the roles `reader`, `drafter`, `writer` and `admin`, ranked in that order, with `reader` the minimum: every account reads every statement. Each tool SHALL declare its required role where it is registered: no role SHALL be inferred from a tool's name, and a tool registered without a role SHALL stop the server from starting. `ask` and `report_knowledge_gap` SHALL require only reader.
 
 #### Scenario: Reader calls a write tool
 - **WHEN** a reader calls `upsert_statement`

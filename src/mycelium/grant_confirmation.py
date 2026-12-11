@@ -54,30 +54,9 @@ def live_audience(audience_id: str) -> Audience:
     return found
 
 
-def pending_counts(conn: sqlite3.Connection) -> dict[str, int]:
-    """How many grants wait per audience id."""
-    return {
-        str(row["audience"]): int(row["n"])
-        for row in conn.execute(
-            "SELECT p.value AS audience, COUNT(*) AS n "
-            "FROM statement_audience_labels l, json_each(l.pending) p GROUP BY p.value"
-        )
-    }
-
-
 def _pending(conn: sqlite3.Connection, audience_id: str) -> list[PendingStatement]:
     concepts: dict[str, list[Concept]] = defaultdict(list)
-    for row in conn.execute(
-        "SELECT m.statement_id, e.id, "
-        "COALESCE((SELECT text FROM names WHERE id = e.preferred_name_id), "
-        "MIN(n.text)) AS name "
-        "FROM statement_mentions m JOIN names n ON n.id = m.name_id "
-        "JOIN entities e ON e.id = n.entity_id "
-        "WHERE m.statement_id IN (SELECT l.statement_id "
-        "FROM statement_audience_labels l, json_each(l.pending) p WHERE p.value = ?) "
-        "GROUP BY m.statement_id, e.id ORDER BY name",
-        (audience_id,),
-    ):
+    for row in store.audience_labels.pending_concepts(conn, audience_id):
         concepts[str(row["statement_id"])].append(
             Concept(id=str(row["id"]), name=str(row["name"]))
         )
@@ -91,13 +70,7 @@ def _pending(conn: sqlite3.Connection, audience_id: str) -> list[PendingStatemen
             labelled_at=str(row["labelled_at"]),
             concepts=concepts.get(str(row["id"]), []),
         )
-        for row in conn.execute(
-            "SELECT s.id, s.kind, s.text, l.reason, l.model, l.labelled_at "
-            "FROM statement_audience_labels l JOIN statements s ON s.id = l.statement_id "
-            "WHERE EXISTS (SELECT 1 FROM json_each(l.pending) WHERE value = ?) "
-            "ORDER BY s.created_at DESC, s.id",
-            (audience_id,),
-        )
+        for row in store.audience_labels.pending_statements(conn, audience_id)
     ]
 
 
@@ -247,12 +220,8 @@ def accept_rest(
         precision = round(reviewed.confirmed / reviewed.decided, 4)
         record: Sample = {"size": reviewed.decided, "precision": precision}
         remaining = [
-            str(row["statement_id"])
-            for row in conn.execute(
-                "SELECT l.statement_id FROM statement_audience_labels l "
-                "WHERE EXISTS (SELECT 1 FROM json_each(l.pending) WHERE value = ?)",
-                (audience.id,),
-            )
+            str(row["id"])
+            for row in store.audience_labels.pending_statements(conn, audience.id)
         ]
         for statement_id in remaining:
             store.audience_labels.decide_pending(

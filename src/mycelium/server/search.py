@@ -394,7 +394,7 @@ def _decomposed_candidates(
     return survey.rank_statements(union), False
 
 
-@tool
+@tool(role="reader")
 def search_statements(
     query: str,
     limit: ResultLimit = 10,
@@ -552,7 +552,7 @@ def search_statements(
     return direct + expanded
 
 
-@tool
+@tool(role="reader")
 def find_statement_connections(
     source: str,
     target: str,
@@ -682,7 +682,7 @@ def find_statement_connections(
         conn.execute("RELEASE SAVEPOINT find_statement_connections")
 
 
-@tool
+@tool(role="reader")
 def find_duplicates(
     threshold: float | None = None,
     limit: int = 50,
@@ -766,7 +766,7 @@ def duplicate_pairs(
     return pairs[:limit]
 
 
-@tool
+@tool(role="reader")
 def discover_facts(
     texts: list[str],
     exists_threshold: float | None = None,

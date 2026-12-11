@@ -228,7 +228,7 @@ def _audience_id(audience_id: str | None) -> str:
     return audience_id
 
 
-@tool
+@tool(role="reader")
 def get_audiences(
     view: AudiencesRead = "audiences",
     audience_id: str | None = None,

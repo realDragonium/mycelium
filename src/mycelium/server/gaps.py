@@ -102,7 +102,7 @@ def _serialize_gap(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
-@tool
+@tool(role="reader")
 def list_knowledge_gaps(status: GapStatus = "all") -> dict[str, Any]:
     """List knowledge gap reports, newest first, as the Gaps page does:
     `open`, `resolved`, `dismissed` or `all`. Each gap has its text, status,

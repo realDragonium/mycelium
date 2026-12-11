@@ -81,7 +81,7 @@ def open_draft(title: str | None = None) -> OpenedDraft:
     }
 
 
-@tool
+@tool(role="writer")
 def submit_draft(draft_id: str | None = None) -> dict[str, Any]:
     """Submit a draft for curator review.
 
@@ -240,7 +240,7 @@ def set_operation_evidence(
     return {"draft_id": draft_id, "operation_ref": operation_ref, "revision": revision}
 
 
-@tool
+@tool(role="reader")
 def list_my_drafts() -> list[dict[str, Any]]:
     """List drafts created by the calling principal, newest first.
 
@@ -315,7 +315,7 @@ def list_drafts(
     return out
 
 
-@tool
+@tool(role="reader")
 def get_draft(draft_id: str) -> dict[str, Any]:
     """Return a draft and its queued ops, in seq order.
 
@@ -456,7 +456,7 @@ def strike_draft_operation(
     return {"draft_id": draft_id, "operation_ref": operation_ref, "revision": revision}
 
 
-@tool
+@tool(role="writer")
 def discard_draft_op(
     draft_id: str, seq: int, expected_revision: int | None = None
 ) -> dict[str, Any]:
