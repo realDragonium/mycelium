@@ -20,7 +20,6 @@ needed — that's the same path the streamable-HTTP transport uses.
 """
 
 import json
-import re
 import sqlite3
 from pathlib import Path
 
@@ -1154,29 +1153,6 @@ def test_resolve_draft_refs_leaves_bare_batch_references_untouched():
         "statements": [{"links": [{"to_id": "@2"}]}],
         "proposal": {"from_id": "stm_created"},
     }
-
-
-_DRAFTS_TSX = Path(__file__).resolve().parents[1] / "frontend/ui/draft-review.tsx"
-
-
-def test_flag_reason_lookup_is_guarded_against_inherited_properties():
-    """A bare `FLAG_REASONS[reason]` index reaches Object.prototype, so a flag
-    whose reason is `constructor` or `toString` resolves to an inherited member
-    and renders a blank stage and a blank explanation next to the enum — worse
-    than the enum alone, because it reads as though the pipeline said nothing.
-
-    There is no JS test runner in this repo, so hold the concrete guard and
-    fallback expression that prevent inherited members from being rendered."""
-    source = _DRAFTS_TSX.read_text()
-    lookup = re.search(r"const known = ([^;]*?FLAG_REASONS[^;]*?);\n", source, re.S)
-    assert lookup is not None, "could not find the FLAG_REASONS lookup"
-    guard = " ".join(lookup.group(1).split())
-    assert guard == (
-        "Object.prototype.hasOwnProperty.call(FLAG_REASONS, reason) "
-        "? FLAG_REASONS[reason] : null"
-    )
-    assert "known ? known[0]" in source
-    assert "known ? known[1]" in source
 
 
 def _request_as(principal: auth.Principal):

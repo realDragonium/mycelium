@@ -65,7 +65,7 @@ def _audit(conn) -> tuple[int, list[dict[str, object]]]:
             break
         for rec in records:
             total += 1
-            for v in phrasing.check(rec["text"]):
+            for v in phrasing.check(rec["text"], rec["kind"]):
                 rows.append(
                     {
                         "statement_id": rec["id"],
