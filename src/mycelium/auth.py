@@ -133,25 +133,6 @@ current_session_id: contextvars.ContextVar[str | None] = contextvars.ContextVar(
 )
 
 
-# --- role classification --------------------------------------------------
-# Tool function names in `mycelium.server` are the source of truth for what a
-# tool does. Read tools start with one of `_READ_PREFIXES`; destructive
-# operations start with `_ADMIN_PREFIXES`; everything else is a write.
-# Used by both the REST mirror (http/tool_routes.py) and the MCP @tool wrapper
-# (server/registry.py) so the two surfaces enforce the same policy.
-
-_READ_PREFIXES = ("list_", "get_", "search_", "grep_", "discover_", "find_")
-_ADMIN_PREFIXES = ("delete_", "merge_")
-
-
-def required_role_for(func_name: str) -> Role:
-    if func_name.startswith(_ADMIN_PREFIXES):
-        return "admin"
-    if func_name.startswith(_READ_PREFIXES):
-        return "reader"
-    return "writer"
-
-
 def principal_satisfies(principal: Principal, required: str) -> bool:
     # Drafters can invoke every write/delete/merge tool: the @tool wrapper
     # intercepts and redirects their calls to a draft instead of touching

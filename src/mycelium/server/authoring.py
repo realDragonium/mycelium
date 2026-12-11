@@ -73,7 +73,7 @@ def _validate_statement_refs(
     return statement_rows
 
 
-@draftable_tool
+@draftable_tool(role="writer")
 def upsert_statement(
     kind: str,
     text: str,
@@ -226,7 +226,7 @@ def upsert_statement(
     return response
 
 
-@draftable_tool
+@draftable_tool(role="writer")
 def upsert_statements(
     statements: list[BatchStatementSpec],
     system: str | None = None,
@@ -357,7 +357,7 @@ def upsert_statements(
     return response
 
 
-@draftable_tool
+@draftable_tool(role="writer")
 def replace_text(
     id: str, text: str, allow_phrasing_violations: bool = False
 ) -> dict[str, Any]:
@@ -401,7 +401,7 @@ def replace_text(
     return response
 
 
-@draftable_tool
+@draftable_tool(role="writer")
 def patch_statement(
     id: str,
     kind: str | None = None,
@@ -496,7 +496,7 @@ def patch_statement(
     return response
 
 
-@draftable_tool
+@draftable_tool(role="admin")
 def merge_statements(from_id: str, into_id: str) -> dict[str, Any]:
     """Merge one Statement into another and delete the source.
 
@@ -601,7 +601,7 @@ def merge_statements(from_id: str, into_id: str) -> dict[str, Any]:
     }
 
 
-@draftable_tool
+@draftable_tool(role="admin")
 def delete_statement(id: str) -> dict[str, Any]:
     """Permanently delete a statement with no replacement.
 

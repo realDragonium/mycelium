@@ -35,7 +35,7 @@ class AliasSuggestions(BaseModel):
     suggestions: list[alias_suggestions.Entry]
 
 
-@tool
+@tool(role="reader")
 def get_names_workspace(
     view: NamesView = "catalogue",
     q: str = "",

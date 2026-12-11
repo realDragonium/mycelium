@@ -100,7 +100,7 @@ def ask(
     return {"outcome": result.outcome, "question": result.question}
 
 
-@tool
+@tool(role="writer")
 def ingest(text: str, system: str | None = None) -> dict[str, Any]:
     """Extract knowledge from free text and emit a reviewable DRAFT of proposed
     substrate changes. Never writes to the substrate live.
@@ -159,7 +159,7 @@ def ingest(text: str, system: str | None = None) -> dict[str, Any]:
     return response
 
 
-@tool
+@tool(role="writer")
 def connect_statements(statement_ids: list[str]) -> dict[str, Any]:
     """Propose links and concept mentions for existing statements that have
     none, as a reviewable DRAFT. Never writes to the substrate live.
