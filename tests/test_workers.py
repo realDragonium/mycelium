@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextvars
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -51,3 +52,24 @@ def test_a_delayed_worker_stopped_before_its_first_interval_runs_no_pass():
 
     assert not worker.running()
     assert passes == []
+
+
+def test_a_run_sees_the_spawning_context_and_is_tracked_until_it_ends():
+    actor: contextvars.ContextVar[str] = contextvars.ContextVar("actor")
+    release = threading.Event()
+    seen: list[str] = []
+
+    def run() -> None:
+        release.wait(2)
+        seen.append(actor.get())
+
+    runs = workers.Runs("test-run")
+    actor.set("admin")
+    runs.spawn("r1", run)
+    actor.set("someone else")
+    assert "r1" in runs
+    release.set()
+    runs.wait_all()
+
+    assert seen == ["admin"]
+    assert "r1" not in runs
