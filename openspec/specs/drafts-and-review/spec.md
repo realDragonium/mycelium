@@ -202,7 +202,7 @@ The system SHALL let only the creator attach pull request metadata (`repository`
 - **THEN** the call is refused with an error naming the draft that owns it
 
 ### Requirement: Stale assessments
-The system SHALL mark a review assessment `stale` whenever the draft's current revision differs from the revision the assessment was made against, in `get_draft`, `get_draft_review_run` and the `GET /api/drafts` summary.
+The system SHALL mark a review assessment `stale` whenever the draft's current revision differs from the revision the assessment was made against, in `get_draft` and the `GET /api/drafts` summary.
 
 #### Scenario: Evidence changed after review
 - **WHEN** the creator changes an operation's evidence after a review attempt completed
