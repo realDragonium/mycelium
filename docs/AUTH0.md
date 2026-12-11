@@ -164,8 +164,9 @@ sudo systemctl restart mycelium
 
 ## 7. Test the login flow
 
-1. Open `https://mycelium.example.com/` in a fresh browser (or
-   incognito, to avoid cached cookies).
+1. Open `https://mycelium.example.com/ui/` in a fresh browser (or
+   incognito, to avoid cached cookies). The root address shows the
+   public connect page and asks for no login.
 2. The middleware sees no session and redirects the browser through
    `/auth/logout` to `/auth/login`, which starts the OIDC dance.
 3. Auth0's hosted login page appears. Log in.

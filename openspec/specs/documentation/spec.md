@@ -964,7 +964,7 @@ The system SHALL write `index.html` listing the written pages as a tree under th
 - **THEN** the home page lists every page in one group and no page has a context block
 
 ### Requirement: Site search
-The system SHALL write a search index with the site and put a search box on every page that searches, in the browser and without a network request, the titles, other names, headings and text of written pages and the names and descriptions of generated pages. A written page SHALL rank above a generated one, a match in a title or name above a match in text, and a whole word above the start of a word.
+The system SHALL write a search index with the site and put a search box on every page that searches, in the browser and without a network request, the titles, other names, headings and text of written pages and the names and descriptions of generated pages. Results SHALL be ordered by how well they match: a match in a title or name above a match in text, and a whole word above the start of a word. Among results that match equally well, a written page SHALL rank above a generated one.
 
 #### Scenario: Finding a page by another name
 - **WHEN** a reader types "data export" and the page Workspace export is also called "data export"
