@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .. import phrasing, store, when_expression
-from ..when_expression import WhenExpression
+from ..when_expression import UncheckedWhen, WhenExpression
 from .runtime import _db
 from .specs import BatchStatementSpec
 from .write_checks import _collect_flip_errors, _phrasing_gate, _resolve_when_tree
@@ -24,21 +24,20 @@ from .write_checks import _collect_flip_errors, _phrasing_gate, _resolve_when_tr
 ResolvedLink = tuple[int | str, str, WhenExpression | None]
 
 
-def _at_refs_in_when(when: dict[str, Any] | None) -> list[int]:
+def _at_refs_in_when(when: UncheckedWhen | None) -> list[int]:
     """Return every `@N` index referenced anywhere in a when-tree.
-    Used by the batch upsert's cascade detection, which runs before the
-    tree is validated."""
+    Used by the batch upsert's cascade detection. Raises ValueError on a
+    malformed tree, so the batch fails before anything is written."""
     if when is None:
         return []
-    if "statement_id" not in when:
-        return [ref for child in when["of"] for ref in _at_refs_in_when(child)]
-    leaf_id = when["statement_id"]
-    if isinstance(leaf_id, str) and leaf_id.startswith("@"):
-        try:
-            return [int(leaf_id[1:])]
-        except ValueError:
-            pass
-    return []
+    out: list[int] = []
+    for leaf_id in when_expression.leaves(when_expression.validate(when)):
+        if leaf_id.startswith("@"):
+            try:
+                out.append(int(leaf_id[1:]))
+            except ValueError:
+                continue
+    return out
 
 
 def _batch_phrasing_pass(
