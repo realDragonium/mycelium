@@ -11,22 +11,17 @@ doesn't support cross-database FKs anyway, which is exactly the
 property we want — the substrate has zero schema dependencies on
 identity.
 
-The schema is one CREATE-IF-NOT-EXISTS script; `migrate` adds the few
-columns older files lack and drops the columns and constraint they still
-carry, without the substrate's `user_version` runner.
+The schema is one CREATE-IF-NOT-EXISTS script.
 """
 
 from __future__ import annotations
 
-import logging
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from . import request_timing
 from .connections import ConnectionProvider
-
-_log = logging.getLogger("mycelium.auth")
 
 AUTH_SCHEMA = """
 -- Identities. Humans authenticate via OIDC (oidc_issuer + oidc_subject
@@ -220,82 +215,9 @@ def reset() -> None:
 
 
 def migrate(conn: sqlite3.Connection) -> None:
-    """Create / update tables. Idempotent (CREATE TABLE IF NOT EXISTS).
-
-    Also drops the legacy CHECK on the role/scope columns if an existing DB
-    still has it. Roles are free-form TEXT now — the valid set lives in code
-    (auth.Role), so adding a role never needs a DB migration. SQLite can't
-    ALTER a CHECK in place, so we rebuild the affected tables (users,
-    mcp_tokens, invites) preserving every row.
-    """
-    # Before the schema script: its `mcp_tokens_prev_hash` index cannot be
-    # created against an older table that still lacks the column.
-    _add_token_overlap_columns(conn)
     conn.executescript(AUTH_SCHEMA)
-    _add_oauth_code_resource(conn)
-    _drop_audience_columns(conn)
-    rebuilt = _drop_role_check(conn)
-    _retire_asker_role(conn)
-    if rebuilt:
-        # Rebuild dropped explicit indexes along with the old table;
-        # re-running the schema script restores them (all CREATE INDEX
-        # statements are IF NOT EXISTS, so this is a no-op for fresh DBs).
-        conn.executescript(AUTH_SCHEMA)
     _expire_legacy_oauth_tokens(conn)
     conn.commit()
-
-
-def _add_token_overlap_columns(conn: sqlite3.Connection) -> None:
-    """Add `mcp_tokens.prev_hash` / `prev_expires_at` to a DB created before
-    a refresh kept the secret it replaced. Existing rows have no previous
-    secret to honor, so NULL is the right starting value.
-
-    Nothing to do when the table isn't there yet — the schema script that
-    runs next creates it with both columns, and its index with them."""
-    columns = {r["name"] for r in conn.execute("PRAGMA table_info(mcp_tokens)")}
-    if columns and "prev_hash" not in columns:
-        conn.execute("ALTER TABLE mcp_tokens ADD COLUMN prev_hash TEXT")
-        conn.execute("ALTER TABLE mcp_tokens ADD COLUMN prev_expires_at TEXT")
-
-
-def _add_oauth_code_resource(conn: sqlite3.Connection) -> None:
-    """Add `oauth_codes.resource` to a DB created before it existed.
-
-    The schema script only runs CREATE TABLE IF NOT EXISTS, so an existing
-    auth DB keeps its old column set — the token endpoint would then fail
-    on every exchange looking for a column that is only in the script.
-
-    Codes issued before the upgrade have NULL here and exchange as though
-    no resource was requested. They live 60 seconds, so the window closes
-    on its own.
-    """
-    columns = {r["name"] for r in conn.execute("PRAGMA table_info(oauth_codes)")}
-    if "resource" not in columns:
-        conn.execute("ALTER TABLE oauth_codes ADD COLUMN resource TEXT")
-
-
-def _drop_audience_columns(conn: sqlite3.Connection) -> None:
-    """Drop the audience users, tokens and OAuth codes were once scoped to.
-    Audiences now only bound documentation, so a scoped user or token
-    becomes unscoped and reads what its role allows; each one is logged.
-    Runs before the role-check rebuild, whose new tables lack the column."""
-    for table in ("users", "mcp_tokens", "oauth_codes"):
-        columns = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
-        if "audience_id" not in columns:
-            continue
-        # A code is a live secret and expires within a minute; not logged.
-        if table != "oauth_codes":
-            for row in conn.execute(
-                f"SELECT id, audience_id FROM {table} WHERE audience_id IS NOT NULL"
-            ):
-                _log.warning(
-                    "%s %s was scoped to audience %r and now reads what its "
-                    "role allows",
-                    table,
-                    row["id"],
-                    row["audience_id"],
-                )
-        conn.execute(f"ALTER TABLE {table} DROP COLUMN audience_id")
 
 
 # Long enough that a client in daily use is not cut off by the upgrade itself.
@@ -314,132 +236,3 @@ def _expire_legacy_oauth_tokens(conn: sqlite3.Connection) -> None:
         "WHERE client_id IS NOT NULL AND expires_at IS NULL",
         ((datetime.now(UTC) + LEGACY_OAUTH_TOKEN_GRACE).isoformat(),),
     )
-
-
-def _retire_asker_role(conn: sqlite3.Connection) -> None:
-    """Turn the retired `asker` role into `reader` on users, tokens (OAuth
-    grants included) and invites: reader is now the minimum, so every
-    account reads every statement. Logs how many rows changed."""
-    for table, column in (
-        ("users", "role"),
-        ("mcp_tokens", "scope"),
-        ("invites", "role"),
-    ):
-        changed = conn.execute(
-            f"UPDATE {table} SET {column} = 'reader' WHERE {column} = 'asker'"
-        ).rowcount
-        if changed:
-            _log.warning(
-                "%d %s with the retired asker role now have reader", changed, table
-            )
-
-
-def _drop_role_check(conn: sqlite3.Connection) -> bool:
-    """Drop the legacy CHECK constraint on the role-bearing columns
-    (users.role, mcp_tokens.scope, invites.role). Returns True iff any
-    rebuild ran.
-
-    Roles are free-form TEXT now: the valid set lives in code (auth.Role),
-    so adding a role never touches the DB. Existing DBs created with the old
-    `CHECK (role IN (...))` are rebuilt without it. Detection is a substring
-    check on `sqlite_master.sql` for the column's role/scope CHECK — present
-    means the old form, absent means already free-form. Idempotent: a fresh
-    DB written from AUTH_SCHEMA has no such CHECK.
-    """
-    # (table, new-schema body — same as AUTH_SCHEMA but standalone, used
-    # to recreate the table under a temp name during rebuild).
-    rebuilds = {
-        "users": """
-            CREATE TABLE users_new (
-                id            TEXT PRIMARY KEY,
-                type          TEXT NOT NULL CHECK (type IN ('human', 'service')),
-                email         TEXT,
-                name          TEXT NOT NULL,
-                role          TEXT NOT NULL,
-                status        TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'suspended')),
-                oidc_issuer   TEXT,
-                oidc_subject  TEXT,
-                created_at    TEXT NOT NULL,
-                created_by    TEXT,
-                last_login_at TEXT,
-                UNIQUE (oidc_issuer, oidc_subject),
-                UNIQUE (email)
-            )
-        """,
-        "mcp_tokens": """
-            CREATE TABLE mcp_tokens_new (
-                id              TEXT PRIMARY KEY,
-                user_id         TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                name            TEXT NOT NULL,
-                prefix          TEXT NOT NULL UNIQUE,
-                hash            TEXT NOT NULL,
-                scope           TEXT NOT NULL,
-                created_at      TEXT NOT NULL,
-                last_used_at    TEXT,
-                revoked_at      TEXT,
-                client_id       TEXT REFERENCES oauth_clients(client_id) ON DELETE SET NULL,
-                expires_at      TEXT,
-                prev_hash       TEXT,
-                prev_expires_at TEXT
-            )
-        """,
-        "invites": """
-            CREATE TABLE invites_new (
-                id          TEXT PRIMARY KEY,
-                email       TEXT NOT NULL,
-                role        TEXT NOT NULL,
-                token       TEXT NOT NULL UNIQUE,
-                invited_by  TEXT REFERENCES users(id),
-                created_at  TEXT NOT NULL,
-                expires_at  TEXT,
-                accepted_at TEXT,
-                accepted_by TEXT REFERENCES users(id)
-            )
-        """,
-    }
-    any_rebuilt = False
-    # FKs must be OFF for the swap, can't be toggled inside a tx, and
-    # the rebuild itself runs inside a single BEGIN…COMMIT so a crash
-    # mid-migration leaves the old table intact.
-    conn.execute("PRAGMA foreign_keys = OFF")
-    try:
-        for table, new_ddl in rebuilds.items():
-            row = conn.execute(
-                "SELECT sql FROM sqlite_master WHERE type='table' AND name = ?",
-                (table,),
-            ).fetchone()
-            if row is None:
-                continue  # fresh DB — schema script already created it
-            current_sql = row["sql"] or ""
-            marker = "CHECK (scope IN" if table == "mcp_tokens" else "CHECK (role IN"
-            if marker not in current_sql:
-                continue  # already free-form (no role/scope CHECK)
-            cols = [
-                c["name"]
-                for c in conn.execute(f"PRAGMA table_info({table})").fetchall()
-            ]
-            col_list = ", ".join(cols)
-            conn.execute("BEGIN")
-            try:
-                # An earlier build could leave a half-copied table behind.
-                conn.execute(f"DROP TABLE IF EXISTS {table}_new")
-                conn.execute(new_ddl)
-                conn.execute(
-                    f"INSERT INTO {table}_new ({col_list}) SELECT {col_list} FROM {table}"
-                )
-                conn.execute(f"DROP TABLE {table}")
-                conn.execute(f"ALTER TABLE {table}_new RENAME TO {table}")
-                # Sanity check: surfaces FK breakage before we commit.
-                broken = conn.execute("PRAGMA foreign_key_check").fetchall()
-                if broken:
-                    raise RuntimeError(
-                        f"auth migration broke foreign keys after rebuilding {table}: {broken}"
-                    )
-                conn.execute("COMMIT")
-            except Exception:
-                conn.execute("ROLLBACK")
-                raise
-            any_rebuilt = True
-    finally:
-        conn.execute("PRAGMA foreign_keys = ON")
-    return any_rebuilt

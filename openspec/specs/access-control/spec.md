@@ -400,12 +400,12 @@ Each OAuth grant SHALL be one token row owned by the consenting user, listed amo
 - **WHEN** a user revokes their `OAuth: Desktop client` token
 - **THEN** the client's access token and refresh token no longer work
 
-### Requirement: Retired asker role
-The auth store SHALL turn the retired `asker` role into `reader` on users, tokens (OAuth grants included) and invites when it starts, logging how many rows of each changed, and a restored backup SHALL read `asker` as `reader`, logging a deprecation warning.
+### Requirement: Archived roles are roles of this build
+An import SHALL refuse an archive whose users, tokens or invites name a role this build does not have, the retired `asker` included, before it changes the target.
 
-#### Scenario: Upgrading an instance with an asker token
-- **WHEN** an instance holding a token with scope `asker` starts on this build
-- **THEN** the token has scope `reader` and reads every statement
+#### Scenario: Importing an archive that names the asker role
+- **WHEN** an archive holding a user with role `asker` is imported
+- **THEN** the import fails naming the role and the target data directory is unchanged
 
 ### Requirement: Web app parity over MCP
 Every action a person can take on the knowledge base through the web app's HTTP routes SHALL also be an MCP tool that applies the same role rules, real-principal rules, validation, revision checks and audit records. A route MAY have no tool only when it operates the server or is no action a person takes, and the system SHALL state that reason for each such route.

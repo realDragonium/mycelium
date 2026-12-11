@@ -871,21 +871,9 @@ ignores the new table. To return to the earlier wording, restore it from
 **Version history** in **Settings → Prompts**.
 
 The first start of a build without research runs deletes what that feature
-left: the `research_runs` table in `mycelium-drafts.db`, and the research
-instructions, model selection, limits, sources and concurrency limit in
-`mycelium-prompts.db`. Drafts that research runs created are ordinary drafts
-and stay.
-
-The first start of a build where audiences no longer scope principals drops
-`audience_id` from the users, MCP tokens and OAuth codes in
-`mycelium-auth.db`. A user or token that was scoped to an audience now reads
-what its role allows, and each one is logged as a warning naming its id and
-former audience. A code-only rollback adds the column back empty, so every
-principal stays unscoped.
-
-The same start turns the retired `asker` role into `reader` on users, MCP
-tokens (OAuth grants included) and invites, logging how many rows of each
-changed.
+left: the research instructions, model selection, limits, sources and
+concurrency limit in `mycelium-prompts.db`. Drafts that research runs created
+are ordinary drafts and stay.
 
 Each start withdraws open drafts in `mycelium-drafts.db` that have no
 operations, no creator and no repository source. Earlier builds' connect and
