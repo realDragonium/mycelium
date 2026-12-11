@@ -1056,19 +1056,17 @@ def _submit_agent_task(
         proposal = Proposal.model_validate(result)
     except ValidationError as exc:
         findings = [agent_tasks.Finding(check="shape", problem=str(exc))]
-        if task.failures >= agent_tasks.refusal_retries():
-            doc_plans.finish_plan(
-                drafts, plan_id, error="The agent's proposal was malformed."
-            )
-            return agent_tasks.closed(
-                drafts,
-                task,
-                "Refused too often; the plan failed.",
-                failed=True,
-                findings=findings,
-            )
-        return agent_tasks.refused(
-            drafts, task, findings, agent_tasks.refusal_retries() - task.failures
+        if left := agent_tasks.retries_left(task):
+            return agent_tasks.refused(drafts, task, findings, left)
+        doc_plans.finish_plan(
+            drafts, plan_id, error="The agent's proposal was malformed."
+        )
+        return agent_tasks.closed(
+            drafts,
+            task,
+            "Refused too often; the plan failed.",
+            failed=True,
+            findings=findings,
         )
     planned = _agent_target(task)
     limits = product_settings.get(product_settings.DocumentationPlanningSettings)

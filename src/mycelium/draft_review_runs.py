@@ -1214,6 +1214,30 @@ def _refusal(reason: str) -> Assessment:
     )
 
 
+def _checked(
+    result: Assessment,
+    part: Part,
+    inspection: DraftReviewInspection,
+    settings: draft_review_settings.Snapshot,
+) -> Assessment:
+    """One part's assessment as either reviewer's is accepted, or the
+    `ValueError` that refuses it."""
+    result = _without_redundant_tool_names(result, inspection)
+    draft_review_model.validate_assessment(result)
+    _validate_alias_decisions(result, part, inspection, settings)
+    others = {str(op["operation_ref"]) for op in _ops(inspection)} - part.refs
+    outside = [
+        ref
+        for correction in result.corrections
+        if (ref := correction.operation_ref) in others
+    ]
+    if outside:
+        raise ValueError(
+            "a correction names an operation of another part: " + ", ".join(outside)
+        )
+    return result
+
+
 def _validate_alias_decisions(
     result: Assessment,
     part: Part,
@@ -1289,23 +1313,9 @@ def _review(
     if reason is not None:
         return [(_whole(inspection), _refusal(reason))], []
     results = []
-    every = {str(op["operation_ref"]) for op in _ops(inspection)}
     for item in contexts:
         result = _assess(item.context, settings, limits, instructions)
-        result = _without_redundant_tool_names(result, inspection)
-        draft_review_model.validate_assessment(result)
-        _validate_alias_decisions(result, item.part, inspection, settings)
-        outside = [
-            ref
-            for correction in result.corrections
-            if (ref := correction.operation_ref) in every - item.part.refs
-        ]
-        if outside:
-            raise ValueError(
-                "a part's correction names an operation of another part: "
-                + ", ".join(outside)
-            )
-        results.append((item.part, result))
+        results.append((item.part, _checked(result, item.part, inspection, settings)))
     reads: dict[str, Read] = {}
     for item in contexts:
         for read in item.reads:
@@ -2380,20 +2390,8 @@ def _submit_agent_review(
         for index, (part, assessment) in enumerate(
             zip(parts, review.parts, strict=True), start=1
         ):
-            assessment = _without_redundant_tool_names(assessment, inspection)
             try:
-                draft_review_model.validate_assessment(assessment)
-                _validate_alias_decisions(assessment, part, inspection, settings)
-                outside = [
-                    ref
-                    for correction in assessment.corrections
-                    if (ref := correction.operation_ref) in set(ops) - part.refs
-                ]
-                if outside:
-                    raise ValueError(
-                        "a correction names an operation of another part: "
-                        + ", ".join(outside)
-                    )
+                assessment = _checked(assessment, part, inspection, settings)
             except ValueError as exc:
                 raise ValueError(f"part {index}: {exc}") from exc
             results.append((part, assessment))
@@ -2403,10 +2401,8 @@ def _submit_agent_review(
         )
     except (ValueError, TypeError) as exc:
         findings = [agent_tasks.Finding(check="review", problem=str(exc))]
-        if task.failures < agent_tasks.refusal_retries():
-            return agent_tasks.refused(
-                conn, task, findings, agent_tasks.refusal_retries() - task.failures
-            )
+        if left := agent_tasks.retries_left(task):
+            return agent_tasks.refused(conn, task, findings, left)
         # The agent stands as reviewer of the failed attempt, as a model
         # does, so a second failure can reject the draft.
         run.reviewer_id = claimant

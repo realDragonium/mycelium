@@ -478,20 +478,18 @@ def _submit_agent_task(
     except ValidationError as exc:
         findings = [agent_tasks.Finding(check="shape", problem=str(exc))]
     if findings:
-        if task.failures >= agent_tasks.refusal_retries():
-            with store.transaction(conn):
-                store.audience_labels.record_failure(
-                    conn, list(batch.texts), "An agent's labels were refused."
-                )
-            return agent_tasks.closed(
-                drafts,
-                task,
-                "Refused too often; the statements wait to be labelled again.",
-                failed=True,
-                findings=findings,
+        if left := agent_tasks.retries_left(task):
+            return agent_tasks.refused(drafts, task, findings, left)
+        with store.transaction(conn):
+            store.audience_labels.record_failure(
+                conn, list(batch.texts), "An agent's labels were refused."
             )
-        return agent_tasks.refused(
-            drafts, task, findings, agent_tasks.refusal_retries() - task.failures
+        return agent_tasks.closed(
+            drafts,
+            task,
+            "Refused too often; the statements wait to be labelled again.",
+            failed=True,
+            findings=findings,
         )
     limits = product_settings.get(product_settings.AudienceLabellingSettings)
     labelled = _apply(
