@@ -255,11 +255,6 @@ are failures older than about two hours and forty minutes, such as those in a
 restored copy of another instance or from before a long outage: the sweep
 does not review, and possibly apply, them unasked.
 
-Earlier versions paused an attempt when the monthly AI budget was spent.
-Mycelium has no budget any more (see [AI models](AI_MODELS.md#ai-usage)), so
-the sweep resumes such a `paused` attempt with the attempt and retry counts it
-had; it is not in the backlog meanwhile.
-
 When the supplied knowledge cannot settle how the draft fits and a person's
 answer would, such as whether a new concept is the same as a live one, the
 reviewer answers `needs_context` with specific questions. With the application
@@ -475,7 +470,7 @@ interfaces expose the latest `review_assessment`, including the items below.
 `run_id`, status, label, application outcome and staleness, and filter on its
 `label` and `application`.
 
-- Status (`running`, `completed`, `failed`, `paused`), assessed revision, and
+- Status (`running`, `completed`, `failed`), assessed revision, and
   staleness.
 - Selected provider/model, reviewer ID, and control/model settings revisions. Historical attempts
   retain unknown metadata; a selected model does not imply a provider was called.

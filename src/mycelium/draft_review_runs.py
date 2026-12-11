@@ -291,9 +291,8 @@ SWEEP_INTERVAL_S = 60.0
 
 @request_timing.tracked("background draft review sweep")
 def sweep(now: datetime | None = None) -> list[str]:
-    """Resume reviews an earlier version's AI budget paused, retry failed
-    reviews after backoff, stop those past their retries and start again
-    those an admin retried. Returns the draft ids started."""
+    """Retry failed reviews after backoff, stop those past their retries and
+    start again those an admin retried. Returns the draft ids started."""
     now = now or datetime.now(UTC)
     try:
         settings = _settings()
@@ -326,26 +325,9 @@ def sweep(now: datetime | None = None) -> list[str]:
             continue
         if not _retry_due(run, now, retries):
             continue
-        if run.status == "paused":
-            again = _start_retry(
-                row["id"],
-                run,
-                now,
-                attempt=run.attempt,
-                retries=run.retries,
-                previous_failure=run.previous_failure,
-                limit=retries,
-            )
-        else:
-            again = _start_retry(
-                row["id"],
-                run,
-                now,
-                attempt=1,
-                retries=run.retries + 1,
-                limit=retries,
-            )
-        if again:
+        if _start_retry(
+            row["id"], run, now, attempt=1, retries=run.retries + 1, limit=retries
+        ):
             started.append(row["id"])
     return started
 
@@ -357,7 +339,6 @@ def _start_retry(
     *,
     attempt: int,
     retries: int,
-    previous_failure: str | None = None,
     limit: int | None = None,
 ) -> bool:
     """`limit` None: an admin retried the run, so it starts whatever its
@@ -368,7 +349,7 @@ def _start_retry(
             rerun=True,
             attempt=attempt,
             retries=retries,
-            previous_failure=previous_failure or run.detail,
+            previous_failure=run.detail,
             admit=_still_due(run, now, limit),
         )
     except NotAdmitted:
@@ -406,8 +387,6 @@ def _exhausted(run: ReviewRun, retries: int) -> bool:
 
 
 def _retry_due(run: ReviewRun, now: datetime, retries: int) -> bool:
-    if run.status == "paused":
-        return True
     if not _retryable(run) or run.retries >= retries or run.finished_at is None:
         return False
     finished = datetime.fromisoformat(run.finished_at)
@@ -473,7 +452,7 @@ def _in_backlog(run: ReviewRun | None, current: Mode, external: bool = False) ->
     to a curator."""
     if run is None:
         return True
-    if run.status in {"running", "paused"}:
+    if run.status == "running":
         return False
     if run.application == "held":
         return run.stale or external

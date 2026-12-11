@@ -324,7 +324,6 @@ pre.code.tall { max-height: 360px; overflow: auto; }
 .fchip { display: inline-flex; align-items: center; gap: 7px; padding: 5px 11px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg-1); font-family: var(--mono); font-size: var(--fs-2xs); color: var(--ink-3); transition: all 0.12s; }
 .fchip:hover { border-color: var(--line-strong); color: var(--ink-2); }
 .fchip.on { border-color: var(--bio-line); background: var(--bio-bg); color: var(--bio); }
-.fchip.on.flag { border-color: color-mix(in oklab, var(--warn) 42%, var(--line)); background: var(--warn-bg); color: var(--warn); }
 .fchip .fc-ct { color: var(--ink-5); }
 .fchip.on .fc-ct { color: currentColor; opacity: 0.8; }
 .chip-row { display: flex; flex-wrap: wrap; gap: 7px; margin: 10px 0; }
@@ -779,10 +778,8 @@ a.list-row:hover .lr-title { color: var(--bio); }
 .ops { display: flex; flex-direction: column; gap: 10px; }
 .op { border: 1px solid var(--line); border-left: 3px solid var(--write); border-radius: var(--r-md); background: var(--bg-1); overflow: hidden; transition: box-shadow 0.12s, border-color 0.12s; }
 .op:hover, .op.active { box-shadow: 0 0 0 1px var(--write-bg-2); }
-.op.flagged { border-left-color: var(--warn); }
 .op-head { display: flex; align-items: center; gap: 10px; padding: 9px 13px; border-bottom: 1px solid var(--line-soft); background: var(--bg-2); }
 .op-head .op-plus { color: var(--write); font-family: var(--mono); font-weight: 600; }
-.op.flagged .op-plus { color: var(--warn); }
 .op-type { font-family: var(--mono); font-size: var(--fs-2xs); color: var(--write); text-transform: lowercase; padding: 2px 7px; border: 1px solid var(--write-line); border-radius: 4px; background: var(--write-bg); }
 .op-seq { font-family: var(--mono); font-size: var(--fs-2xs); color: var(--ink-5); }
 .op-head .op-spacer { flex: 1; }
@@ -801,8 +798,6 @@ a.list-row:hover .lr-title { color: var(--bio); }
 .op-name-line .arr { color: var(--ink-5); }
 .op-link-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: var(--fs-sm); color: var(--ink-2); }
 .op-link-line .lp { padding: 6px 10px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--bg-2); font-family: var(--mono); font-size: var(--fs-2xs); color: var(--ink-2); max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.op-flag-reason { margin-top: 11px; padding: 9px 12px; border-radius: var(--r-sm); background: var(--warn-bg); border: 1px solid color-mix(in oklab, var(--warn) 30%, var(--line)); font-size: var(--fs-sm); color: var(--ink-2); line-height: 1.5; display: flex; gap: 9px; }
-.op-flag-reason .ofr-i { color: var(--warn); flex: 0 0 auto; }
 
 /* Ask: panels inside the answer card; heads that collapse are buttons. */
 .answer-card .ask-panels { padding: 0 18px 20px; }

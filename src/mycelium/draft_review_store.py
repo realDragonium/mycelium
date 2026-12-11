@@ -148,7 +148,7 @@ class ReviewRun(BaseModel):
     model_config = ConfigDict(extra="forbid")
     run_id: str
     draft_id: str
-    status: Literal["running", "completed", "failed", "paused"] = "running"
+    status: Literal["running", "completed", "failed"] = "running"
     mode: Mode
     draft_revision: int
     #: `agent` when an external agent reviews it (`model` is then None and
@@ -195,6 +195,23 @@ def migrate(conn: sqlite3.Connection) -> None:
         CREATE UNIQUE INDEX IF NOT EXISTS draft_review_run_active
         ON draft_review_runs(draft_id) WHERE status = 'running';
     """)
+    _fail_paused_runs(conn)
+
+
+def _fail_paused_runs(conn: sqlite3.Connection) -> None:
+    """v0.3.0 and v0.4.0 paused a review at the monthly AI budget. Such a run
+    becomes an ordinary failed one. Delete when the upgrade floor passes the
+    first release holding this rewrite."""
+    conn.execute(
+        "UPDATE draft_review_runs SET status = 'failed', "
+        "body_json = json_set(body_json, '$.status', 'failed') "
+        "WHERE status = 'paused'"
+    )
+    conn.execute(
+        "UPDATE drafts SET review_assessment_json = "
+        "json_set(review_assessment_json, '$.status', 'failed') "
+        "WHERE json_extract(review_assessment_json, '$.status') = 'paused'"
+    )
 
 
 def latest(conn: sqlite3.Connection, draft_id: str) -> ReviewRun | None:

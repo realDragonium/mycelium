@@ -82,8 +82,8 @@ def _unsupported_draft():
         drafts_store.add_op(
             conn,
             draft_id=draft_id,
-            kind="flag",
-            payload={"message": "A person should inspect this item."},
+            kind="retired_mutation",
+            payload={},
             created_by="drafter-1",
         )
         drafts_store.set_submitted(conn, draft_id)
