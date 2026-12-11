@@ -20,6 +20,7 @@ from pydantic import Field as PydField
 from .. import (
     docs_store,
     document_maintenance,
+    documentation_plan_view,
     documentation_planning,
     media,
     server,
@@ -247,20 +248,20 @@ def documentation_site_http(
 @router.get("/api/documentation/plans/{guideline_set}")
 def documentation_plan_http(
     guideline_set: str, request: Request
-) -> documentation_planning.PlanView:
+) -> documentation_plan_view.PlanView:
     _require_principal(request)
-    return documentation_planning.view(guideline_set)
+    return documentation_plan_view.view(guideline_set)
 
 
 @router.post("/api/documentation/plans/{guideline_set}")
 def plan_documentation_http(
     guideline_set: str, request: Request
-) -> documentation_planning.PlanView:
+) -> documentation_plan_view.PlanView:
     _enforce_role(request, "writer", real_role=True)
     documentation_planning.start(
         guideline_set, created_by=_require_principal(request).id
     )
-    return documentation_planning.view(guideline_set)
+    return documentation_plan_view.view(guideline_set)
 
 
 class PlanItemsBody(BaseModel):
