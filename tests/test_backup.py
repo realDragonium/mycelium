@@ -327,7 +327,8 @@ def _rewrite_archive(archive: Path, change: Callable[[Path], None]) -> None:
                     tar.add(item, arcname=str(item.relative_to(staging)))
 
 
-def test_an_archive_with_bytes_inside_media_jsonl_restores_them(tmp_path):
+@pytest.mark.parametrize("damaged", [False, True])
+def test_an_archive_with_bytes_inside_media_jsonl_restores_them(tmp_path, damaged):
     src = tmp_path / "src"
     src.mkdir()
     _seed_substrate(src)
@@ -335,12 +336,14 @@ def test_an_archive_with_bytes_inside_media_jsonl_restores_them(tmp_path):
     archive = tmp_path / "snap.tar.gz"
     backup.export_substrate(src, archive)
 
+    held = b"damaged" if damaged else media_samples.png()
+
     def as_an_earlier_build_wrote_it(staging: Path) -> None:
         shutil.rmtree(staging / "media")
         record = {
             "_kind": "media_blobs",
             "media_id": key.media_id,
-            "data": {"$b64": base64.b64encode(media_samples.png()).decode()},
+            "data": {"$b64": base64.b64encode(held).decode()},
         }
         with (staging / "media.jsonl").open("a", encoding="utf-8") as fp:
             fp.write(json.dumps(record) + "\n")
@@ -348,7 +351,10 @@ def test_an_archive_with_bytes_inside_media_jsonl_restores_them(tmp_path):
     _rewrite_archive(archive, as_an_earlier_build_wrote_it)
     backup.import_substrate(archive, tmp_path / "dst")
 
-    assert _restored_media(tmp_path / "dst", key) == (1, media_samples.png())
+    assert _restored_media(tmp_path / "dst", key) == (
+        1,
+        None if damaged else media_samples.png(),
+    )
 
 
 def test_media_bytes_that_do_not_match_their_hash_refuse_the_restore(tmp_path):

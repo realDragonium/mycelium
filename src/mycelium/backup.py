@@ -1135,6 +1135,10 @@ def _prepare_media_restore(
             absent.append(key.media_id)
             continue
         if hashlib.sha256(found.read_bytes()).hexdigest() != key.sha256:
+            if found.parent.name == _LEGACY_MEDIA_BYTES_DIR:
+                # An earlier build archived whatever its database held.
+                absent.append(key.media_id)
+                continue
             raise ValueError(
                 f"the archive's bytes for media {key.media_id} do not match "
                 "its content hash"
