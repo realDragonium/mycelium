@@ -43,22 +43,6 @@ class ProposedOp(BaseModel):
     targets_existing: list[str] = Field(default_factory=list)
 
 
-class CandidateLedger(BaseModel):
-    """One row of the per-candidate reconcile ledger — the anti-premature-
-    closure record proving each extracted fact was reconciled before
-    classification."""
-
-    candidate: str
-    classification: Literal[
-        "new", "duplicate", "refinement", "contradiction", "unphraseable", "unprocessed"
-    ]
-    #: existing ids this candidate was reconciled against.
-    matched_against: list[str] = Field(default_factory=list)
-    #: existing statements considered as link targets (the adjacency search).
-    link_candidates_considered: list[str] = Field(default_factory=list)
-    note: str = ""
-
-
 class DraftCreated(BaseModel):
     outcome: Literal["draft_created"] = "draft_created"
     #: the queued draft id ("drf_…") in the drafts DB. When the run proposed
