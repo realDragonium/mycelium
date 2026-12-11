@@ -197,7 +197,6 @@ _UNIVERSAL_PRON_LEMMAS = {
 
 # ─── hedges (regex on normalized text) ──────────────────────────────────────
 
-_HEDGE_WORDS = phrasing_cues.HEDGE_WORDS
 _HEDGE_RE = phrasing_cues.HEDGE_RE
 _HEDGE_PHRASE_RE = phrasing_cues.HEDGE_PHRASE_RE
 

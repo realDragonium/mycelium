@@ -1,22 +1,8 @@
 """Offline entity-graph layout baker.
 
 Reads the entity nodes and entity-to-entity links from the substrate DB,
-runs stress majorization (default) or a ForceAtlas2-style layout in LinLog
-mode, and writes the resulting 2D coordinates to ``entity-positions.json``
-next to the DB for the web UI.
-
-The ForceAtlas2 algorithm:
-
-  - Repulsion: every node repels every other with force proportional to
-    (1 + deg(i)) * (1 + deg(j)) / dist. Hubs push harder.
-  - Attraction (LinLog): every edge pulls its endpoints with force
-    log(1 + dist). Compared to linear attraction this produces visibly
-    more separation between clusters — the property we want.
-  - Gravity: each node is pulled toward the origin with force
-    proportional to (1 + deg) * dist (mild — just keeps things from
-    drifting off to infinity).
-  - Integration: Barnes-Hut would be faster, but for a few thousand
-    nodes the O(N²) loop in numpy is fine (vectorised, ~100ms/iter).
+runs stress majorization and writes the resulting 2D coordinates to
+``entity-positions.json`` next to the DB for the web UI.
 
 Run:
     python -m mycelium.entity_layout
@@ -381,102 +367,6 @@ def relax_overlaps(
     return pos
 
 
-def force_atlas_linlog(
-    n: int,
-    edges: list[tuple[int, int]],
-    deg: NDArray[np.float64],
-    *,
-    iters: int = 1200,
-    seed: int = 42,
-    scaling: float = 30.0,
-    gravity: float = 0.5,
-    dissuade_hubs: bool = True,
-) -> NDArray[np.float64]:
-    """Vectorised ForceAtlas2 in LinLog attraction mode with optional
-    "dissuade hubs". Returns an (n, 2) float array of positions.
-
-    Knobs that control visible clustering:
-        scaling       — repulsion strength. Higher = clusters pushed further apart.
-        gravity       — unit-vector pull toward origin (NOT Hooke spring;
-                        same magnitude at any distance). Just barely strong
-                        enough to stop disconnected nodes drifting off.
-        dissuade_hubs — divides attraction by the endpoint's mass. Heavy
-                        hub nodes get pulled toward their satellites less,
-                        so they sit at the centre of their cluster instead
-                        of being yanked toward neighbouring hubs.
-    """
-    rng = np.random.default_rng(seed)
-    # Larger initial scatter so the first iterations don't waste energy
-    # untangling a dense pile. Range ≈ ±50 — enough to give the LinLog
-    # attraction non-trivial edge lengths to work with from frame 1.
-    pos = rng.normal(0.0, 50.0, size=(n, 2)).astype(np.float64)
-    mass = 1.0 + deg  # ForceAtlas2 convention
-
-    edge_arr = (
-        np.array(edges, dtype=np.int64) if edges else np.zeros((0, 2), dtype=np.int64)
-    )
-    src_idx = edge_arr[:, 0]
-    dst_idx = edge_arr[:, 1]
-
-    speed = 1.0
-    speed_eff_max = 10.0
-
-    for _it in range(iters):
-        # ---- Repulsion (all-pairs, vectorised). O(N²).
-        dx = pos[:, 0:1] - pos[:, 0:1].T
-        dy = pos[:, 1:2] - pos[:, 1:2].T
-        dist2 = dx * dx + dy * dy
-        np.fill_diagonal(dist2, 1.0)
-        coeff = scaling * np.outer(mass, mass) / dist2
-        fx = (coeff * dx).sum(axis=1)
-        fy = (coeff * dy).sum(axis=1)
-
-        # ---- Attraction (LinLog). For each edge the unit pull magnitude
-        # is log(1 + d). With dissuade_hubs, the pull on each endpoint
-        # is divided by that endpoint's mass — heavy hubs barely move
-        # toward their satellites, so two hubs sharing a satellite no
-        # longer get yanked together via that satellite as a fulcrum.
-        if edge_arr.size:
-            ex = pos[dst_idx, 0] - pos[src_idx, 0]
-            ey = pos[dst_idx, 1] - pos[src_idx, 1]
-            ed = np.sqrt(ex * ex + ey * ey) + 1e-9
-            f = np.log1p(ed) / ed
-            if dissuade_hubs:
-                f_src = f / mass[src_idx]
-                f_dst = f / mass[dst_idx]
-            else:
-                f_src = f
-                f_dst = f
-            np.add.at(fx, src_idx, f_src * ex)
-            np.add.at(fy, src_idx, f_src * ey)
-            np.add.at(fx, dst_idx, -f_dst * ex)
-            np.add.at(fy, dst_idx, -f_dst * ey)
-
-        # ---- Gravity. FA2 standard: constant-magnitude pull toward
-        # origin (NOT a Hooke spring). Same strength at r=10 as r=10000,
-        # so it cannot overpower repulsion at any scale — it just stops
-        # nodes drifting off to infinity.
-        r = np.sqrt(pos[:, 0] ** 2 + pos[:, 1] ** 2) + 1e-9
-        gx = -gravity * mass * pos[:, 0] / r
-        gy = -gravity * mass * pos[:, 1] / r
-        fx += gx
-        fy += gy
-
-        # ---- Adaptive speed (FA2 style).
-        force_mag = np.sqrt(fx * fx + fy * fy) + 1e-9
-        # damping per-node — heavier nodes move slower (the same
-        # mechanism that produces the "settled hub" look)
-        traction = speed / (1.0 + np.sqrt(speed * force_mag))
-        eff = np.minimum(traction, speed_eff_max / force_mag)
-        pos[:, 0] += fx * eff
-        pos[:, 1] += fy * eff
-
-        # cool down over time so the last iterations are fine-tuning
-        speed = max(0.05, speed * 0.995)
-
-    return pos
-
-
 def normalize_positions(
     pos: NDArray[np.float64], target_radius: float = 2000.0
 ) -> NDArray[np.float64]:
@@ -497,35 +387,14 @@ def main(argv: list[str] | None = None) -> None:
     data_dir = Path(os.environ.get("MYCELIUM_DATA_DIR", "./.mycelium")).expanduser()
     ap.add_argument("--db", type=Path, default=data_dir / "mycelium.db")
     ap.add_argument("--output", type=Path, default=None)
-    ap.add_argument(
-        "--algorithm",
-        choices=["sm", "fa2"],
-        default="sm",
-        help="sm = stress majorization (default, best cluster shapes); "
-        "fa2 = ForceAtlas2 LinLog (force-directed, circular envelope)",
-    )
-    ap.add_argument(
-        "--iters",
-        type=int,
-        default=None,
-        help="iteration count (defaults: 300 for sm, 1200 for fa2)",
-    )
+    ap.add_argument("--iters", type=int, default=300)
     ap.add_argument("--seed", type=int, default=42)
-    ap.add_argument(
-        "--scaling", type=float, default=30.0, help="fa2: repulsion strength"
-    )
-    ap.add_argument("--gravity", type=float, default=0.5, help="fa2 only")
-    ap.add_argument(
-        "--no-dissuade-hubs",
-        action="store_true",
-        help="fa2: disable the dissuade-hubs attraction mode",
-    )
     ap.add_argument("--target-radius", type=float, default=2500.0)
     ap.add_argument(
         "--hub-edge-scale",
         type=float,
         default=0.08,
-        help="sm: edges incident to a degree-K node count as "
+        help="edges incident to a degree-K node count as "
         "(1 + alpha * K) graph-hops instead of 1. Pushes "
         "hubs further from their satellites and (through "
         "shared neighbours) further from other hubs. "
@@ -536,7 +405,7 @@ def main(argv: list[str] | None = None) -> None:
         "--min-dist",
         type=float,
         default=0.3,
-        help="sm: tiny overlap-prevention min distance "
+        help="tiny overlap-prevention min distance "
         "(graph-hop units). Mass-weighted so hubs don't "
         "move. Set 0 to disable.",
     )
@@ -560,55 +429,41 @@ def main(argv: list[str] | None = None) -> None:
     centroid_id = entities[centroid_idx]["id"] if centroid_idx is not None else None
     print(f"  centroid: {centroid_id}")
 
-    if args.algorithm == "sm":
-        iters = args.iters if args.iters is not None else 300
-        # Per-edge weight: (1 + alpha * max(deg_a, deg_b)). Edges
-        # touching a degree-100 hub count as ~9 hops with alpha=0.08.
-        edge_weight: NDArray[np.float64] | None = None
-        if args.hub_edge_scale > 0 and edges:
-            # Edges where one endpoint is a pendant (degree-1 leaf with no
-            # other connections) keep weight=1 — pendants sit one hop from
-            # their parent, just like in unweighted SM. Every other edge
-            # is scaled by max-endpoint-degree, which spreads hubs apart
-            # from each other and from bridging multi-connected entities.
-            ew = np.empty(len(edges), dtype=np.float64)
-            for i, (a, b) in enumerate(edges):
-                if min(deg[a], deg[b]) == 1:
-                    ew[i] = 1.0
-                else:
-                    ew[i] = 1.0 + args.hub_edge_scale * max(deg[a], deg[b])
-            edge_weight = ew
-            n_pendant = int((ew == 1.0).sum())
-            print(
-                f"running stress majorization for {iters} iterations "
-                f"(hub_edge_scale={args.hub_edge_scale}, "
-                f"{n_pendant}/{len(edges)} pendant edges) …"
-            )
-        else:
-            print(f"running stress majorization for {iters} iterations (unweighted) …")
-        pos = stress_majorization(
-            n,
-            edges,
-            iters=iters,
-            seed=args.seed,
-            edge_weight=edge_weight,
+    iters = args.iters
+    # Per-edge weight: (1 + alpha * max(deg_a, deg_b)). Edges
+    # touching a degree-100 hub count as ~9 hops with alpha=0.08.
+    edge_weight: NDArray[np.float64] | None = None
+    if args.hub_edge_scale > 0 and edges:
+        # Edges where one endpoint is a pendant (degree-1 leaf with no
+        # other connections) keep weight=1 — pendants sit one hop from
+        # their parent, just like in unweighted SM. Every other edge
+        # is scaled by max-endpoint-degree, which spreads hubs apart
+        # from each other and from bridging multi-connected entities.
+        ew = np.empty(len(edges), dtype=np.float64)
+        for i, (a, b) in enumerate(edges):
+            if min(deg[a], deg[b]) == 1:
+                ew[i] = 1.0
+            else:
+                ew[i] = 1.0 + args.hub_edge_scale * max(deg[a], deg[b])
+        edge_weight = ew
+        n_pendant = int((ew == 1.0).sum())
+        print(
+            f"running stress majorization for {iters} iterations "
+            f"(hub_edge_scale={args.hub_edge_scale}, "
+            f"{n_pendant}/{len(edges)} pendant edges) …"
         )
-        if args.min_dist > 0:
-            print(f"relaxing overlaps (min_dist={args.min_dist}) …")
-            pos = relax_overlaps(pos, deg, min_dist=args.min_dist)
     else:
-        iters = args.iters if args.iters is not None else 1200
-        print(f"running ForceAtlas2 LinLog for {iters} iterations …")
-        pos = force_atlas_linlog(
-            n,
-            edges,
-            deg,
-            iters=iters,
-            seed=args.seed,
-            scaling=args.scaling,
-            gravity=args.gravity,
-            dissuade_hubs=not args.no_dissuade_hubs,
-        )
+        print(f"running stress majorization for {iters} iterations (unweighted) …")
+    pos = stress_majorization(
+        n,
+        edges,
+        iters=iters,
+        seed=args.seed,
+        edge_weight=edge_weight,
+    )
+    if args.min_dist > 0:
+        print(f"relaxing overlaps (min_dist={args.min_dist}) …")
+        pos = relax_overlaps(pos, deg, min_dist=args.min_dist)
     pos = normalize_positions(pos, target_radius=args.target_radius)
 
     nodes = [
@@ -626,10 +481,7 @@ def main(argv: list[str] | None = None) -> None:
     payload = {
         "generated_at": datetime.now(UTC).isoformat(),
         "seed": args.seed,
-        "algorithm": args.algorithm,
         "iters": iters,
-        "scaling": args.scaling,
-        "gravity": args.gravity,
         "n_components": n_components,
         "centroid_id": centroid_id,
         "nodes": nodes,
