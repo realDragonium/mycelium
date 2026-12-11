@@ -15,6 +15,7 @@ import pytest
 
 from mycelium import embed, phrasing, server, store
 from mycelium.server import indexes, runtime
+from thread_helpers import Worker
 
 _DATABASES = ("mycelium.db", "mycelium-history.db")
 _TIMEOUT = 5
@@ -133,7 +134,7 @@ def test_snapshot_waits_for_an_index_write_in_flight(
     written = threading.Event()
     release = threading.Event()
     snapshot_at_lock = threading.Event()
-    snapshot_locked = threading.Event()
+    lock_held_when_snapshot_asked: list[bool] = []
     take_lock = indexes._flock
 
     def write() -> None:
@@ -144,14 +145,14 @@ def test_snapshot_waits_for_an_index_write_in_flight(
 
     @contextlib.contextmanager
     def observed_lock(directory: Path) -> Iterator[None]:
+        lock_held_when_snapshot_asked.append(_index_files_lock_is_held(directory))
         snapshot_at_lock.set()
         with take_lock(directory):
-            snapshot_locked.set()
             yield
 
-    writer = threading.Thread(target=write)
-    snapshotter = threading.Thread(
-        target=indexes.snapshot_indexes, args=(data_dir, tmp_path / "snapshot")
+    writer = Worker(write)
+    snapshotter = Worker(
+        lambda: indexes.snapshot_indexes(data_dir, tmp_path / "snapshot")
     )
     writer.start()
     try:
@@ -160,16 +161,12 @@ def test_snapshot_waits_for_an_index_write_in_flight(
             patch.setattr(indexes, "_flock", observed_lock)
             snapshotter.start()
             assert snapshot_at_lock.wait(_TIMEOUT)
-        assert _index_files_lock_is_held(data_dir)
-        assert not snapshot_locked.is_set()
+        assert lock_held_when_snapshot_asked == [True]
     finally:
         release.set()
-        writer.join(_TIMEOUT)
+        writer.finish(_TIMEOUT)
         if snapshotter.ident is not None:
-            snapshotter.join(_TIMEOUT)
-    assert not writer.is_alive()
-    assert not snapshotter.is_alive()
-    assert snapshot_locked.is_set()
+            snapshotter.finish(_TIMEOUT)
     _copy_databases(data_dir, tmp_path / "databases")
     monkeypatch.setattr(embed, "embed", _unexpected_embed)
 
