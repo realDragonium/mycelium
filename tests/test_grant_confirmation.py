@@ -254,7 +254,7 @@ def test_a_sample_is_stratified_and_accepting_the_rest_records_its_precision(
     assert (accepted.accepted, accepted.sample_size) == (9, 3)
     assert accepted.precision == pytest.approx(0.6667)
     assert accepted.below_threshold
-    assert grant_confirmation.pending_counts(db) == {}
+    assert store.audience_labels.pending_counts(db) == {}
     assert sample[2] not in _visible(db, EXTERNAL)
     assert len(_visible(db, EXTERNAL)) == 11
     bulk = next(
