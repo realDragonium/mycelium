@@ -32,19 +32,13 @@ from typing import Any, get_args
 import httpx
 
 from .. import ai, ai_prompts, link_rules, store, tracing, when_expression
-from ..agentloop import (
-    append_tool_error as _append_tool_error,
-)
-from ..agentloop import check_budget
-from ..agentloop import (
-    first_tool_use as _first_tool_use,
-)
-from ..agentloop import (
-    serialize as _serialize,
-)
-from ..agentloop import (
-    substrate_has as _substrate_has,
-)
+from ..agentloop import RunTrace, check_budget, model_turn
+from ..agentloop import append_tool_error as _append_tool_error
+from ..agentloop import append_tool_result as _append_tool_result
+from ..agentloop import first_tool_use as _first_tool_use
+from ..agentloop import serialize as _serialize
+from ..agentloop import substrate_has as _substrate_has
+from ..agentloop import tool_uses as _tool_uses
 
 # Reuse ask's read seam wholesale — do NOT duplicate it.
 from ..ask.substrate import InProcessSubstrate, SubstrateError, SubstrateReader
@@ -106,7 +100,7 @@ _FINAL_TURN_SHARE = 1 / 3
 def run_ingest(
     text: str,
     *,
-    client: Any | None = None,
+    client: ai.ClaudeClient | httpx.Client | None = None,
     substrate: SubstrateReader | None = None,
     emitter: DraftEmitter | None = None,
     config: IngestConfig | None = None,
@@ -164,7 +158,7 @@ def run(
     task: Task,
     instructions: ai_prompts.Snapshot,
     *,
-    client: Any | None,
+    client: ai.ClaudeClient | httpx.Client | None,
     substrate: SubstrateReader | None,
     emitter: DraftEmitter | None,
     config: IngestConfig,
@@ -236,7 +230,7 @@ class _RunContext:
     ten-plus positional parameters."""
 
     task: Task
-    client: Any
+    client: ai.ClaudeClient | httpx.Client | None
     substrate: SubstrateReader
     config: IngestConfig
     tools: list[dict]
@@ -263,7 +257,7 @@ class _RunContext:
 
 def _open(
     task: Task,
-    client: Any,
+    client: ai.ClaudeClient | httpx.Client | None,
     substrate: SubstrateReader,
     emitter: DraftEmitter,
     config: IngestConfig,
@@ -271,14 +265,8 @@ def _open(
     """Start a run: fetch the vocabulary and build the opening message."""
     start = time.monotonic()
 
-    trace = TraceBuilder(
-        model=config.model,
-        provider=config.provider,
-        op_cap=config.limits.op_cap,
-        wall_clock_s=config.limits.wall_clock_s,
-        input_chars=len(task.text),
-    )
-    trace.notes.extend(task.notes)
+    trace = TraceBuilder(run=RunTrace.for_config(config), input_chars=len(task.text))
+    trace.run.notes.extend(task.notes)
 
     tools = build_tools(substrate.tool_specs())
 
@@ -312,7 +300,7 @@ def _open(
 
 def _execute(
     task: Task,
-    client: Any,
+    client: ai.ClaudeClient | httpx.Client | None,
     substrate: SubstrateReader,
     emitter: DraftEmitter,
     config: IngestConfig,
@@ -325,16 +313,16 @@ def _execute(
     while True:
         # ---- Budget gates first — forced finalize bypasses the floor ----
         reason = (
-            check_budget(trace, config.limits, start, max_turns)
+            check_budget(trace.run, config.limits, start, max_turns)
             or ("wall_clock" if time.monotonic() >= ctx.reading_until else None)
             or _tokens_reached(trace, config, _reserve(ctx))
         )
         if reason:
             return _forced_finalize(reason, ctx)
-        tokens_before = dict(trace.tokens)
+        tokens_before = dict(trace.run.tokens)
 
         try:
-            with trace.span("model_turn"):
+            with trace.run.span("model_turn"):
                 resp = _model_turn(
                     client,
                     config,
@@ -347,18 +335,17 @@ def _execute(
         except Exception as exc:  # noqa: BLE001 — terminal API error after SDK backoff
             stopped = time.monotonic() >= ctx.reading_until
             if isinstance(exc, ai.IncompleteTurn):
-                trace.add_usage(exc.usage)
+                trace.run.add_usage(exc.usage)
                 kept = _cut_emit(exc, "wall_clock" if stopped else "max_tokens", ctx)
                 if kept is not None:
                     return kept
-            trace.notes.append(f"model error: {exc}")
+            trace.run.notes.append(f"model error: {exc}")
             return _forced_finalize("wall_clock" if stopped else "api_error", ctx)
-        trace.model_turns += 1
-        trace.add_usage(getattr(resp, "usage", None))
+        trace.run.add_turn(resp.usage)
         _note_turn(ctx, tokens_before)
         messages.append({"role": "assistant", "content": resp.content})
 
-        tool_uses = [block for block in resp.content if isinstance(block, ai.ToolUse)]
+        tool_uses = _tool_uses(resp)
         if not tool_uses:
             # Text only / end_turn with no terminal tool.
             if not ctx.nudged:
@@ -406,11 +393,11 @@ def _execute(
 
 
 def _used(trace: TraceBuilder) -> int:
-    return sum(trace.tokens.values())
+    return sum(trace.run.tokens.values())
 
 
 def _note_turn(ctx: _RunContext, tokens_before: Mapping[str, int]) -> None:
-    turn = {k: v - tokens_before[k] for k, v in ctx.trace.tokens.items()}
+    turn = {k: v - tokens_before[k] for k, v in ctx.trace.run.tokens.items()}
     ctx.largest_turn_tokens = max(ctx.largest_turn_tokens, sum(turn.values()))
     ctx.largest_output_tokens = max(ctx.largest_output_tokens, turn["output"])
     ctx.history_tokens = sum(turn.values())
@@ -432,7 +419,7 @@ def _tokens_reached(
     return "token_cap" if _used(trace) + reserve >= config.max_run_tokens else None
 
 
-def _handle_emit(tool_use: Any, ctx: _RunContext) -> IngestResult | None:
+def _handle_emit(tool_use: ai.ToolUse, ctx: _RunContext) -> IngestResult | None:
     """Terminal: emit_draft (gated by the floor + ledger well-formedness).
     Returns a result to finish, or None to keep looping after a re-prompt."""
     trace: TraceBuilder = ctx.trace
@@ -447,7 +434,7 @@ def _handle_emit(tool_use: Any, ctx: _RunContext) -> IngestResult | None:
                 messages, tool_use.id, prompts.malformed_retry_message(str(exc))
             )
             return None
-        trace.notes.append(f"emit_draft malformed twice: {exc}")
+        trace.run.notes.append(f"emit_draft malformed twice: {exc}")
         return _degrade_no_draft("degraded: emit_draft malformed twice", ctx)
 
     floor = _floor_state(ctx.reads_after_vocab)
@@ -487,7 +474,7 @@ def _existing_statements(
     try:
         result = ctx.substrate.call("get_statements", arguments)
     except SubstrateError as exc:
-        ctx.trace.record_tool_call(
+        ctx.trace.run.record_tool_call(
             "get_statements",
             arguments,
             None,
@@ -496,7 +483,7 @@ def _existing_statements(
             error=str(exc),
         )
         return {}
-    ctx.trace.record_tool_call(
+    ctx.trace.run.record_tool_call(
         "get_statements", arguments, result, ok=True, counts_as_op=False
     )
     rows = result.get("statements") if isinstance(result, dict) else None
@@ -532,22 +519,22 @@ def _fetch_vocab(substrate: SubstrateReader, trace: TraceBuilder) -> dict[str, A
     for key, name in _VOCAB_CALLS:
         if not _substrate_has(substrate, name):
             vocab[key] = []
-            trace.record_tool_call(
+            trace.run.record_tool_call(
                 name, {}, None, ok=False, counts_as_op=True, error="unknown tool"
             )
-            trace.notes.append(f"vocab fetch skipped: {name} not available")
+            trace.run.notes.append(f"vocab fetch skipped: {name} not available")
             continue
         try:
-            with trace.span(f"vocab:{name}"):
+            with trace.run.span(f"vocab:{name}"):
                 result = substrate.call(name, {})
-            trace.record_tool_call(name, {}, result, ok=True, counts_as_op=True)
+            trace.run.record_tool_call(name, {}, result, ok=True, counts_as_op=True)
             vocab[key] = result
         except SubstrateError as exc:
             vocab[key] = []
-            trace.record_tool_call(
+            trace.run.record_tool_call(
                 name, {}, None, ok=False, counts_as_op=True, error=str(exc)
             )
-            trace.notes.append(f"vocab fetch failed: {name}: {exc}")
+            trace.run.notes.append(f"vocab fetch failed: {name}: {exc}")
     return vocab
 
 
@@ -562,23 +549,25 @@ def _dispatch_read(
     """Execute one read; return True only if it succeeded (so the caller knows
     whether it counts toward the floor)."""
     if not _substrate_has(substrate, name):
-        trace.record_tool_call(
+        trace.run.record_tool_call(
             name, arguments, None, ok=False, counts_as_op=True, error="unknown tool"
         )
         _append_tool_error(messages, tool_use_id, f"unknown tool: {name}")
         return False
     try:
-        with trace.span(f"tool:{name}"):
+        with trace.run.span(f"tool:{name}"):
             result = substrate.call(name, arguments)
-        trace.record_tool_call(name, arguments, result, ok=True, counts_as_op=True)
-        _append_tool_result(messages, tool_use_id, result, is_error=False)
+        trace.run.record_tool_call(name, arguments, result, ok=True, counts_as_op=True)
+        _append_tool_result(messages, tool_use_id, _serialize(result), is_error=False)
         return True
     except SubstrateError as exc:
         # Absence/failure is reported, never fabricated into an empty success.
-        trace.record_tool_call(
+        trace.run.record_tool_call(
             name, arguments, None, ok=False, counts_as_op=True, error=str(exc)
         )
-        _append_tool_result(messages, tool_use_id, {"error": str(exc)}, is_error=True)
+        _append_tool_result(
+            messages, tool_use_id, _serialize({"error": str(exc)}), is_error=True
+        )
         return False
 
 
@@ -587,8 +576,8 @@ def _forced_finalize(reason: str, ctx: _RunContext) -> IngestResult:
     left, else give up gracefully with NothingToIngest. Never throws, never partial
     live-write."""
     trace: TraceBuilder = ctx.trace
-    trace.forced_finalize = reason
-    trace.degraded = True
+    trace.run.forced_finalize = reason
+    trace.run.degraded = True
     if ctx.submitted is not None:
         ops, ledger, flagged, skipped = parse_emit_input(ctx.submitted)
         return _assemble_draft(ops, ledger, flagged, skipped, ctx, degraded=True)
@@ -596,7 +585,7 @@ def _forced_finalize(reason: str, ctx: _RunContext) -> IngestResult:
         {"role": "user", "content": prompts.forced_finalize_message(reason)}
     )
     try:
-        with trace.span("model_turn:forced"):
+        with trace.run.span("model_turn:forced"):
             resp = _model_turn(
                 ctx.client,
                 ctx.config,
@@ -606,8 +595,7 @@ def _forced_finalize(reason: str, ctx: _RunContext) -> IngestResult:
                 force=True,
                 until=ctx.deadline,
             )
-        trace.model_turns += 1
-        trace.add_usage(getattr(resp, "usage", None))
+        trace.run.add_turn(resp.usage)
         tool_use = _first_tool_use(resp)
         if tool_use is not None and tool_use.name == EMIT_TOOL:
             try:
@@ -615,21 +603,21 @@ def _forced_finalize(reason: str, ctx: _RunContext) -> IngestResult:
                     dict(tool_use.input or {})
                 )
             except ValueError as exc:
-                trace.notes.append(f"forced finalize: emit_draft malformed: {exc}")
+                trace.run.notes.append(f"forced finalize: emit_draft malformed: {exc}")
             else:
                 return _assemble_draft(
                     ops, ledger, flagged, skipped, ctx, degraded=True
                 )
         else:
-            trace.notes.append("forced finalize: model did not emit emit_draft")
+            trace.run.notes.append("forced finalize: model did not emit emit_draft")
     except Exception as exc:  # noqa: BLE001
         if isinstance(exc, ai.IncompleteTurn):
-            trace.add_usage(exc.usage)
+            trace.run.add_usage(exc.usage)
             stopped = time.monotonic() >= ctx.deadline
             kept = _cut_emit(exc, "wall_clock" if stopped else "max_tokens", ctx)
             if kept is not None:
                 return kept
-        trace.notes.append(f"forced finalize failed: {exc}")
+        trace.run.notes.append(f"forced finalize failed: {exc}")
     return _degrade_no_draft(f"degraded: could not assemble a draft ({reason})", ctx)
 
 
@@ -644,12 +632,12 @@ def _cut_emit(
     try:
         ops, ledger, flagged, skipped = parse_emit_input(dict(call.input))
     except ValueError as error:
-        ctx.trace.notes.append(f"emit_draft cut off ({cause}), unusable: {error}")
+        ctx.trace.run.notes.append(f"emit_draft cut off ({cause}), unusable: {error}")
         return None
-    ctx.trace.notes.append(
+    ctx.trace.run.notes.append(
         f"emit_draft cut off ({cause}); kept the {len(ops)} ops it had finished"
     )
-    ctx.trace.forced_finalize = ctx.trace.forced_finalize or cause
+    ctx.trace.run.forced_finalize = ctx.trace.run.forced_finalize or cause
     return _assemble_draft(ops, ledger, flagged, skipped, ctx, degraded=True)
 
 
@@ -673,7 +661,7 @@ def _assemble_draft(
     trace: TraceBuilder = ctx.trace
     emitter: DraftEmitter = ctx.emitter
     if degraded:
-        trace.degraded = True
+        trace.run.degraded = True
 
     # The model's own flags (contradictions, scoped-out mechanisms) are a
     # review-worthy signal on their own; validation may append more (rejected
@@ -1170,7 +1158,7 @@ def _nothing(reason: str, ctx: _RunContext) -> NothingToIngest:
 
 def _degrade_no_draft(reason: str, ctx: _RunContext) -> NothingToIngest:
     trace: TraceBuilder = ctx.trace
-    trace.degraded = True
+    trace.run.degraded = True
     trace.candidate_ledger = trace.candidate_ledger or []
     trace_dict = _build_trace(trace, "nothing_to_ingest", ctx)
     return NothingToIngest(reason=reason, trace=trace_dict)
@@ -1184,7 +1172,7 @@ def _build_trace(trace: TraceBuilder, outcome: str, ctx: _RunContext) -> dict:
         floor=_floor_state(ctx.reads_after_vocab),
     )
     tracing.emit_trace(
-        trace.spans,
+        trace.run.spans,
         kind="ingest",
         record=record,
     )
@@ -1301,9 +1289,9 @@ def _mark_unprocessed_gaps(ledger: list[dict], trace: TraceBuilder) -> list[dict
     model. On ANY forced finalize, always record a harness-side gap regardless
     of model cooperation, so a degraded run is never silently gap-free. The
     model-labeled 'unprocessed' rows are kept too."""
-    if trace.forced_finalize:
+    if trace.run.forced_finalize:
         trace.gaps.append(
-            f"forced finalize ({trace.forced_finalize}): candidates beyond those "
+            f"forced finalize ({trace.run.forced_finalize}): candidates beyond those "
             "reconciled may be unprocessed"
         )
     for row in ledger:
@@ -1339,7 +1327,7 @@ def _normalize_ledger_row(row: dict) -> dict:
 
 
 # --------------------------------------------------------------------------- #
-# Model call + message helpers (mirror ask/loop.py)
+# Model call + message helpers
 # --------------------------------------------------------------------------- #
 
 
@@ -1357,7 +1345,7 @@ def _model_turn(
     # request_timeout_s as one blocking read, but not between streamed chunks.
     owned = client is None
     remaining = max(until - time.monotonic(), 1.0)
-    return ai.turn(
+    return model_turn(
         ai.ToolTask(
             system=system_prompt,
             messages=messages,
@@ -1367,44 +1355,15 @@ def _model_turn(
             on_tool_delta=_discard_tool_delta if owned else None,
             deadline=until,
         ),
-        ai.ModelConfig(
-            provider=config.provider,
-            model=config.model,
-            max_tokens=config.limits.max_tokens,
-            request_timeout_s=min(config.limits.request_timeout_s, remaining),
-            max_retries=config.limits.max_retries,
-            thinking=config.limits.thinking,
-            reasoning_effort=config.reasoning_effort,
-            cache=True,
-        ),
+        config,
         client=client,
+        cache=True,
+        request_timeout_s=min(config.limits.request_timeout_s, remaining),
     )
 
 
 def _discard_tool_delta(_id: str, _name: str, _delta: str) -> None:
     pass
-
-
-def _append_tool_result(
-    messages: list[dict[str, Any]], tool_use_id: str, result: Any, *, is_error: bool
-) -> None:
-    block = {
-        "type": "tool_result",
-        "tool_use_id": tool_use_id,
-        "content": _serialize(result),
-        "is_error": is_error,
-    }
-    # A turn with several reads answers them all in one user message.
-    pending = messages[-1] if messages else {}
-    content = pending.get("content")
-    if (
-        pending.get("role") == "user"
-        and isinstance(content, list)
-        and any(item.get("type") == "tool_result" for item in content)
-    ):
-        content.append(block)
-    else:
-        messages.append({"role": "user", "content": [block]})
 
 
 def _safe_valid_kinds(emitter: DraftEmitter) -> set[str]:

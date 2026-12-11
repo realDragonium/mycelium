@@ -22,6 +22,7 @@ from pydantic import BaseModel, JsonValue, TypeAdapter
 
 from .. import agent_tasks, ai, model_settings
 from ..agent_tasks import Finding, Kind, ReadResult, Submitted, Task
+from ..agentloop import RunTrace
 from ..ask.substrate import InProcessSubstrate
 from . import loop
 from .config import IngestConfig
@@ -143,7 +144,7 @@ def read(task: Task, tool: str, arguments: dict[str, JsonValue]) -> ReadResult:
         raise ValueError("submit the draft with submit_agent_task")
     state = LoopState.model_validate(task.state)
     messages: list[dict[str, Any]] = []
-    trace = TraceBuilder(model="agent", op_cap=0, wall_clock_s=0)
+    trace = TraceBuilder(run=RunTrace(model="agent", op_cap=0, wall_clock_s=0))
     if loop._dispatch_read(
         tool, dict(arguments), "read", InProcessSubstrate(), trace, messages
     ):

@@ -10,6 +10,7 @@ from dataclasses import dataclass
 import pytest
 
 from mycelium import audience_scope, docs_store, drafts_store, store
+from mycelium.agentloop import RunTrace
 from mycelium.ask.substrate import InProcessSubstrate
 from mycelium.audiences import Audience
 from mycelium.docgen import flows, loop, prompts, reads
@@ -128,11 +129,7 @@ def _context(audience: Audience) -> loop._RunContext:
         substrate=scoped,
         report_gap=lambda text: {},
         config=config,
-        trace=TraceBuilder(
-            model=config.model,
-            op_cap=config.limits.op_cap,
-            wall_clock_s=config.limits.wall_clock_s,
-        ),
+        trace=TraceBuilder(run=RunTrace.for_config(config)),
         start=time.monotonic(),
         review_instructions="",
         visible_ids=scoped.scope.statement_ids,
@@ -142,7 +139,7 @@ def _context(audience: Audience) -> loop._RunContext:
 
 def _preview(ctx: loop._RunContext, **arguments) -> dict:
     loop._dispatch_read(PREVIEW_TOOL, arguments, "tu", ctx)
-    result = ctx.messages[-1]["content"][0]
+    result = ctx.messages[-1]["content"][-1]
     assert not result["is_error"], result["content"]
     return json.loads(result["content"])
 
@@ -239,7 +236,7 @@ def test_a_malformed_preview_is_an_error_not_a_drawing(db):
 
     loop._dispatch_read(PREVIEW_TOOL, {"stop": "stm_1"}, "tu", ctx)
 
-    assert ctx.messages[-1]["content"][0]["is_error"] is True
+    assert ctx.messages[-1]["content"][-1]["is_error"] is True
     assert ctx.retrieved_ids == set()
 
 

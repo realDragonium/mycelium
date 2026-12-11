@@ -9,7 +9,7 @@ spine of small, boundary-facing helpers is identical across them. That spine
 lives here so the packages compose over it instead of each carrying a copy.
 
 The loops import these helpers without reverse dependencies. Model requests
-are routed separately through `mycelium.ai`.
+go through `mycelium.ai`; `model_turn` builds the request config the loops share.
 """
 
 from __future__ import annotations
@@ -19,13 +19,17 @@ import os
 import re
 import threading
 import time
-from collections.abc import Iterable, Iterator, Mapping
-from contextlib import contextmanager
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping
+from contextlib import AbstractContextManager
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, NotRequired, Protocol, TypedDict
 
+import httpx
+
+from . import ai
 from .product_settings import LoopLimits
+from .tracing import SpanRecorder
 
 _TRACE_WRITE_LOCK = threading.Lock()
 
@@ -38,14 +42,13 @@ _TOOL_RESULT_MAX_CHARS = 20000
 
 
 def check_budget(
-    trace: Any, limits: LoopLimits, start: float, max_turns: int
+    trace: RunTrace, limits: LoopLimits, start: float, max_turns: int
 ) -> str | None:
     """The shared budget gate: op-cap, then wall-clock, then max-turns.
 
     Returns the forced-finalize reason string (`"op_cap"` / `"wall_clock"` /
     `"turn_limit"`) when a ceiling is hit, else None. Order matters — op_cap is
     checked before the (cheaper-to-exceed) wall clock, matching every call site.
-    Duck-typed on the trace: `trace.op_count`, `trace.model_turns`.
     """
     if trace.op_count >= limits.op_cap:
         return "op_cap"
@@ -57,15 +60,68 @@ def check_budget(
 
 
 # --------------------------------------------------------------------------- #
+# Model call
+# --------------------------------------------------------------------------- #
+
+
+class LoopConfig(Protocol):
+    """What a loop's config must carry to make a model request."""
+
+    @property
+    def model(self) -> str: ...
+    @property
+    def provider(self) -> ai.Provider: ...
+    @property
+    def reasoning_effort(self) -> ai.ReasoningEffort | None: ...
+    @property
+    def limits(self) -> LoopLimits: ...
+
+
+def model_turn(
+    task: ai.ToolTask,
+    config: LoopConfig,
+    *,
+    client: ai.ClaudeClient | httpx.Client | None,
+    cache: bool,
+    request_timeout_s: float | None = None,
+) -> ai.ModelResponse:
+    """One model turn under the loop's saved model and request limits.
+
+    `request_timeout_s` replaces the saved per-request timeout, for a loop
+    that has less time left than that.
+    """
+    limits = config.limits
+    return ai.turn(
+        task,
+        ai.ModelConfig(
+            provider=config.provider,
+            model=config.model,
+            max_tokens=limits.max_tokens,
+            request_timeout_s=(
+                limits.request_timeout_s
+                if request_timeout_s is None
+                else request_timeout_s
+            ),
+            max_retries=limits.max_retries,
+            thinking=limits.thinking,
+            reasoning_effort=config.reasoning_effort,
+            cache=cache,
+        ),
+        client=client,
+    )
+
+
+# --------------------------------------------------------------------------- #
 # Response + message helpers
 # --------------------------------------------------------------------------- #
 
 
-def first_tool_use(resp: Any) -> Any | None:
-    for block in getattr(resp, "content", None) or []:
-        if getattr(block, "type", None) == "tool_use":
-            return block
-    return None
+def tool_uses(resp: ai.ModelResponse) -> list[ai.ToolUse]:
+    return [block for block in resp.content if isinstance(block, ai.ToolUse)]
+
+
+def first_tool_use(resp: ai.ModelResponse) -> ai.ToolUse | None:
+    return next(iter(tool_uses(resp)), None)
 
 
 def serialize(result: Any) -> str:
@@ -115,29 +171,36 @@ def ids_present_in(text: str, ids: Iterable[str]) -> set[str]:
     return {i for i in ids if re.search(r"(?<!\w)" + re.escape(i) + r"(?!\w)", text)}
 
 
-def append_tool_error(
-    messages: list[dict[str, Any]], tool_use_id: str, message: str
+def append_tool_result(
+    messages: list[dict[str, Any]], tool_use_id: str, content: str, *, is_error: bool
 ) -> None:
-    """Keep all results for one assistant turn in its following user message."""
+    """Answer one tool_use with already-serialized text, keeping all results
+    for one assistant turn in its following user message."""
     block = {
         "type": "tool_result",
         "tool_use_id": tool_use_id,
-        "content": message,
-        "is_error": True,
+        "content": content,
+        "is_error": is_error,
     }
     pending = messages[-1] if messages else {}
-    content = pending.get("content")
+    answers = pending.get("content")
     if (
         pending.get("role") == "user"
-        and isinstance(content, list)
+        and isinstance(answers, list)
         and any(
             isinstance(item, dict) and item.get("type") == "tool_result"
-            for item in content
+            for item in answers
         )
     ):
-        content.append(block)
+        answers.append(block)
     else:
         messages.append({"role": "user", "content": [block]})
+
+
+def append_tool_error(
+    messages: list[dict[str, Any]], tool_use_id: str, message: str
+) -> None:
+    append_tool_result(messages, tool_use_id, message, is_error=True)
 
 
 # --------------------------------------------------------------------------- #
@@ -145,7 +208,7 @@ def append_tool_error(
 # --------------------------------------------------------------------------- #
 
 
-def read_tool_defs(specs: list[Any]) -> list[dict]:
+def read_tool_defs(specs: list[Any]) -> list[dict[str, Any]]:
     """The read primitives, as tool defs for the model — the shared head of each
     package's `build_tools` (terminal tools are appended per package)."""
     return [
@@ -155,10 +218,8 @@ def read_tool_defs(specs: list[Any]) -> list[dict]:
 
 
 # --------------------------------------------------------------------------- #
-# Trace: the shared record dataclass + the method bodies the two TraceBuilders
-# delegate to. Each package keeps its own `TraceBuilder` (own fields + own
-# `build()` record shape); these free functions carry the identical mechanics so
-# the two builders stay in lockstep without inheritance.
+# Trace: what every loop records about a run. Each package's `TraceBuilder`
+# holds one `RunTrace` beside its own ledger and owns its `build()` record shape.
 # --------------------------------------------------------------------------- #
 
 
@@ -200,45 +261,104 @@ def _result_size(result: Any) -> int:
         return 0
 
 
-@contextmanager
-def span(spans: Any, name: str) -> Iterator[None]:
-    with spans.span(name):
-        yield
+class TurnUsage(TypedDict):
+    phase: NotRequired[str]
+    input: int
+    cache_read: int
+    cache_creation: int
+    output: int
 
 
-def record_tool_call(
-    trace: Any,
-    name: str,
-    arguments: dict[str, Any],
-    result: Any,
-    *,
-    ok: bool,
-    counts_as_op: bool,
-    error: str | None = None,
-) -> None:
-    if counts_as_op:
-        trace.op_count += 1
-    trace.tool_calls.append(
-        ToolCallRecord(
-            name=name,
-            arguments=dict(arguments),
-            result_size=_result_size(result),
-            ok=ok,
-            counts_as_op=counts_as_op,
-            error=error,
+@dataclass
+class RunTrace:
+    model: str
+    op_cap: int
+    wall_clock_s: float
+    provider: ai.Provider = "claude"
+    tool_calls: list[ToolCallRecord] = field(default_factory=list)
+    op_count: int = 0
+    model_turns: int = 0
+    tokens: dict[str, int] = field(
+        default_factory=lambda: {
+            "input": 0,
+            "output": 0,
+            "cache_read": 0,
+            "cache_creation": 0,
+        }
+    )
+    #: Token usage per completed model turn, in order, so usage can be
+    #: attributed to the turn that spent it.
+    turn_usage: list[TurnUsage] = field(default_factory=list)
+    forced_finalize: str | None = None
+    degraded: bool = False
+    notes: list[str] = field(default_factory=list)
+    #: Per-phase timing (opening reads / model turns / tool calls), exported
+    #: as a speedscope flamegraph.
+    spans: SpanRecorder = field(default_factory=SpanRecorder)
+
+    @classmethod
+    def for_config(cls, config: LoopConfig) -> RunTrace:
+        return cls(
+            model=config.model,
+            provider=config.provider,
+            op_cap=config.limits.op_cap,
+            wall_clock_s=config.limits.wall_clock_s,
         )
-    )
 
+    def span(self, name: str) -> AbstractContextManager[None]:
+        return self.spans.span(name)
 
-def add_usage(trace: Any, usage: Any) -> None:
-    if usage is None:
-        return
-    trace.tokens["input"] += int(getattr(usage, "input_tokens", 0) or 0)
-    trace.tokens["output"] += int(getattr(usage, "output_tokens", 0) or 0)
-    trace.tokens["cache_read"] += int(getattr(usage, "cache_read_input_tokens", 0) or 0)
-    trace.tokens["cache_creation"] += int(
-        getattr(usage, "cache_creation_input_tokens", 0) or 0
-    )
+    def record_tool_call(
+        self,
+        name: str,
+        arguments: dict[str, Any],
+        result: Any,
+        *,
+        ok: bool,
+        counts_as_op: bool,
+        error: str | None = None,
+    ) -> None:
+        if counts_as_op:
+            self.op_count += 1
+        self.tool_calls.append(
+            ToolCallRecord(
+                name=name,
+                arguments=dict(arguments),
+                result_size=_result_size(result),
+                ok=ok,
+                counts_as_op=counts_as_op,
+                error=error,
+            )
+        )
+
+    def add_usage(self, usage: ai.Usage) -> None:
+        """Count tokens a turn spent without completing."""
+        self.tokens["input"] += usage.input_tokens
+        self.tokens["output"] += usage.output_tokens
+        self.tokens["cache_read"] += usage.cache_read_input_tokens
+        self.tokens["cache_creation"] += usage.cache_creation_input_tokens
+
+    def add_turn(self, usage: ai.Usage, *, phase: str | None = None) -> None:
+        """Count one completed model turn and what it spent."""
+        self.model_turns += 1
+        self.add_usage(usage)
+        spent: TurnUsage = {
+            "input": usage.input_tokens,
+            "cache_read": usage.cache_read_input_tokens,
+            "cache_creation": usage.cache_creation_input_tokens,
+            "output": usage.output_tokens,
+        }
+        self.turn_usage.append({"phase": phase, **spent} if phase else spent)
+
+    def token_totals(self) -> dict[str, int]:
+        return self.tokens | {"total": self.tokens["input"] + self.tokens["output"]}
+
+    def phase_ms(self) -> dict[str, float]:
+        """Where the wall clock went: total time per span name."""
+        return {
+            name: round(sum(spans), 1)
+            for name, spans in self.spans.per_span_ms().items()
+        }
 
 
 def write_record(path: str | Path, record: Mapping[str, object]) -> None:

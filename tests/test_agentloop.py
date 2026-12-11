@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from mycelium import agentloop
+from mycelium import agentloop, ai
 
 
 def test_trace_log_rotates_one_generation_at_byte_limit(
@@ -57,3 +57,23 @@ def test_trace_log_failure_does_not_raise(
 
     monkeypatch.setattr(Path, "replace", fail_replace)
     agentloop.write_record(path, {"run": 2})
+
+
+def test_a_turn_records_its_phase_only_when_the_loop_names_one() -> None:
+    trace = agentloop.RunTrace(model="m", op_cap=1, wall_clock_s=1)
+    spent = ai.Usage(input_tokens=5, output_tokens=2, cache_read_input_tokens=3)
+    turn = {"input": 5, "cache_read": 3, "cache_creation": 0, "output": 2}
+
+    trace.add_turn(spent)
+    trace.add_turn(spent, phase="review")
+    trace.add_usage(spent)
+
+    assert trace.model_turns == 2
+    assert trace.turn_usage == [turn, {"phase": "review", **turn}]
+    assert trace.token_totals() == {
+        "input": 15,
+        "output": 6,
+        "cache_read": 9,
+        "cache_creation": 0,
+        "total": 21,
+    }

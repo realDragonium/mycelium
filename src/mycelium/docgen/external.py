@@ -40,6 +40,7 @@ from .. import (
     media,
 )
 from ..agent_tasks import Finding, ReadResult, Submitted, Task
+from ..agentloop import RunTrace
 from ..ask.substrate import InProcessSubstrate
 from ..model_settings import AgentReview
 from . import loop, prompts, reads
@@ -215,11 +216,8 @@ def _resume(state: WritingState) -> loop._RunContext:
         report_gap=loop._default_gap_reporter,
         config=config,
         trace=TraceBuilder(
-            model=config.model,
-            provider=config.provider,
+            run=RunTrace.for_config(config),
             run_id=request.run_id,
-            op_cap=config.limits.op_cap,
-            wall_clock_s=config.limits.wall_clock_s,
             prompt=request.prompt,
             requested_set=request.guideline_set,
             requested_type=request.document_type,

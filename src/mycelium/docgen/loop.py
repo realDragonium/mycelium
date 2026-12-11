@@ -41,24 +41,21 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, ParamSpec, Protocol
 
+import httpx
+
 from .. import ai, ai_prompts, media, tracing
 from ..agentloop import (
-    append_tool_error as _append_tool_error,
-)
-from ..agentloop import (
+    RunTrace,
     check_budget,
     collect_statement_ids,
     ids_present_in,
+    model_turn,
 )
-from ..agentloop import (
-    first_tool_use as _first_tool_use,
-)
-from ..agentloop import (
-    serialize as _serialize,
-)
-from ..agentloop import (
-    substrate_has as _substrate_has,
-)
+from ..agentloop import append_tool_error as _append_tool_error
+from ..agentloop import append_tool_result as _append_tool_result
+from ..agentloop import first_tool_use as _first_tool_use
+from ..agentloop import serialize as _serialize
+from ..agentloop import substrate_has as _substrate_has
 from ..ask.substrate import InProcessSubstrate, SubstrateError, SubstrateReader
 from . import prompts, reads, render
 from .config import DOCTRINE_NAME, DocgenConfig
@@ -151,7 +148,7 @@ def run_docgen(
     *,
     guideline_set: str | None = None,
     document_type: str | None = None,
-    client: Any | None = None,
+    client: ai.ClaudeClient | httpx.Client | None = None,
     substrate: SubstrateReader | None = None,
     report_gap: Callable[[str], Any] | None = None,
     config: DocgenConfig | None = None,
@@ -304,7 +301,7 @@ class _RunContext:
     positional parameters (mirrors ask/ingest)."""
 
     prompt: str
-    client: Any
+    client: ai.ClaudeClient | httpx.Client | None
     substrate: SubstrateReader
     report_gap: Callable[[str], Any]
     config: DocgenConfig
@@ -313,7 +310,7 @@ class _RunContext:
     review_instructions: str
     messages: list[dict[str, Any]] = field(default_factory=list)
     system_prompt: str = ""
-    tools: list[dict] = field(default_factory=list)
+    tools: list[dict[str, Any]] = field(default_factory=list)
     guideline_set: str | None = None
     document_type: str | None = None
     exposure: str | None = None
@@ -345,7 +342,7 @@ def _open(
     *,
     requested_set: str | None,
     requested_type: str | None,
-    client: Any,
+    client: ai.ClaudeClient | httpx.Client | None,
     substrate: SubstrateReader,
     report_gap: Callable[[str], Any],
     config: DocgenConfig,
@@ -370,17 +367,14 @@ def _open(
     An outside agent's task starts from the same context."""
     start = time.monotonic()
     trace = TraceBuilder(
-        model=config.model,
-        provider=config.provider,
+        run=RunTrace.for_config(config),
         run_id=run_id,
-        op_cap=config.limits.op_cap,
-        wall_clock_s=config.limits.wall_clock_s,
         prompt=prompt,
         requested_set=requested_set,
         requested_type=requested_type,
     )
     if doctrine_note:
-        trace.notes.append(doctrine_note)
+        trace.run.notes.append(doctrine_note)
 
     ctx = _RunContext(
         prompt=prompt,
@@ -435,9 +429,9 @@ def _open(
             f"'{ctx.document_type}'",
         )
     if not (guidance or "").strip():
-        trace.notes.append(f"no set-wide guidance row for '{ctx.guideline_set}'")
+        trace.run.notes.append(f"no set-wide guidance row for '{ctx.guideline_set}'")
     if not (exposure or "").strip():
-        trace.notes.append(
+        trace.run.notes.append(
             f"guideline set '{ctx.guideline_set}' states no exposure rules"
         )
     ctx.exposure = exposure
@@ -453,7 +447,7 @@ def _open(
         assert scope_reader is not None
         ctx.substrate, ctx.visible_ids = scope_reader(substrate, audience)
         ctx.audience = audience
-        trace.notes.append(
+        trace.run.notes.append(
             f"audience {audience.id} ({audience.scope}): "
             f"{len(ctx.visible_ids)} visible statements"
         )
@@ -516,19 +510,19 @@ def _write(ctx: _RunContext) -> DocgenResult:
     max_turns = ctx.config.limits.op_cap + _TURN_HEADROOM
 
     while True:
-        reason = check_budget(trace, ctx.config.limits, ctx.start, max_turns)
+        reason = check_budget(trace.run, ctx.config.limits, ctx.start, max_turns)
         if reason:
             return _forced_finalize(reason, ctx)
 
-        _progress(ctx, f"Model turn {trace.model_turns + 1}")
+        _progress(ctx, f"Model turn {trace.run.model_turns + 1}")
         try:
-            with trace.span("model_turn"):
+            with trace.run.span("model_turn"):
                 resp = _model_turn(ctx, ctx.messages, force_tool=None)
         except Exception as exc:  # noqa: BLE001 — terminal API error after backoff
             ctx.model_error = f"model error: {exc}"
-            trace.notes.append(ctx.model_error)
+            trace.run.notes.append(ctx.model_error)
             return _forced_finalize("api_error", ctx)
-        trace.add_usage(resp.usage, "write")
+        trace.run.add_turn(resp.usage, phase="write")
         ctx.messages.append({"role": "assistant", "content": resp.content})
 
         tool_use = _first_tool_use(resp)
@@ -679,23 +673,23 @@ def _narrow(
 def _unresolvable(ctx: _RunContext, reason: str) -> None:
     """Record why the run has nothing to write against, and give up on it."""
     ctx.unresolved = reason
-    ctx.trace.notes.append(reason)
+    ctx.trace.run.notes.append(reason)
     return None
 
 
 def _resolution_turn(
-    ctx: _RunContext, messages: list[dict[str, Any]], tool: dict
+    ctx: _RunContext, messages: list[dict[str, Any]], tool: dict[str, Any]
 ) -> tuple[str, str, str, str] | None:
     """One forced `choose_guideline_set` call, as (tool_use_id, set, type,
     reason). None on an API or shape failure, with the reason noted."""
     trace: TraceBuilder = ctx.trace
     try:
-        with trace.span("model_turn:resolve"):
+        with trace.run.span("model_turn:resolve"):
             resp = _model_turn(ctx, messages, force_tool=RESOLVE_TOOL, tools=[tool])
     except Exception as exc:  # noqa: BLE001 — terminal API error after backoff
         _unresolvable(ctx, f"guideline resolution failed: {exc}")
         return None
-    trace.add_usage(resp.usage, "resolve")
+    trace.run.add_turn(resp.usage, phase="resolve")
     messages.append({"role": "assistant", "content": resp.content})
 
     tool_use = _first_tool_use(resp)
@@ -723,12 +717,12 @@ def _recon(ctx: _RunContext) -> Any:
     args = {"query": ctx.prompt, "limit": ctx.config.limits.recon_k, "decompose": True}
     _progress(ctx, "Surveying the knowledge base")
     if not _substrate_has(ctx.substrate, "search_statements"):
-        trace.notes.append("recon skipped: search_statements not available")
+        trace.run.notes.append("recon skipped: search_statements not available")
         return []
     try:
-        with trace.span("recon"):
+        with trace.run.span("recon"):
             recon = ctx.substrate.call("search_statements", args)
-        trace.record_tool_call(
+        trace.run.record_tool_call(
             "search_statements", args, recon, ok=True, counts_as_op=True
         )
         ctx.successful_reads += 1
@@ -736,10 +730,10 @@ def _recon(ctx: _RunContext) -> Any:
         ctx.opening_media.append(_offer_media(ctx, found))
         return recon
     except SubstrateError as exc:
-        trace.record_tool_call(
+        trace.run.record_tool_call(
             "search_statements", args, None, ok=False, counts_as_op=True, error=str(exc)
         )
-        trace.notes.append(f"recon failed: {exc}")
+        trace.run.notes.append(f"recon failed: {exc}")
         return []
 
 
@@ -754,16 +748,18 @@ def _read_anchor(ctx: _RunContext, entity_id: str) -> prompts.Anchor | None:
         _substrate_has(ctx.substrate, "get_entity")
         and _substrate_has(ctx.substrate, "list_statements")
     ):
-        trace.notes.append("anchor skipped: get_entity or list_statements missing")
+        trace.run.notes.append("anchor skipped: get_entity or list_statements missing")
         return None
     statements: list[dict[str, Any]] = []
     total = 0
     try:
         args: dict[str, Any] = {"id": entity_id}
         entity = ctx.substrate.call("get_entity", args)
-        trace.record_tool_call("get_entity", args, entity, ok=True, counts_as_op=True)
+        trace.run.record_tool_call(
+            "get_entity", args, entity, ok=True, counts_as_op=True
+        )
         if not isinstance(entity, dict) or entity.get("missing"):
-            trace.notes.append(f"anchor {entity_id} not found")
+            trace.run.notes.append(f"anchor {entity_id} not found")
             return None
         while len(statements) < _MAX_ANCHOR_STATEMENTS:
             args = {
@@ -772,7 +768,7 @@ def _read_anchor(ctx: _RunContext, entity_id: str) -> prompts.Anchor | None:
                 "offset": len(statements),
             }
             page = ctx.substrate.call("list_statements", args)
-            trace.record_tool_call(
+            trace.run.record_tool_call(
                 "list_statements", args, page, ok=True, counts_as_op=True
             )
             rows = page.get("statements") if isinstance(page, dict) else None
@@ -783,7 +779,7 @@ def _read_anchor(ctx: _RunContext, entity_id: str) -> prompts.Anchor | None:
             if len(rows) < _ANCHOR_PAGE or len(statements) >= total:
                 break
     except SubstrateError as exc:
-        trace.notes.append(f"anchor read failed: {exc}")
+        trace.run.notes.append(f"anchor read failed: {exc}")
         return None
     ctx.successful_reads += 1
     context = _concept_context(ctx, entity_id)
@@ -822,9 +818,11 @@ def _concept_context(ctx: _RunContext, entity_id: str) -> reads.ConceptContext |
     try:
         raw = ctx.substrate.call(reads.CONTEXT_CALL, args)
     except SubstrateError as exc:
-        trace.notes.append(f"anchor context read failed: {exc}")
+        trace.run.notes.append(f"anchor context read failed: {exc}")
         return None
-    trace.record_tool_call(reads.CONTEXT_CALL, args, raw, ok=True, counts_as_op=True)
+    trace.run.record_tool_call(
+        reads.CONTEXT_CALL, args, raw, ok=True, counts_as_op=True
+    )
     return reads.ConceptContext.model_validate(raw)
 
 
@@ -856,9 +854,11 @@ def _existing_pages(
     try:
         raw = ctx.substrate.call(reads.PAGES_CALL, args)
     except SubstrateError as exc:
-        ctx.trace.notes.append(f"existing pages read failed: {exc}")
+        ctx.trace.run.notes.append(f"existing pages read failed: {exc}")
         return []
-    ctx.trace.record_tool_call(reads.PAGES_CALL, args, raw, ok=True, counts_as_op=True)
+    ctx.trace.run.record_tool_call(
+        reads.PAGES_CALL, args, raw, ok=True, counts_as_op=True
+    )
     return reads.EXISTING_PAGES.validate_python(raw)
 
 
@@ -890,29 +890,29 @@ def _dispatch_read(
     """
     trace: TraceBuilder = ctx.trace
     if name not in READ_TOOLS or not _substrate_has(ctx.substrate, name):
-        trace.record_tool_call(
+        trace.run.record_tool_call(
             name, arguments, None, ok=False, counts_as_op=True, error="unknown tool"
         )
         _append_tool_error(ctx.messages, tool_use_id, f"unknown tool: {name}")
         return
     _progress(ctx, f"Reading: {name}")
     try:
-        with trace.span(f"tool:{name}"):
+        with trace.run.span(f"tool:{name}"):
             result = ctx.substrate.call(name, arguments)
     except SubstrateError as exc:
-        trace.record_tool_call(
+        trace.run.record_tool_call(
             name, arguments, None, ok=False, counts_as_op=True, error=str(exc)
         )
         _append_tool_result(
-            ctx.messages, tool_use_id, _serialize({"error": str(exc)}), error=True
+            ctx.messages, tool_use_id, _serialize({"error": str(exc)}), is_error=True
         )
         return
-    trace.record_tool_call(name, arguments, result, ok=True, counts_as_op=True)
+    trace.run.record_tool_call(name, arguments, result, ok=True, counts_as_op=True)
     ctx.successful_reads += 1
     sent = _serialize(result)
     found = _note_retrieved(ctx, result, sent)
     _append_tool_result(
-        ctx.messages, tool_use_id, sent + _offer_media(ctx, found), error=False
+        ctx.messages, tool_use_id, sent + _offer_media(ctx, found), is_error=False
     )
 
 
@@ -945,24 +945,26 @@ def _offer_media(
     try:
         found = ctx.media_lookup.offers(statement_ids, entity_ids, ctx.audience)
     except Exception as exc:  # noqa: BLE001 — media is optional to a run
-        ctx.trace.notes.append(f"media lookup failed: {exc}")
+        ctx.trace.run.notes.append(f"media lookup failed: {exc}")
         return ""
     fresh = [offer for offer in found if offer.id not in ctx.offered_media]
     if not fresh:
         return ""
     ctx.offered_media.update((offer.id, offer) for offer in fresh)
-    ctx.trace.notes.append("offered media " + ", ".join(offer.id for offer in fresh))
+    ctx.trace.run.notes.append(
+        "offered media " + ", ".join(offer.id for offer in fresh)
+    )
     return prompts.media_offer_note(fresh)
 
 
-def _handle_gap(tool_use: Any, ctx: _RunContext) -> None:
+def _handle_gap(tool_use: ai.ToolUse, ctx: _RunContext) -> None:
     """File one knowledge gap. Never terminal, never fatal: a gap store that
     refuses is reported back to the model and the run keeps writing."""
     trace: TraceBuilder = ctx.trace
     arguments = dict(tool_use.input or {})
     text = str(arguments.get("text") or "").strip()
     if not text:
-        trace.record_tool_call(
+        trace.run.record_tool_call(
             GAP_TOOL, arguments, None, ok=False, counts_as_op=False, error="empty text"
         )
         _append_tool_error(
@@ -971,25 +973,25 @@ def _handle_gap(tool_use: Any, ctx: _RunContext) -> None:
         return
     _progress(ctx, "Filing a knowledge gap")
     try:
-        with trace.span(f"tool:{GAP_TOOL}"):
+        with trace.run.span(f"tool:{GAP_TOOL}"):
             result = ctx.report_gap(text)
     except Exception as exc:  # noqa: BLE001 — a gap store failure is not fatal
-        trace.record_tool_call(
+        trace.run.record_tool_call(
             GAP_TOOL, arguments, None, ok=False, counts_as_op=True, error=str(exc)
         )
         _append_tool_result(
-            ctx.messages, tool_use.id, _serialize({"error": str(exc)}), error=True
+            ctx.messages, tool_use.id, _serialize({"error": str(exc)}), is_error=True
         )
         return
-    trace.record_tool_call(GAP_TOOL, arguments, result, ok=True, counts_as_op=True)
+    trace.run.record_tool_call(GAP_TOOL, arguments, result, ok=True, counts_as_op=True)
     gap_id = result.get("gap_id") if isinstance(result, dict) else None
     trace.reported_gaps.append(f"{gap_id or '(unknown id)'} :: {text}")
     ctx.gaps.append(text)
-    _append_tool_result(ctx.messages, tool_use.id, _serialize(result), error=False)
+    _append_tool_result(ctx.messages, tool_use.id, _serialize(result), is_error=False)
 
 
 def _handle_emit(
-    tool_use: Any, ctx: _RunContext, *, degraded: bool
+    tool_use: ai.ToolUse, ctx: _RunContext, *, degraded: bool
 ) -> DocgenResult | None:
     """Terminal: `emit_document`, gated on grounding. Returns a result to
     finish, or None to keep looping after a re-prompt."""
@@ -1005,7 +1007,7 @@ def _handle_emit(
                 ctx.messages, tool_use.id, prompts.malformed_retry_message(str(exc))
             )
             return None
-        trace.notes.append(f"emit_document malformed: {exc}")
+        trace.run.notes.append(f"emit_document malformed: {exc}")
         return _nothing(ctx, f"the emitted document was malformed: {exc}")
 
     problem, drawn = _submission_problem(ctx, title, body, ids, definitions)
@@ -1021,7 +1023,7 @@ def _handle_emit(
 
     trace.declared_gaps = list(gaps)
     if degraded:
-        trace.degraded = True
+        trace.run.degraded = True
     ids = _with_flow_statements(ids, drawn)
     links, _unmatched = _resolve_links(ctx, body)
     review = _review(ctx, title, body, ids, drawn)
@@ -1101,19 +1103,19 @@ def _review(
     statements: Any | None = None
     args = {"ids": ids}
     if not _substrate_has(ctx.substrate, "get_statements"):
-        trace.notes.append(
+        trace.run.notes.append(
             "review statement hydration skipped: get_statements not available"
         )
     else:
         try:
-            with trace.span("review:get_statements"):
+            with trace.run.span("review:get_statements"):
                 statements = ctx.substrate.call("get_statements", args)
-            trace.record_tool_call(
+            trace.run.record_tool_call(
                 "get_statements", args, statements, ok=True, counts_as_op=True
             )
             ctx.cited_statements = _statement_texts(statements)
         except Exception as exc:  # noqa: BLE001 — review hydration is best-effort
-            trace.record_tool_call(
+            trace.run.record_tool_call(
                 "get_statements",
                 args,
                 None,
@@ -1121,7 +1123,7 @@ def _review(
                 counts_as_op=True,
                 error=str(exc),
             )
-            trace.notes.append(f"review statement hydration failed: {exc}")
+            trace.run.notes.append(f"review statement hydration failed: {exc}")
 
     check_exposure = bool((ctx.exposure or "").strip()) or ctx.audience is not None
     # Guideline resolution runs before the first writing turn.
@@ -1148,7 +1150,7 @@ def _review(
         }
     ]
     try:
-        with trace.span("model_turn:review"):
+        with trace.run.span("model_turn:review"):
             resp = _model_turn(
                 ctx,
                 messages,
@@ -1158,14 +1160,14 @@ def _review(
             )
     except Exception as exc:  # noqa: BLE001 — a failed gate stays closed
         ctx.review_error = f"review model error: {exc}"
-        trace.notes.append(ctx.review_error)
+        trace.run.notes.append(ctx.review_error)
         return None
-    trace.add_usage(resp.usage, "review")
+    trace.run.add_turn(resp.usage, phase="review")
 
     tool_use = _first_tool_use(resp)
     if tool_use is None or tool_use.name != REVIEW_TOOL:
         ctx.review_error = "the reviewer did not record a review"
-        trace.notes.append(ctx.review_error)
+        trace.run.notes.append(ctx.review_error)
         return None
     try:
         exposure, conformance = parse_review_input(
@@ -1173,7 +1175,7 @@ def _review(
         )
     except (TypeError, ValueError) as exc:
         ctx.review_error = f"the review was malformed: {exc}"
-        trace.notes.append(ctx.review_error)
+        trace.run.notes.append(ctx.review_error)
         return None
 
     passed = exposure.status in ("pass", "unchecked") and (conformance.status == "pass")
@@ -1377,11 +1379,13 @@ def _draw(ctx: _RunContext, definition: FlowDefinition) -> reads.DrawnFlow | str
     try:
         raw = ctx.substrate.call(reads.DRAW_CALL, args)
     except SubstrateError as exc:
-        ctx.trace.record_tool_call(
+        ctx.trace.run.record_tool_call(
             reads.DRAW_CALL, args, None, ok=False, counts_as_op=True, error=str(exc)
         )
         return str(exc)
-    ctx.trace.record_tool_call(reads.DRAW_CALL, args, raw, ok=True, counts_as_op=True)
+    ctx.trace.run.record_tool_call(
+        reads.DRAW_CALL, args, raw, ok=True, counts_as_op=True
+    )
     return reads.DrawnFlow.model_validate(raw)
 
 
@@ -1407,7 +1411,7 @@ def _resolve_links(ctx: _RunContext, body: str) -> tuple[list[StoredLink], list[
         try:
             resolved = ctx.substrate.call(reads.LINKS_CALL, {"names": names})
         except SubstrateError as exc:
-            ctx.trace.notes.append(f"concept links were not resolved: {exc}")
+            ctx.trace.run.notes.append(f"concept links were not resolved: {exc}")
     unmatched = [name for name in names if name not in resolved]
     note_unmatched_links(ctx, unmatched)
     return (
@@ -1423,7 +1427,7 @@ def _resolve_links(ctx: _RunContext, body: str) -> tuple[list[StoredLink], list[
 def note_unmatched_links(ctx: _RunContext, unmatched: Sequence[str]) -> None:
     ctx.trace.unmatched_links = list(unmatched)
     if unmatched:
-        ctx.trace.notes.append(unmatched_links_note(unmatched))
+        ctx.trace.run.notes.append(unmatched_links_note(unmatched))
 
 
 def unmatched_links_note(names: Sequence[str]) -> str:
@@ -1467,24 +1471,24 @@ def _forced_finalize(reason: str, ctx: _RunContext) -> DocgenResult:
     """Last resort: force one `emit_document`, still gated. A budget cap is a
     reason to stop gathering, never a reason to record a groundless page."""
     trace: TraceBuilder = ctx.trace
-    trace.forced_finalize = reason
-    trace.degraded = True
+    trace.run.forced_finalize = reason
+    trace.run.degraded = True
     ctx.messages.append(
         {"role": "user", "content": prompts.forced_finalize_message(reason)}
     )
     try:
-        with trace.span("model_turn:forced"):
+        with trace.run.span("model_turn:forced"):
             resp = _model_turn(ctx, ctx.messages, force_tool=EMIT_TOOL)
-        trace.add_usage(resp.usage, "forced")
+        trace.run.add_turn(resp.usage, phase="forced")
         tool_use = _first_tool_use(resp)
         if tool_use is not None and tool_use.name == EMIT_TOOL:
             result = _handle_emit(tool_use, ctx, degraded=True)
             if result is not None:
                 return result
         else:
-            trace.notes.append("forced finalize: model did not emit a document")
+            trace.run.notes.append("forced finalize: model did not emit a document")
     except Exception as exc:  # noqa: BLE001
-        trace.notes.append(f"forced finalize failed: {exc}")
+        trace.run.notes.append(f"forced finalize failed: {exc}")
     failure = f"no document could be grounded before the run ended ({reason})"
     if reason == "api_error" and ctx.model_error:
         failure += f": {ctx.model_error}"
@@ -1546,7 +1550,7 @@ def _merged_gaps(ctx: _RunContext, declared: list[str]) -> list[str]:
     return out
 
 
-def _build_trace(ctx: _RunContext, outcome: str, *, cited: list[str]) -> dict:
+def _build_trace(ctx: _RunContext, outcome: str, *, cited: list[str]) -> dict[str, Any]:
     trace: TraceBuilder = ctx.trace
     latency_ms = (time.monotonic() - ctx.start) * 1000.0
     record = trace.build(
@@ -1561,7 +1565,7 @@ def _build_trace(ctx: _RunContext, outcome: str, *, cited: list[str]) -> dict:
         cited=cited,
     )
     tracing.emit_trace(
-        trace.spans,
+        trace.run.spans,
         kind="docgen",
         record=record,
     )
@@ -1599,45 +1603,15 @@ def _model_turn(
     tools: Sequence[Mapping[str, object]] | None = None,
     system: str | None = None,
 ) -> ai.ModelResponse:
-    config: DocgenConfig = ctx.config
     with ai.usage.attributed("docgen"):
-        return ai.turn(
+        return model_turn(
             ai.ToolTask(
                 system=ctx.system_prompt if system is None else system,
                 messages=messages,
                 tools=tools if tools is not None else ctx.tools,
                 force_tool=force_tool,
             ),
-            ai.ModelConfig(
-                provider=config.provider,
-                model=config.model,
-                max_tokens=config.limits.max_tokens,
-                request_timeout_s=config.limits.request_timeout_s,
-                max_retries=config.limits.max_retries,
-                thinking=config.limits.thinking,
-                reasoning_effort=config.reasoning_effort,
-                cache=True,
-            ),
+            ctx.config,
             client=ctx.client,
+            cache=True,
         )
-
-
-def _append_tool_result(
-    messages: list[dict[str, Any]], tool_use_id: str, content: str, *, error: bool
-) -> None:
-    """Answer one tool_use. Takes already-serialized text rather than the raw
-    result, because the caller needs to know exactly what was sent — see
-    `_note_retrieved`."""
-    messages.append(
-        {
-            "role": "user",
-            "content": [
-                {
-                    "type": "tool_result",
-                    "tool_use_id": tool_use_id,
-                    "content": content,
-                    "is_error": error,
-                }
-            ],
-        }
-    )
