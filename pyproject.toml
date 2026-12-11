@@ -72,8 +72,10 @@ warn_unreachable = true
 # Every ignore names its code; truthy-bool catches `if func:`-style tests that
 # are always true.
 enable_error_code = ["deprecated", "ignore-without-code", "truthy-bool"]
-# types-authlib leaves some client methods unannotated.
-untyped_calls_exclude = ["authlib"]
+# types-authlib leaves this one method unannotated.
+untyped_calls_exclude = [
+    "authlib.integrations.starlette_client.apps.StarletteOAuth2App.authorize_access_token",
+]
 
 # Not yet strict: modules that still pass JSON payloads as bare `dict`. Each
 # entry relaxes only the flags its modules fail. Give the dicts a value type
