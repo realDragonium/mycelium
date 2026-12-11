@@ -9,9 +9,9 @@ rather than by the literal shape `add_links` was sent.
 from __future__ import annotations
 
 import sqlite3
-from typing import Any
 
 from .. import link_authoring, store, when_expression
+from ..when_expression import UncheckedWhen
 from .registry import draftable_tool
 from .runtime import _db
 from .specs import EdgeSpec
@@ -31,12 +31,12 @@ def _id_kind(id: str) -> str:
 
 def _statement_edges(
     links: list[EdgeSpec],
-) -> list[tuple[str, str, str, dict[str, Any] | None]]:
+) -> list[tuple[str, str, str, UncheckedWhen | None]]:
     """Convert statement↔statement edges to store tuples.
 
     Raises ValueError on every entity endpoint and on unknown id prefixes.
     Entity↔entity edges belong on `add_entity_links`."""
-    stmt_edges: list[tuple[str, str, str, dict[str, Any] | None]] = []
+    stmt_edges: list[tuple[str, str, str, UncheckedWhen | None]] = []
     for link in links:
         fk = _id_kind(link["from_id"])
         tk = _id_kind(link["to_id"])
@@ -67,8 +67,8 @@ def _validate_edge_endpoints(links: list[EdgeSpec]) -> dict[str, sqlite3.Row]:
     for link in links:
         needed_statements.update((link["from_id"], link["to_id"]))
         if "when" in link:
-            when_expression.validate(link["when"])
-            needed_statements.update(when_expression.leaves(link["when"]))
+            when = when_expression.validate(link["when"])
+            needed_statements.update(when_expression.leaves(when))
     statement_rows: dict[str, sqlite3.Row] = {}
     for sid in needed_statements:
         row = store.get_statement(_db(), sid)

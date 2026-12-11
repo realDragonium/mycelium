@@ -192,6 +192,41 @@ def test_replace_text_bypass_updates_with_warning(tmp_path, monkeypatch):
 # ─── upsert_statements (batch): per-item, partial success, cascade ──────────
 
 
+def test_batch_with_a_malformed_condition_writes_nothing(tmp_path, monkeypatch):
+    with _client(tmp_path, monkeypatch) as client:
+        r = client.post(
+            "/upsert-statements",
+            json={
+                "statements": [
+                    {"kind": "event", "text": "user must verify email", "links": []},
+                    {
+                        "kind": "event",
+                        "text": "user clicks the login button",
+                        "links": [],
+                    },
+                    {
+                        "kind": "event",
+                        "text": "system sends a verification email",
+                        "links": [
+                            {
+                                "to_id": "@1",
+                                "link_type": "proceeds",
+                                "when": {
+                                    "op": "and",
+                                    "of": [{"statement_id": "@0"}, None],
+                                },
+                            }
+                        ],
+                    },
+                ],
+            },
+        )
+
+        assert r.status_code == 400
+        assert "when expression must be a dict, got NoneType" in r.text
+        assert client.post("/list-statements", json={}).json()["statements"] == []
+
+
 def test_batch_per_item_partial_success(tmp_path, monkeypatch):
     """Clean items pass; rejected items are reported but don't block siblings."""
     with _client(tmp_path, monkeypatch) as client:

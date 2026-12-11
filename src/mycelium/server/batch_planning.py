@@ -14,19 +14,25 @@ from dataclasses import dataclass
 from typing import Any
 
 from .. import phrasing, store, when_expression
+from ..when_expression import UncheckedWhen, WhenExpression
 from .runtime import _db
 from .specs import BatchStatementSpec
 from .write_checks import _collect_flip_errors, _phrasing_gate, _resolve_when_tree
 
+#: One link of a batch item: the other end (a sibling's index or an existing
+#: id), the link type, and the condition with its leaves as sent.
+ResolvedLink = tuple[int | str, str, WhenExpression | None]
 
-def _at_refs_in_when(when: dict[str, Any] | None) -> list[int]:
+
+def _at_refs_in_when(when: UncheckedWhen | None) -> list[int]:
     """Return every `@N` index referenced anywhere in a when-tree.
-    Used by the batch upsert's cascade detection."""
+    Used by the batch upsert's cascade detection. Raises ValueError on a
+    malformed tree, so the batch fails before anything is written."""
     if when is None:
         return []
     out: list[int] = []
-    for leaf_id in when_expression.leaves(when):
-        if isinstance(leaf_id, str) and leaf_id.startswith("@"):
+    for leaf_id in when_expression.leaves(when_expression.validate(when)):
+        if leaf_id.startswith("@"):
             try:
                 out.append(int(leaf_id[1:]))
             except ValueError:
@@ -100,16 +106,16 @@ def _resolve_batch_refs(
     statements: list[BatchStatementSpec],
     rejected: set[int],
 ) -> tuple[
-    list[list[tuple[int | str, str, dict[str, Any] | None]]],
-    list[list[tuple[int | str, str, dict[str, Any] | None]]],
+    list[list[ResolvedLink]],
+    list[list[ResolvedLink]],
     dict[str, sqlite3.Row],
 ]:
     """Validate every cross-reference for SURVIVING items only. Rejected
     items aren't created, so their refs don't need checking.
 
-    Each resolved entry is (endpoint_ref, link_type, when_raw_tree).
+    Each resolved entry is (endpoint_ref, link_type, when_tree).
     `endpoint_ref` is int (sibling index) or str (existing id).
-    `when_raw_tree` is None or a tree whose leaves carry statement_ids
+    `when_tree` is None or a validated tree whose leaves carry statement_ids
     that are still in raw form ("@N" or existing ids); siblings get
     remapped to real ids in Phase 5 once they're created. Also returns the
     fetched rows of existing statements for downstream kind lookups."""
@@ -133,40 +139,34 @@ def _resolve_batch_refs(
         statement_rows[ref] = row
         return ref
 
-    resolved_outgoing: list[list[tuple[int | str, str, dict[str, Any] | None]]] = [
-        [] for _ in range(n)
-    ]
-    resolved_incoming: list[list[tuple[int | str, str, dict[str, Any] | None]]] = [
-        [] for _ in range(n)
-    ]
+    resolved_outgoing: list[list[ResolvedLink]] = [[] for _ in range(n)]
+    resolved_incoming: list[list[ResolvedLink]] = [[] for _ in range(n)]
     for i, spec in enumerate(statements):
         if i in rejected:
             continue
         for j, link in enumerate(spec.get("links", []) or []):
             target = _resolve_ref(link["to_id"], f"statements[{i}].links[{j}]")
-            when_raw = link.get("when")
-            if when_raw is not None:
-                # Validate shape + every leaf @N is in range / every existing id exists.
-                _resolve_when_tree(
-                    when_raw, _resolve_ref, f"statements[{i}].links[{j}].when"
-                )
-            resolved_outgoing[i].append((target, link["link_type"], when_raw))
+            # Validate shape + every leaf @N is in range / every existing id exists.
+            when = _resolve_when_tree(
+                link.get("when"), _resolve_ref, f"statements[{i}].links[{j}].when"
+            )
+            resolved_outgoing[i].append((target, link["link_type"], when))
         for j, il in enumerate(spec.get("incoming_links", []) or []):
             source = _resolve_ref(il["from_id"], f"statements[{i}].incoming_links[{j}]")
-            when_raw = il.get("when")
-            if when_raw is not None:
-                _resolve_when_tree(
-                    when_raw, _resolve_ref, f"statements[{i}].incoming_links[{j}].when"
-                )
-            resolved_incoming[i].append((source, il["link_type"], when_raw))
+            when = _resolve_when_tree(
+                il.get("when"),
+                _resolve_ref,
+                f"statements[{i}].incoming_links[{j}].when",
+            )
+            resolved_incoming[i].append((source, il["link_type"], when))
     return resolved_outgoing, resolved_incoming, statement_rows
 
 
 def _collect_batch_flip_errors(
     statements: list[BatchStatementSpec],
     rejected: set[int],
-    resolved_outgoing: list[list[tuple[int | str, str, dict[str, Any] | None]]],
-    resolved_incoming: list[list[tuple[int | str, str, dict[str, Any] | None]]],
+    resolved_outgoing: list[list[ResolvedLink]],
+    resolved_incoming: list[list[ResolvedLink]],
     statement_rows: dict[str, sqlite3.Row],
     item_errors: list[list[str]],
 ) -> None:
@@ -215,10 +215,10 @@ def _collect_batch_flip_errors(
 def _materialize_batch_edges(
     n: int,
     rejected: set[int],
-    resolved_outgoing: list[list[tuple[int | str, str, dict[str, Any] | None]]],
-    resolved_incoming: list[list[tuple[int | str, str, dict[str, Any] | None]]],
+    resolved_outgoing: list[list[ResolvedLink]],
+    resolved_incoming: list[list[ResolvedLink]],
     statement_ids: dict[int, str],
-) -> list[tuple[str, str, str, dict[str, Any] | None]]:
+) -> list[tuple[str, str, str, WhenExpression | None]]:
     """Materialize the edges between surviving items. Cascade guarantees no
     @-ref endpoint is in `rejected`, so every edge has a real id at both
     ends — but the when-trees still carry "@N" leaves that need final
@@ -227,7 +227,7 @@ def _materialize_batch_edges(
     def _resolve_endpoint(ref: int | str) -> str:
         return statement_ids[ref] if isinstance(ref, int) else ref
 
-    def _materialize_when(when: dict[str, Any] | None) -> dict[str, Any] | None:
+    def _materialize_when(when: WhenExpression | None) -> WhenExpression | None:
         if when is None:
             return None
         return when_expression.substitute_leaves(
@@ -235,7 +235,7 @@ def _materialize_batch_edges(
             lambda leaf: statement_ids[int(leaf[1:])] if leaf.startswith("@") else leaf,
         )
 
-    edges: list[tuple[str, str, str, dict[str, Any] | None]] = []
+    edges: list[tuple[str, str, str, WhenExpression | None]] = []
     for i in range(n):
         if i in rejected:
             continue
@@ -308,8 +308,8 @@ class _BatchPlan:
     direct_rejected: set[int]
     rejected: set[int]
     cascade_reasons: dict[int, list[int]]
-    resolved_outgoing: list[list[tuple[int | str, str, dict[str, Any] | None]]]
-    resolved_incoming: list[list[tuple[int | str, str, dict[str, Any] | None]]]
+    resolved_outgoing: list[list[ResolvedLink]]
+    resolved_incoming: list[list[ResolvedLink]]
 
 
 def _plan_batch(statements: list[BatchStatementSpec]) -> _BatchPlan:

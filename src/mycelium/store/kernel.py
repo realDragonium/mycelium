@@ -25,6 +25,7 @@ from typing import Any
 
 from .. import request_timing, timestamps
 from ..connections import ConnectionProvider
+from ..when_expression import WhenExpression, is_leaf
 
 # --- audit context ----------------------------------------------------------
 #
@@ -758,7 +759,7 @@ def migrate(conn: sqlite3.Connection) -> None:
 def _insert_when_tree(
     conn: sqlite3.Connection,
     link_id: int,
-    expr: dict[str, Any],
+    expr: WhenExpression,
 ) -> int:
     """Insert every node of the (already-canonicalized) `expr` under
     `link_id`. Returns the root node_id. The caller is responsible for
@@ -779,9 +780,9 @@ def _insert_when_node(
     link_id: int,
     parent_id: int | None,
     child_index: int,
-    expr: dict[str, Any],
+    expr: WhenExpression,
 ) -> int:
-    if "statement_id" in expr:
+    if is_leaf(expr):
         cur = conn.execute(
             "INSERT INTO when_nodes "
             "(link_id, parent_id, op, statement_id, child_index) "
@@ -804,7 +805,7 @@ def _insert_when_node(
 def _load_when_tree(
     conn: sqlite3.Connection,
     link_id: int,
-) -> dict[str, Any] | None:
+) -> WhenExpression | None:
     """Reconstruct the when-expression tree for `link_id`, or None if
     the link is unconditional (no when_nodes rows)."""
     rows = conn.execute(
@@ -835,7 +836,7 @@ def _build_when(
     node_id: int,
     nodes_by_id: dict[int, sqlite3.Row],
     children_by_parent: dict[int | None, list[sqlite3.Row]],
-) -> dict[str, Any]:
+) -> WhenExpression:
     n = nodes_by_id[node_id]
     if n["statement_id"] is not None:
         return {"statement_id": n["statement_id"]}
