@@ -23,6 +23,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from . import databases
 from .migrations import BelowUpgradeFloor
 
 
@@ -56,8 +57,6 @@ def _cmd_export(args: argparse.Namespace) -> None:
 
 
 def _cmd_databases(args: argparse.Namespace) -> None:
-    from . import databases
-
     print("\n".join(databases.FILES))
 
 
@@ -109,6 +108,7 @@ def _open_auth_conn(data_dir: Path) -> sqlite3.Connection:
             file=sys.stderr,
         )
         sys.exit(1)
+    databases.require_openable(data_dir)
     conn = auth_store.connect(path)
     auth_store.migrate(conn)
     return conn
@@ -175,11 +175,15 @@ def _cmd_users_set_role(args: argparse.Namespace) -> None:
 def _cmd_import(args: argparse.Namespace) -> None:
     from . import backup
 
-    manifest = backup.import_substrate(
-        args.archive,
-        args.data_dir,
-        force=args.force,
-    )
+    try:
+        manifest = backup.import_substrate(
+            args.archive,
+            args.data_dir,
+            force=args.force,
+        )
+    except backup.ArchiveRefused as exc:
+        print(f"nothing imported: {exc}", file=sys.stderr)
+        sys.exit(1)
     print(f"restored {args.archive} into {args.data_dir}", file=sys.stderr)
     print(f"  exported_at: {manifest.get('exported_at')}", file=sys.stderr)
     for table, count in sorted(manifest["row_counts"].items()):
@@ -293,7 +297,7 @@ def main() -> None:
     command = getattr(args, "func", None) or _cmd_serve
     try:
         command(args)
-    except BelowUpgradeFloor as exc:
+    except (BelowUpgradeFloor, databases.SubstrateMissing) as exc:
         print(exc, file=sys.stderr)
         sys.exit(1)
 

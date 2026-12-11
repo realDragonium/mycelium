@@ -12,7 +12,7 @@ from contextlib import closing
 
 import pytest
 
-from mycelium import migrations, store
+from mycelium import databases, migrations, store
 
 
 def _user_version(conn):
@@ -149,18 +149,34 @@ def test_backup_schema_version_matches_runner():
     assert backup.SCHEMA_VERSION == migrations.CURRENT_VERSION
 
 
-def test_the_cli_prints_the_refusal_instead_of_a_traceback(
-    tmp_path, monkeypatch, capsys
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["serve"],
+        ["export", "archive.tar.gz"],
+        ["snapshot-indexes", "indexes"],
+        ["docs-site", "--profile", "kb-authoring", "--out", "site"],
+        ["users", "list"],
+    ],
+    ids=lambda command: command[0],
+)
+def test_every_command_on_an_instance_below_the_floor_prints_the_refusal(
+    tmp_path, monkeypatch, capsys, command
 ):
-    from mycelium import __main__
+    from mycelium import __main__, tracing
 
-    with closing(store.connect(tmp_path / "mycelium.db")) as conn:
+    # `serve` would otherwise reconfigure logging for the whole test process.
+    monkeypatch.setattr(tracing, "configure_logging", lambda: None)
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    with closing(store.connect(data_dir / "mycelium.db")) as conn:
         store.migrate(conn)
         conn.execute(f"PRAGMA user_version = {migrations.FLOOR_VERSION - 1}")
-    monkeypatch.setattr(
-        "sys.argv",
-        ["mycelium", "--data-dir", str(tmp_path), "export", str(tmp_path / "a.tgz")],
-    )
+    for name in databases.FILES:
+        (data_dir / name).touch()
+    before = {path.name: path.read_bytes() for path in data_dir.glob("*.db")}
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("sys.argv", ["mycelium", "--data-dir", str(data_dir), *command])
 
     with pytest.raises(SystemExit) as stopped:
         __main__.main()
@@ -169,3 +185,5 @@ def test_the_cli_prints_the_refusal_instead_of_a_traceback(
     assert f"Start the instance once on {migrations.FLOOR_RELEASE}" in (
         capsys.readouterr().err
     )
+    assert {path.name: path.read_bytes() for path in data_dir.glob("*.db")} == before
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["data"]

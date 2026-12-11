@@ -543,6 +543,8 @@ def test_a_malformed_saved_loop_setting_does_not_block_startup(tmp_path, monkeyp
     """Resolving where a doctrine comes from parses that loop's whole config,
     so an unrelated bad tunable must degrade to an unseeded doctrine rather
     than abort the server."""
+    with contextlib.closing(store.connect(tmp_path / "mycelium.db")) as substrate:
+        store.migrate(substrate)
     conn = prompt_store.connect(tmp_path / "mycelium-prompts.db")
     prompt_store.migrate(conn)
     conn.execute(

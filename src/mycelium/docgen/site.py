@@ -1751,6 +1751,7 @@ def export_data_dir(
             f"{data_dir} has no {', '.join(missing)}. Point --data-dir at the "
             "data directory of an instance the server has run on."
         )
+    databases.require_openable(data_dir)
     prompt_store.configure(data_dir / _PROMPTS_DATABASE)
     media_store.configure(data_dir / media_store.DB_NAME)
     try:

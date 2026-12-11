@@ -536,6 +536,8 @@ def test_media_an_earlier_build_stored_is_served_after_the_upgrade(
     data = media_samples.png()
     key = BlobKey("med_000000000001", hashlib.sha256(data).hexdigest())
     at = "2026-08-01T00:00:00.000Z"
+    with closing(store.connect(tmp_path / "mycelium.db")) as substrate:
+        store.migrate(substrate)
     with closing(media_store.connect(tmp_path / media_store.DB_NAME)) as conn:
         media_store.migrate(conn)
         conn.execute(
@@ -556,6 +558,8 @@ def test_media_an_earlier_build_stored_is_served_after_the_upgrade(
 def test_an_instance_does_not_start_on_another_byte_store(tmp_path, monkeypatch):
     from mycelium import media_bytes
 
+    with closing(store.connect(tmp_path / "mycelium.db")) as substrate:
+        store.migrate(substrate)
     with closing(media_store.connect(tmp_path / media_store.DB_NAME)) as conn:
         media_store.migrate(conn)
         media_store.check_store(conn, media_bytes.MemoryBlobs(), record=True)

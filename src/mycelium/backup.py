@@ -75,7 +75,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TextIO
 
-from . import docs_store, documentation_archive, migrations, store
+from . import databases, docs_store, documentation_archive, migrations, store
 from .media_bytes import BlobKey, Blobs
 
 logger = logging.getLogger(__name__)
@@ -321,11 +321,11 @@ def export_substrate(
     db_path = data_dir / "mycelium.db"
     if not db_path.exists():
         raise FileNotFoundError(f"no substrate at {data_dir!r}")
+    databases.require_openable(data_dir)
     history_db_path = data_dir / "mycelium-history.db"
     # Read everything via a fresh connection — never touch the live one
     # the running server (if any) may be using.
     with closing(store.connect(db_path)) as conn:
-        migrations.require_supported(conn)
         with tempfile.TemporaryDirectory() as staging_str:
             staging = Path(staging_str)
 
@@ -743,6 +743,10 @@ def _make_archive(staging: Path, out_path: Path) -> None:
 # --- import -----------------------------------------------------------------
 
 
+class ArchiveRefused(ValueError):
+    """The archive's substrate data does not load into this build's schema."""
+
+
 def _prepare_restore_target(data_dir: Path, *, force: bool) -> None:
     db_path = data_dir / "mycelium.db"
     if db_path.exists() or any(
@@ -840,6 +844,8 @@ def import_substrate(
         documentation = documentation_archive.prepare(
             staging, required=bool(manifest.get("includes_documentation"))
         )
+        with_history = bool(manifest.get("includes_history"))
+        _check_substrate_loads(staging, history=with_history)
         _unpack_legacy_media_bytes(staging)
         sections = {
             section: rows
@@ -866,23 +872,9 @@ def import_substrate(
         # Restore relational data into a fresh DB. History DB is only
         # attached when the archive carries one — keeps the import side
         # symmetric with how `connect` works at runtime.
-        history_db_path = (
-            data_dir / "mycelium-history.db"
-            if manifest.get("includes_history")
-            else None
-        )
-        conn = store.connect(db_path, history_path=history_db_path)
-        try:
-            store.migrate(conn)  # DDL + seed; owns its own commit
-            with store.transaction(conn):
-                # The archive's glossaries and aliases replace the seeds.
-                for table in _ONTOLOGY_CONFIG_TABLES:
-                    conn.execute(f"DELETE FROM {table}")
-                _load_data_jsonl(conn, staging / "data.jsonl")
-                if history_db_path is not None and (staging / "history.jsonl").exists():
-                    _load_history_jsonl(conn, staging / "history.jsonl")
-        finally:
-            conn.close()
+        history_db_path = data_dir / "mycelium-history.db" if with_history else None
+        with closing(store.connect(db_path, history_path=history_db_path)) as conn:
+            _load_substrate(conn, staging, history=with_history)
 
         # Prompt texts: keyed on the section actually being in the archive,
         # not on what the manifest claims, so a truncated archive degrades
@@ -926,6 +918,37 @@ def import_substrate(
                         shutil.copy2(metadata, data_dir / metadata.name)
 
         return manifest
+
+
+def _load_substrate(conn: sqlite3.Connection, staging: Path, *, history: bool) -> None:
+    """Create the substrate on `conn` and fill it from the archive."""
+    store.migrate(conn)  # DDL + seed; owns its own commit
+    with store.transaction(conn):
+        # The archive's glossaries and aliases replace the seeds.
+        for table in _ONTOLOGY_CONFIG_TABLES:
+            conn.execute(f"DELETE FROM {table}")
+        _load_data_jsonl(conn, staging / "data.jsonl")
+        if history and (staging / "history.jsonl").exists():
+            _load_history_jsonl(conn, staging / "history.jsonl")
+
+
+def _check_substrate_loads(staging: Path, *, history: bool) -> None:
+    """Prove the archive's substrate data loads into this build's schema,
+    before a restore touches the target."""
+    with closing(
+        store.connect(":memory:", history_path=":memory:" if history else None)
+    ) as conn:
+        try:
+            _load_substrate(conn, staging, history=history)
+        except (ValueError, sqlite3.Error, FileNotFoundError) as refused:
+            raise ArchiveRefused(
+                "The archive's substrate data does not load into this build's "
+                f"schema: {refused}. An archive holds data in an older shape "
+                "when its instance never finished a start on "
+                f"{migrations.FLOOR_RELEASE}. Start that instance once on "
+                f"{migrations.FLOOR_RELEASE} until it is ready, export it "
+                "again, then import that archive. Nothing was changed."
+            ) from refused
 
 
 def _index_matches(path: Path, vector_ids: set[int]) -> bool:
@@ -1188,7 +1211,9 @@ def _load_data_jsonl(conn: sqlite3.Connection, path: Path) -> None:
             if not line:
                 continue
             row = json.loads(line)
-            kind = row.pop("_kind")
+            if not isinstance(row, dict):
+                raise ValueError("data.jsonl records must be JSON objects")
+            kind = row.pop("_kind", None)
             table = _KIND_TO_TABLE.get(kind)
             if table is None:
                 raise ValueError(f"unknown record kind in archive: {kind!r}")
@@ -1273,6 +1298,8 @@ def _load_history_jsonl(conn: sqlite3.Connection, path: Path) -> None:
             if not line:
                 continue
             row = json.loads(line)
+            if not isinstance(row, dict):
+                raise ValueError("history.jsonl records must be JSON objects")
             row.pop("_kind", None)
             _insert_archived_row(
                 conn,

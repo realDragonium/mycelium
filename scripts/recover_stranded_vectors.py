@@ -24,7 +24,7 @@ from pathlib import Path
 
 import numpy as np
 
-from mycelium import embed, store, vector
+from mycelium import databases, embed, store, vector
 
 
 def find_stranded(conn, index: vector.Index) -> list[tuple[int, str, str]]:
@@ -62,6 +62,7 @@ def main() -> int:
         print(f"error: {db_path} or {vec_path} missing", file=sys.stderr)
         return 1
 
+    databases.require_openable(args.data_dir)
     conn = store.connect(db_path)
     store.migrate(conn)
 

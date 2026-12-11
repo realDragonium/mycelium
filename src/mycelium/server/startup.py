@@ -12,9 +12,7 @@ from __future__ import annotations
 
 import logging
 import os
-import sqlite3
 import time
-from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -125,19 +123,29 @@ def _init(data_dir: Path) -> None:
 
     data_dir.mkdir(parents=True, exist_ok=True)
     _report("migrating", "Bringing the databases up to date")
-    # Before any database is created or upgraded: an instance below the
-    # upgrade floor is left exactly as it was found.
-    if (data_dir / databases.SUBSTRATE).exists():
-        with closing(sqlite3.connect(data_dir / databases.SUBSTRATE)) as substrate:
-            migrations.require_supported(substrate)
+    # Before any database is created or upgraded: a refused instance is left
+    # exactly as it was found.
+    databases.require_openable(data_dir)
     # Before anything below recreates a missing database empty.
     partial_restore = databases.check_restore(data_dir)
+    store.configure_substrate(
+        data_dir / "mycelium.db",
+        history_path=data_dir / "mycelium-history.db",
+    )
+    new_substrate = _db().execute("SELECT 1 FROM sqlite_master").fetchone() is None
+    # Stamps a new substrate before any other database is written, so a retry
+    # of an interrupted first start is still admitted as a new instance.
+    migrations.admit(_db())
     prompt_store.configure(data_dir / "mycelium-prompts.db")
     prompts = _prompts_db()
-    existing_settings_instance = (data_dir / "mycelium.db").exists() or prompts.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' "
-        "AND name IN ('prompt_texts', 'model_settings', 'draft_review_settings')"
-    ).fetchone() is not None
+    existing_settings_instance = (
+        not new_substrate
+        or prompts.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' "
+            "AND name IN ('prompt_texts', 'model_settings', 'draft_review_settings')"
+        ).fetchone()
+        is not None
+    )
     # Persist fresh-instance provenance before other databases can make a
     # retry after interrupted startup look like a legacy upgrade.
     prompt_store.prepare_settings(
@@ -148,10 +156,6 @@ def _init(data_dir: Path) -> None:
         prompts, import_environment=existing_settings_instance
     )
 
-    store.configure_substrate(
-        data_dir / "mycelium.db",
-        history_path=data_dir / "mycelium-history.db",
-    )
     baker = LayoutBaker(
         data_dir / "mycelium.db",
         enabled=os.environ.get("MYCELIUM_DISABLE_LAYOUT_BAKE") != "1",

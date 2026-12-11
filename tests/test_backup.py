@@ -901,8 +901,8 @@ def test_import_refuses_substrate_columns_the_table_does_not_have(
     tmp_path, row, offender
 ):
     """A restore treats the archive as data: a record naming a column
-    `entities` does not have is refused before the statement is built, and
-    the restore's transaction rolls back rather than landing part of it."""
+    `entities` does not have is refused before the statement is built and
+    before the restore creates anything in the target."""
     src = tmp_path / "src"
     src.mkdir()
     _seed_substrate(src)
@@ -916,17 +916,14 @@ def test_import_refuses_substrate_columns_the_table_does_not_have(
     assert "entities" in message  # names the destination table
     assert offender in message  # and the column it would not accept
 
-    # Nothing written: not the smuggled row, not the archive's own rows.
-    assert _row_count(dst, "entities") == 0
-    assert _row_count(dst, "statements") == 0
+    assert not dst.exists()
 
 
 @pytest.mark.parametrize("row,offender", _HOSTILE_HISTORY_ROWS)
 def test_import_refuses_history_columns_the_table_does_not_have(
     tmp_path, row, offender
 ):
-    """Same posture on the audit log, which restores in the same
-    transaction as the substrate — so its refusal takes that back too."""
+    """Same posture on the audit log, which is checked with the substrate."""
     src = tmp_path / "src"
     src.mkdir()
     _seed_substrate(src)
@@ -940,8 +937,7 @@ def test_import_refuses_history_columns_the_table_does_not_have(
     assert "history_events" in message
     assert offender in message
 
-    assert _row_count(dst, "history_events", history=True) == 0
-    assert _row_count(dst, "entities") == 0
+    assert not dst.exists()
 
 
 # --- prompt texts -----------------------------------------------------------
@@ -1291,10 +1287,74 @@ def test_export_refuses_a_substrate_below_the_floor(tmp_path):
     src.mkdir()
     _seed_substrate(src)
     with closing(sqlite3.connect(src / "mycelium.db")) as conn:
+        conn.execute("PRAGMA journal_mode = DELETE")
         conn.execute(f"PRAGMA user_version = {migrations.FLOOR_VERSION - 1}")
+    before = {path.name: path.read_bytes() for path in src.iterdir()}
     archive = tmp_path / "snapshot.tar.gz"
 
     with pytest.raises(migrations.BelowUpgradeFloor):
         backup.export_substrate(src, archive)
 
     assert not archive.exists()
+    assert {path.name: path.read_bytes() for path in src.iterdir()} == before
+
+
+def _hand_built_archive(path: Path, records: list[object]) -> Path:
+    work = path.parent / f"{path.name}.work"
+    work.mkdir()
+    (work / "manifest.json").write_text(
+        json.dumps({"schema_version": migrations.FLOOR_VERSION, "row_counts": {}})
+    )
+    (work / "data.jsonl").write_text(
+        "".join(json.dumps(record) + "\n" for record in records)
+    )
+    with tarfile.open(path, "w:gz") as tar:
+        for item in sorted(work.iterdir()):
+            tar.add(item, arcname=item.name)
+    return path
+
+
+_STATEMENT = {"_kind": "statement", "id": "stm_a", "kind": "event", "text": "A."}
+
+
+@pytest.mark.parametrize(
+    "records",
+    [
+        # A column v14 removed, as an instance that never finished a start on
+        # the floor release still exports it.
+        [
+            _STATEMENT,
+            {
+                "_kind": "when_node",
+                "node_id": 1,
+                "link_id": 1,
+                "op": "and",
+                "child_index": 0,
+                "link_kind": "statement",
+            },
+        ],
+        [{"_kind": "statement", "id": "stm_a", "text": "No kind."}],
+        [_STATEMENT, []],
+    ],
+    ids=["unexpected_column", "missing_required_value", "not_an_object"],
+)
+@pytest.mark.parametrize("force", [False, True])
+def test_import_refuses_substrate_data_it_cannot_load_before_touching_the_target(
+    tmp_path, records, force
+):
+    archive = _hand_built_archive(tmp_path / "old-shape.tar.gz", records)
+    dst = tmp_path / "existing"
+    dst.mkdir()
+    if force:
+        _seed_substrate(dst)
+    before = {path.name: path.read_bytes() for path in dst.iterdir()}
+
+    with pytest.raises(backup.ArchiveRefused) as refusal:
+        backup.import_substrate(archive, dst, force=force)
+
+    assert (
+        f"Start that instance once on {migrations.FLOOR_RELEASE} until it is "
+        "ready, export it again" in str(refusal.value)
+    )
+    assert {path.name: path.read_bytes() for path in dst.iterdir()} == before
+    assert not list(tmp_path.glob("existing.before-restore.*"))
