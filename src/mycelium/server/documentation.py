@@ -250,7 +250,7 @@ def retry_documentation_run(
     )
 
 
-@tool
+@tool(role="reader")
 def list_document_revisions(document_id: str) -> dict[str, object]:
     """List the stored versions of a document, newest first, without bodies."""
     from .. import docs_store
@@ -265,7 +265,7 @@ def list_document_revisions(document_id: str) -> dict[str, object]:
     }
 
 
-@tool
+@tool(role="reader")
 def get_document_revision(document_id: str, revision: int) -> dict[str, object]:
     """Read an immutable version with grounding, review and generation
     backlink, and the `concept_links` and `flows` stored for its body."""
@@ -299,7 +299,7 @@ def get_document_revision(document_id: str, revision: int) -> dict[str, object]:
     return result
 
 
-@tool
+@tool(role="reader")
 def list_documentation_models() -> dict[str, object]:
     """List configured documentation providers and safe availability reasons."""
     from .. import model_settings
@@ -312,7 +312,7 @@ def list_documentation_models() -> dict[str, object]:
     }
 
 
-@tool
+@tool(role="reader")
 def list_documentation_runs() -> dict[str, Any]:
     """List documentation runs, newest first, each with a derived `status`
     (queued/running/document_written/document_superseded/nothing_written/failed).
@@ -333,7 +333,7 @@ def list_documentation_runs() -> dict[str, Any]:
     }
 
 
-@tool
+@tool(role="reader")
 def get_documentation_run(run_id: str) -> dict[str, Any]:
     """Fetch one documentation run by id, including outcome, document_id,
     error, derived `status`, and `document_superseded`. A run whose page was
@@ -361,7 +361,7 @@ def get_documentation_run(run_id: str) -> dict[str, Any]:
     }
 
 
-@tool
+@tool(role="reader")
 def list_generated_documents() -> dict[str, Any]:
     """List generated documents, newest first, omitting each document body.
 
@@ -396,7 +396,7 @@ def list_generated_documents() -> dict[str, Any]:
     }
 
 
-@tool
+@tool(role="reader")
 def get_generated_document(document_id: str) -> dict[str, Any]:
     """Fetch one generated document by id, including its body.
 
@@ -486,7 +486,7 @@ def request_documentation_plan(guideline_set: str) -> PlanSummary:
     return documentation_planning.plan_summary(plan_id)
 
 
-@tool
+@tool(role="reader")
 def get_documentation_plan(guideline_set: str) -> PlanView:
     """Read a writing profile's documentation plan, as Documents → Plan
     shows it: the latest plan (`latest`, with `outcome`, `error` and the
@@ -550,7 +550,7 @@ def deliver_document(
     )
 
 
-@tool
+@tool(role="reader")
 def list_documentation_destinations() -> dict[str, Any]:
     """List configured documentation destinations by generic identity.
 

@@ -18,7 +18,7 @@ from .registry import tool
 from .runtime import _caller, _db
 
 
-@tool
+@tool(role="reader")
 def list_media(
     statement_id: str | None = None,
     entity_id: str | None = None,
@@ -49,7 +49,7 @@ def list_media(
     return media.for_target("entity", entity_id)
 
 
-@tool
+@tool(role="writer")
 def create_media_upload(
     alt_text: str,
     caption: str = "",

@@ -81,7 +81,7 @@ def _require_admin(what: str) -> auth.Principal:
     return principal
 
 
-@tool
+@tool(role="reader")
 def get_settings(
     kind: SettingsKind,
     days: int = 30,

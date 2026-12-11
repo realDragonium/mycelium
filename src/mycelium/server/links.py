@@ -78,7 +78,7 @@ def _validate_edge_endpoints(links: list[EdgeSpec]) -> dict[str, sqlite3.Row]:
     return statement_rows
 
 
-@draftable_tool
+@draftable_tool(role="writer")
 def add_links(links: list[EdgeSpec]) -> dict[str, int]:
     """Insert one or more statement-to-statement typed edges.
 
@@ -137,7 +137,7 @@ def add_links(links: list[EdgeSpec]) -> dict[str, int]:
     return {"inserted": inserted}
 
 
-@draftable_tool
+@draftable_tool(role="writer")
 def remove_links(links: list[EdgeSpec]) -> dict[str, int]:
     """Remove one or more typed statement↔statement edges.
 
