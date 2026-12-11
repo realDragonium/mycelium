@@ -23,6 +23,7 @@ write tool and never touches `server._db()`.
 
 from __future__ import annotations
 
+import logging
 import re
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -32,25 +33,19 @@ from typing import Any, get_args
 import httpx
 
 from .. import ai, ai_prompts, link_rules, tracing, when_expression
-from ..agentloop import (
-    append_tool_error as _append_tool_error,
-)
-from ..agentloop import check_budget
-from ..agentloop import (
-    first_tool_use as _first_tool_use,
-)
-from ..agentloop import (
-    serialize as _serialize,
-)
-from ..agentloop import (
-    substrate_has as _substrate_has,
-)
+from ..agentloop import RunTrace, check_budget, model_turn
+from ..agentloop import append_tool_error as _append_tool_error
+from ..agentloop import append_tool_result as _append_tool_result
+from ..agentloop import first_tool_use as _first_tool_use
+from ..agentloop import serialize as _serialize
+from ..agentloop import substrate_has as _substrate_has
+from ..agentloop import tool_uses as _tool_uses
 
 # Reuse ask's read seam wholesale — do NOT duplicate it.
 from ..ask.substrate import InProcessSubstrate, SubstrateError, SubstrateReader
 from . import directions, prompts
 from .config import DOCTRINE_NAME, IngestConfig
-from .draft import DraftEmitter, InProcessDraftEmitter
+from .draft import DraftEmitter, InProcessDraftEmitter, RegistryError
 from .schema import (
     CandidateLedger,
     DraftCreated,
@@ -59,7 +54,14 @@ from .schema import (
     OpKind,
     ProposedOp,
 )
-from .tools import EMIT_TOOL, build_tools, parse_emit_input
+from .tools import (
+    EMIT_TOOL,
+    Emitted,
+    EmittedOp,
+    LedgerRow,
+    build_tools,
+    parse_emit_input,
+)
 from .trace import TraceBuilder
 
 #: Reconcile reads — at least one must have happened before emit is accepted.
@@ -77,6 +79,8 @@ _VOCAB_CALLS = (
 )
 
 #: The valid OpKind set, for fast membership checks.
+_LOG = logging.getLogger(__name__)
+
 _OP_KINDS: frozenset[str] = frozenset(get_args(OpKind))
 
 #: Per-op required keys for the kinds with mandatory args. Missing one is a hard
@@ -106,7 +110,7 @@ _FINAL_TURN_SHARE = 1 / 3
 def run_ingest(
     text: str,
     *,
-    client: Any | None = None,
+    client: ai.ClaudeClient | httpx.Client | None = None,
     substrate: SubstrateReader | None = None,
     emitter: DraftEmitter | None = None,
     config: IngestConfig | None = None,
@@ -163,7 +167,7 @@ def run(
     task: Task,
     instructions: ai_prompts.Snapshot,
     *,
-    client: Any | None,
+    client: ai.ClaudeClient | httpx.Client | None,
     substrate: SubstrateReader | None,
     emitter: DraftEmitter | None,
     config: IngestConfig,
@@ -235,7 +239,7 @@ class _RunContext:
     ten-plus positional parameters."""
 
     task: Task
-    client: Any
+    client: ai.ClaudeClient | httpx.Client | None
     substrate: SubstrateReader
     config: IngestConfig
     tools: list[dict]
@@ -262,7 +266,7 @@ class _RunContext:
 
 def _open(
     task: Task,
-    client: Any,
+    client: ai.ClaudeClient | httpx.Client | None,
     substrate: SubstrateReader,
     emitter: DraftEmitter,
     config: IngestConfig,
@@ -270,14 +274,8 @@ def _open(
     """Start a run: fetch the vocabulary and build the opening message."""
     start = time.monotonic()
 
-    trace = TraceBuilder(
-        model=config.model,
-        provider=config.provider,
-        op_cap=config.limits.op_cap,
-        wall_clock_s=config.limits.wall_clock_s,
-        input_chars=len(task.text),
-    )
-    trace.notes.extend(task.notes)
+    trace = TraceBuilder(run=RunTrace.for_config(config), input_chars=len(task.text))
+    trace.run.notes.extend(task.notes)
 
     tools = build_tools(substrate.tool_specs())
 
@@ -311,7 +309,7 @@ def _open(
 
 def _execute(
     task: Task,
-    client: Any,
+    client: ai.ClaudeClient | httpx.Client | None,
     substrate: SubstrateReader,
     emitter: DraftEmitter,
     config: IngestConfig,
@@ -324,16 +322,16 @@ def _execute(
     while True:
         # ---- Budget gates first — forced finalize bypasses the floor ----
         reason = (
-            check_budget(trace, config.limits, start, max_turns)
+            check_budget(trace.run, config.limits, start, max_turns)
             or ("wall_clock" if time.monotonic() >= ctx.reading_until else None)
             or _tokens_reached(trace, config, _reserve(ctx))
         )
         if reason:
             return _forced_finalize(reason, ctx)
-        tokens_before = dict(trace.tokens)
+        tokens_before = dict(trace.run.tokens)
 
         try:
-            with trace.span("model_turn"):
+            with trace.run.span("model_turn"):
                 resp = _model_turn(
                     client,
                     config,
@@ -346,18 +344,17 @@ def _execute(
         except Exception as exc:  # noqa: BLE001 — terminal API error after SDK backoff
             stopped = time.monotonic() >= ctx.reading_until
             if isinstance(exc, ai.IncompleteTurn):
-                trace.add_usage(exc.usage)
+                trace.run.add_usage(exc.usage)
                 kept = _cut_emit(exc, "wall_clock" if stopped else "max_tokens", ctx)
                 if kept is not None:
                     return kept
-            trace.notes.append(f"model error: {exc}")
+            trace.run.notes.append(f"model error: {exc}")
             return _forced_finalize("wall_clock" if stopped else "api_error", ctx)
-        trace.model_turns += 1
-        trace.add_usage(getattr(resp, "usage", None))
+        trace.run.add_turn(resp.usage)
         _note_turn(ctx, tokens_before)
         messages.append({"role": "assistant", "content": resp.content})
 
-        tool_uses = [block for block in resp.content if isinstance(block, ai.ToolUse)]
+        tool_uses = _tool_uses(resp)
         if not tool_uses:
             # Text only / end_turn with no terminal tool.
             if not ctx.nudged:
@@ -405,11 +402,11 @@ def _execute(
 
 
 def _used(trace: TraceBuilder) -> int:
-    return sum(trace.tokens.values())
+    return sum(trace.run.tokens.values())
 
 
 def _note_turn(ctx: _RunContext, tokens_before: Mapping[str, int]) -> None:
-    turn = {k: v - tokens_before[k] for k, v in ctx.trace.tokens.items()}
+    turn = {k: v - tokens_before[k] for k, v in ctx.trace.run.tokens.items()}
     ctx.largest_turn_tokens = max(ctx.largest_turn_tokens, sum(turn.values()))
     ctx.largest_output_tokens = max(ctx.largest_output_tokens, turn["output"])
     ctx.history_tokens = sum(turn.values())
@@ -431,7 +428,7 @@ def _tokens_reached(
     return "token_cap" if _used(trace) + reserve >= config.max_run_tokens else None
 
 
-def _handle_emit(tool_use: Any, ctx: _RunContext) -> IngestResult | None:
+def _handle_emit(tool_use: ai.ToolUse, ctx: _RunContext) -> IngestResult | None:
     """Terminal: emit_draft (gated by the floor + ledger well-formedness).
     Returns a result to finish, or None to keep looping after a re-prompt."""
     trace: TraceBuilder = ctx.trace
@@ -446,7 +443,7 @@ def _handle_emit(tool_use: Any, ctx: _RunContext) -> IngestResult | None:
                 messages, tool_use.id, prompts.malformed_retry_message(str(exc))
             )
             return None
-        trace.notes.append(f"emit_draft malformed twice: {exc}")
+        trace.run.notes.append(f"emit_draft malformed twice: {exc}")
         return _degrade_no_draft("degraded: emit_draft malformed twice", ctx)
 
     floor = _floor_state(ctx.reads_after_vocab)
@@ -486,7 +483,7 @@ def _existing_statements(
     try:
         result = ctx.substrate.call("get_statements", arguments)
     except SubstrateError as exc:
-        ctx.trace.record_tool_call(
+        ctx.trace.run.record_tool_call(
             "get_statements",
             arguments,
             None,
@@ -495,7 +492,7 @@ def _existing_statements(
             error=str(exc),
         )
         return {}
-    ctx.trace.record_tool_call(
+    ctx.trace.run.record_tool_call(
         "get_statements", arguments, result, ok=True, counts_as_op=False
     )
     rows = result.get("statements") if isinstance(result, dict) else None
@@ -531,22 +528,22 @@ def _fetch_vocab(substrate: SubstrateReader, trace: TraceBuilder) -> dict[str, A
     for key, name in _VOCAB_CALLS:
         if not _substrate_has(substrate, name):
             vocab[key] = []
-            trace.record_tool_call(
+            trace.run.record_tool_call(
                 name, {}, None, ok=False, counts_as_op=True, error="unknown tool"
             )
-            trace.notes.append(f"vocab fetch skipped: {name} not available")
+            trace.run.notes.append(f"vocab fetch skipped: {name} not available")
             continue
         try:
-            with trace.span(f"vocab:{name}"):
+            with trace.run.span(f"vocab:{name}"):
                 result = substrate.call(name, {})
-            trace.record_tool_call(name, {}, result, ok=True, counts_as_op=True)
+            trace.run.record_tool_call(name, {}, result, ok=True, counts_as_op=True)
             vocab[key] = result
         except SubstrateError as exc:
             vocab[key] = []
-            trace.record_tool_call(
+            trace.run.record_tool_call(
                 name, {}, None, ok=False, counts_as_op=True, error=str(exc)
             )
-            trace.notes.append(f"vocab fetch failed: {name}: {exc}")
+            trace.run.notes.append(f"vocab fetch failed: {name}: {exc}")
     return vocab
 
 
@@ -561,23 +558,25 @@ def _dispatch_read(
     """Execute one read; return True only if it succeeded (so the caller knows
     whether it counts toward the floor)."""
     if not _substrate_has(substrate, name):
-        trace.record_tool_call(
+        trace.run.record_tool_call(
             name, arguments, None, ok=False, counts_as_op=True, error="unknown tool"
         )
         _append_tool_error(messages, tool_use_id, f"unknown tool: {name}")
         return False
     try:
-        with trace.span(f"tool:{name}"):
+        with trace.run.span(f"tool:{name}"):
             result = substrate.call(name, arguments)
-        trace.record_tool_call(name, arguments, result, ok=True, counts_as_op=True)
-        _append_tool_result(messages, tool_use_id, result, is_error=False)
+        trace.run.record_tool_call(name, arguments, result, ok=True, counts_as_op=True)
+        _append_tool_result(messages, tool_use_id, _serialize(result), is_error=False)
         return True
     except SubstrateError as exc:
         # Absence/failure is reported, never fabricated into an empty success.
-        trace.record_tool_call(
+        trace.run.record_tool_call(
             name, arguments, None, ok=False, counts_as_op=True, error=str(exc)
         )
-        _append_tool_result(messages, tool_use_id, {"error": str(exc)}, is_error=True)
+        _append_tool_result(
+            messages, tool_use_id, _serialize({"error": str(exc)}), is_error=True
+        )
         return False
 
 
@@ -586,16 +585,15 @@ def _forced_finalize(reason: str, ctx: _RunContext) -> IngestResult:
     left, else give up gracefully with NothingToIngest. Never throws, never partial
     live-write."""
     trace: TraceBuilder = ctx.trace
-    trace.forced_finalize = reason
-    trace.degraded = True
+    trace.run.forced_finalize = reason
+    trace.run.degraded = True
     if ctx.submitted is not None:
-        ops, ledger, flagged, skipped = parse_emit_input(ctx.submitted)
-        return _assemble_draft(ops, ledger, flagged, skipped, ctx, degraded=True)
+        return _assemble_degraded(parse_emit_input(ctx.submitted), ctx)
     ctx.messages.append(
         {"role": "user", "content": prompts.forced_finalize_message(reason)}
     )
     try:
-        with trace.span("model_turn:forced"):
+        with trace.run.span("model_turn:forced"):
             resp = _model_turn(
                 ctx.client,
                 ctx.config,
@@ -605,30 +603,25 @@ def _forced_finalize(reason: str, ctx: _RunContext) -> IngestResult:
                 force=True,
                 until=ctx.deadline,
             )
-        trace.model_turns += 1
-        trace.add_usage(getattr(resp, "usage", None))
+        trace.run.add_turn(resp.usage)
         tool_use = _first_tool_use(resp)
         if tool_use is not None and tool_use.name == EMIT_TOOL:
             try:
-                ops, ledger, flagged, skipped = parse_emit_input(
-                    dict(tool_use.input or {})
-                )
+                emitted = parse_emit_input(dict(tool_use.input or {}))
             except ValueError as exc:
-                trace.notes.append(f"forced finalize: emit_draft malformed: {exc}")
+                trace.run.notes.append(f"forced finalize: emit_draft malformed: {exc}")
             else:
-                return _assemble_draft(
-                    ops, ledger, flagged, skipped, ctx, degraded=True
-                )
+                return _assemble_degraded(emitted, ctx)
         else:
-            trace.notes.append("forced finalize: model did not emit emit_draft")
+            trace.run.notes.append("forced finalize: model did not emit emit_draft")
     except Exception as exc:  # noqa: BLE001
         if isinstance(exc, ai.IncompleteTurn):
-            trace.add_usage(exc.usage)
+            trace.run.add_usage(exc.usage)
             stopped = time.monotonic() >= ctx.deadline
             kept = _cut_emit(exc, "wall_clock" if stopped else "max_tokens", ctx)
             if kept is not None:
                 return kept
-        trace.notes.append(f"forced finalize failed: {exc}")
+        trace.run.notes.append(f"forced finalize failed: {exc}")
     return _degrade_no_draft(f"degraded: could not assemble a draft ({reason})", ctx)
 
 
@@ -641,15 +634,30 @@ def _cut_emit(
     if call is None or call.name != EMIT_TOOL:
         return None
     try:
-        ops, ledger, flagged, skipped = parse_emit_input(dict(call.input))
+        emitted = parse_emit_input(dict(call.input))
     except ValueError as error:
-        ctx.trace.notes.append(f"emit_draft cut off ({cause}), unusable: {error}")
+        ctx.trace.run.notes.append(f"emit_draft cut off ({cause}), unusable: {error}")
         return None
-    ctx.trace.notes.append(
-        f"emit_draft cut off ({cause}); kept the {len(ops)} ops it had finished"
+    ctx.trace.run.notes.append(
+        f"emit_draft cut off ({cause}); kept the {len(emitted[0])} ops it had finished"
     )
-    ctx.trace.forced_finalize = ctx.trace.forced_finalize or cause
-    return _assemble_draft(ops, ledger, flagged, skipped, ctx, degraded=True)
+    ctx.trace.run.forced_finalize = ctx.trace.run.forced_finalize or cause
+    return _assemble_degraded(emitted, ctx)
+
+
+def _assemble_degraded(emitted: Emitted, ctx: _RunContext) -> IngestResult:
+    """The draft of a run that is ending anyway. A registry the emitter cannot
+    read closes the run without a draft: there is no later turn to hand it to."""
+    try:
+        return _assemble_draft(*emitted, ctx, degraded=True)
+    except RegistryError as exc:
+        _LOG.error("ingest could not validate its draft operations: %s", exc)
+        ctx.trace.run.notes.append(f"draft registry failure: {exc}")
+        return _degrade_no_draft(
+            "degraded: the draft operation registry could not be read, so the "
+            "operations could not be validated and no draft was assembled",
+            ctx,
+        )
 
 
 # --------------------------------------------------------------------------- #
@@ -658,8 +666,8 @@ def _cut_emit(
 
 
 def _assemble_draft(
-    ops: list[dict],
-    ledger: list[dict],
+    ops: list[EmittedOp],
+    ledger: list[LedgerRow],
     flagged: list[str],
     skipped: list[str],
     ctx: _RunContext,
@@ -667,12 +675,13 @@ def _assemble_draft(
     degraded: bool,
 ) -> IngestResult:
     """Validate the model's ops, queue the valid ones into a draft via the
-    emitter, and return the structured outcome. Never throws; hard-validation
-    failures are moved to `flagged`, not queued, and never become a live write."""
+    emitter, and return the structured outcome. Hard-validation failures are
+    moved to `flagged`, not queued, and never become a live write; a registry
+    the emitter cannot read raises."""
     trace: TraceBuilder = ctx.trace
     emitter: DraftEmitter = ctx.emitter
     if degraded:
-        trace.degraded = True
+        trace.run.degraded = True
 
     # The model's own flags (contradictions, scoped-out mechanisms) are a
     # review-worthy signal on their own; validation may append more (rejected
@@ -698,10 +707,10 @@ def _assemble_draft(
     ops, flipped = directions.without_flipped(ops, existing, ctx.task.edge_check)
     flagged.extend(f"edge dropped: {f}" for f in flipped)
 
-    valid_kinds = _safe_valid_kinds(emitter)
+    valid_kinds = emitter.valid_kinds()
     indexed: list[tuple[int, ProposedOp]] = []
     for idx, op in enumerate(ops):
-        kept = _screen_and_validate(op, idx, valid_kinds, flagged, ctx, existing)
+        kept = _screen_and_validate(dict(op), idx, valid_kinds, flagged, ctx, existing)
         if kept is not None:
             indexed.append((idx, kept))
     validated = [p for _, p in indexed]
@@ -901,7 +910,7 @@ def _validate_op(
     op: dict, idx: int, valid_kinds: set[str], flagged: list[str], emitter: DraftEmitter
 ) -> ProposedOp | None:
     """Hard-validate one op. Returns a `ProposedOp` to queue, or None after
-    appending a reason to `flagged`. Never throws."""
+    appending a reason to `flagged`. A bad op is flagged, never raised."""
     kind = op.get("op")
     payload = op.get("payload")
     rationale = str(op.get("rationale") or "")
@@ -909,7 +918,7 @@ def _validate_op(
     if kind not in _OP_KINDS:
         flagged.append(f"op[{idx}] dropped: '{kind}' is not a known draft op kind")
         return None
-    if valid_kinds and kind not in valid_kinds:
+    if kind not in valid_kinds:
         flagged.append(
             f"op[{idx}] dropped: '{kind}' is not a registered substrate tool "
             "(curator replay could never run it)"
@@ -944,18 +953,15 @@ def _validate_op(
     # wrong key (e.g. patch_statement with 'links', merge_statements with
     # 'reason') would raise "unexpected keyword argument" and abort the whole
     # all-or-nothing draft. allowed_keys() comes through the emitter seam (the
-    # real tool's PRE-draft-splice signature, draft_id already excluded). An
-    # empty set means "unknown — do not filter", so we never over-drop. Flag-
+    # real tool's PRE-draft-splice signature, draft_id already excluded). Flag-
     # and-skip the WHOLE op rather than silently strip a half-understood payload.
-    allowed = _safe_allowed_keys(emitter, kind)
-    if allowed:
-        extra = set(payload) - allowed
-        if extra:
-            flagged.append(
-                f"op[{idx}] ({kind}) dropped: unexpected key(s) {sorted(extra)} "
-                "the tool does not accept (would TypeError at replay)"
-            )
-            return None
+    extra = set(payload) - emitter.allowed_keys(kind)
+    if extra:
+        flagged.append(
+            f"op[{idx}] ({kind}) dropped: unexpected key(s) {sorted(extra)} "
+            "the tool does not accept (would TypeError at replay)"
+        )
+        return None
 
     # Phrasing pre-validation for statement-text ops. The curator's all-or-
     # nothing replay runs the real phrasing.check; pre-running it here lets us
@@ -1169,7 +1175,7 @@ def _nothing(reason: str, ctx: _RunContext) -> NothingToIngest:
 
 def _degrade_no_draft(reason: str, ctx: _RunContext) -> NothingToIngest:
     trace: TraceBuilder = ctx.trace
-    trace.degraded = True
+    trace.run.degraded = True
     trace.candidate_ledger = trace.candidate_ledger or []
     trace_dict = _build_trace(trace, "nothing_to_ingest", ctx)
     return NothingToIngest(reason=reason, trace=trace_dict)
@@ -1183,7 +1189,7 @@ def _build_trace(trace: TraceBuilder, outcome: str, ctx: _RunContext) -> dict:
         floor=_floor_state(ctx.reads_after_vocab),
     )
     tracing.emit_trace(
-        trace.spans,
+        trace.run.spans,
         kind="ingest",
         record=record,
     )
@@ -1226,7 +1232,7 @@ _STATEMENT_OPS: frozenset[str] = frozenset(
 )
 
 
-def _statement_op_count(ops: list[dict]) -> int:
+def _statement_op_count(ops: list[EmittedOp]) -> int:
     """Count statement-creating/refining ops the ledger must back. An
     `upsert_statements` op contributes one per item in its statements list."""
     count = 0
@@ -1240,7 +1246,7 @@ def _statement_op_count(ops: list[dict]) -> int:
     return count
 
 
-def _coverage_unmet(ops: list[dict], ledger: list[dict]) -> str | None:
+def _coverage_unmet(ops: list[EmittedOp], ledger: list[LedgerRow]) -> str | None:
     """Anti-closure coverage: every statement-creating op must have a backing
     new/refinement ledger row. Count-based (no text matching). Returns a reason
     string when coverage is unmet, else None."""
@@ -1254,7 +1260,7 @@ def _coverage_unmet(ops: list[dict], ledger: list[dict]) -> str | None:
     return None
 
 
-def _ledger_unmet(ledger: list[dict]) -> list[str]:
+def _ledger_unmet(ledger: list[LedgerRow]) -> list[str]:
     """Per-candidate ledger validation for NEW/REFINEMENT rows. Returns the list
     of offending candidate descriptions (empty means well-formed)."""
     offenders: list[str] = []
@@ -1286,13 +1292,15 @@ def _floor_detail(floor: dict, unmet: list[str]) -> str:
     return " ".join(parts)
 
 
-def _ledger_empty_or_all_duplicate(ledger: list[dict]) -> bool:
+def _ledger_empty_or_all_duplicate(ledger: list[LedgerRow]) -> bool:
     if not ledger:
         return True
     return all(r.get("classification") == "duplicate" for r in ledger)
 
 
-def _mark_unprocessed_gaps(ledger: list[dict], trace: TraceBuilder) -> list[dict]:
+def _mark_unprocessed_gaps(
+    ledger: list[LedgerRow], trace: TraceBuilder
+) -> list[LedgerRow]:
     """Surface any 'unprocessed' ledger rows as trace gaps (these happen when a
     budget cap fired mid-reconcile and the forced emit left candidates untouched).
 
@@ -1300,9 +1308,9 @@ def _mark_unprocessed_gaps(ledger: list[dict], trace: TraceBuilder) -> list[dict
     model. On ANY forced finalize, always record a harness-side gap regardless
     of model cooperation, so a degraded run is never silently gap-free. The
     model-labeled 'unprocessed' rows are kept too."""
-    if trace.forced_finalize:
+    if trace.run.forced_finalize:
         trace.gaps.append(
-            f"forced finalize ({trace.forced_finalize}): candidates beyond those "
+            f"forced finalize ({trace.run.forced_finalize}): candidates beyond those "
             "reconciled may be unprocessed"
         )
     for row in ledger:
@@ -1312,7 +1320,7 @@ def _mark_unprocessed_gaps(ledger: list[dict], trace: TraceBuilder) -> list[dict
     return ledger
 
 
-def _normalize_ledger_row(row: dict) -> dict:
+def _normalize_ledger_row(row: LedgerRow) -> dict:
     """Round-trip a ledger row through CandidateLedger so the trace carries the
     validated shape (and an unknown classification is coerced sanely)."""
     cls = row.get("classification")
@@ -1338,7 +1346,7 @@ def _normalize_ledger_row(row: dict) -> dict:
 
 
 # --------------------------------------------------------------------------- #
-# Model call + message helpers (mirror ask/loop.py)
+# Model call + message helpers
 # --------------------------------------------------------------------------- #
 
 
@@ -1356,7 +1364,7 @@ def _model_turn(
     # request_timeout_s as one blocking read, but not between streamed chunks.
     owned = client is None
     remaining = max(until - time.monotonic(), 1.0)
-    return ai.turn(
+    return model_turn(
         ai.ToolTask(
             system=system_prompt,
             messages=messages,
@@ -1366,62 +1374,15 @@ def _model_turn(
             on_tool_delta=_discard_tool_delta if owned else None,
             deadline=until,
         ),
-        ai.ModelConfig(
-            provider=config.provider,
-            model=config.model,
-            max_tokens=config.limits.max_tokens,
-            request_timeout_s=min(config.limits.request_timeout_s, remaining),
-            max_retries=config.limits.max_retries,
-            thinking=config.limits.thinking,
-            reasoning_effort=config.reasoning_effort,
-            cache=True,
-        ),
+        config,
         client=client,
+        cache=True,
+        request_timeout_s=min(config.limits.request_timeout_s, remaining),
     )
 
 
 def _discard_tool_delta(_id: str, _name: str, _delta: str) -> None:
     pass
-
-
-def _append_tool_result(
-    messages: list[dict[str, Any]], tool_use_id: str, result: Any, *, is_error: bool
-) -> None:
-    block = {
-        "type": "tool_result",
-        "tool_use_id": tool_use_id,
-        "content": _serialize(result),
-        "is_error": is_error,
-    }
-    # A turn with several reads answers them all in one user message.
-    pending = messages[-1] if messages else {}
-    content = pending.get("content")
-    if (
-        pending.get("role") == "user"
-        and isinstance(content, list)
-        and any(item.get("type") == "tool_result" for item in content)
-    ):
-        content.append(block)
-    else:
-        messages.append({"role": "user", "content": [block]})
-
-
-def _safe_valid_kinds(emitter: DraftEmitter) -> set[str]:
-    try:
-        return set(emitter.valid_kinds())
-    except Exception:  # noqa: BLE001 — a stub emitter may not implement it
-        return set()
-
-
-def _safe_allowed_keys(emitter: DraftEmitter, kind: str) -> set[str]:
-    """The kwarg names the real `kind` tool accepts, via the emitter seam. An
-    empty set means "unknown — do not filter" (so we never over-drop). A stub
-    emitter that doesn't implement allowed_keys degrades to that same empty
-    set rather than throwing."""
-    try:
-        return set(emitter.allowed_keys(kind))
-    except Exception:  # noqa: BLE001 — a stub emitter may not implement it
-        return set()
 
 
 def _draft_title(text: str) -> str:

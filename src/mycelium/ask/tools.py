@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 from ..agentloop import read_tool_defs
 from .schema import Answered, Interpretation, NeedsClarification
@@ -87,7 +87,7 @@ _SUBMIT_DESC_QUICK = (
 )
 
 
-def terminal_tool_defs(*, enforce_floor: bool = True) -> list[dict]:
+def terminal_tool_defs(*, enforce_floor: bool = True) -> list[dict[str, object]]:
     """Describe the evidence gate for this depth; validate inputs locally too."""
     return [
         {
@@ -110,12 +110,14 @@ def terminal_tool_defs(*, enforce_floor: bool = True) -> list[dict]:
     ]
 
 
-def build_tools(specs: list[ToolSpec], *, enforce_floor: bool = True) -> list[dict]:
+def build_tools(
+    specs: list[ToolSpec], *, enforce_floor: bool = True
+) -> list[dict[str, object]]:
     """Full tool list handed to the model: read primitives + terminal tools."""
     tools = read_tool_defs(specs)
-    for tool in tools:
-        if tool["name"] == "search_statements":
-            schema = dict(tool["input_schema"])
+    for spec, tool in zip(specs, tools, strict=True):
+        if spec.name == "search_statements":
+            schema = dict(spec.input_schema)
             schema["properties"] = {
                 **schema.get("properties", {}),
                 "adjacency_sources": {
@@ -128,15 +130,17 @@ def build_tools(specs: list[ToolSpec], *, enforce_floor: bool = True) -> list[di
     return tools + terminal_tool_defs(enforce_floor=enforce_floor)
 
 
-def answered_from_tool_input(data: dict, trace: dict) -> Answered:
+def answered_from_tool_input(
+    data: dict[str, JsonValue], question: str, trace: dict[str, object]
+) -> Answered:
     parsed = AnswerInput.model_validate(data)
     change = parsed.interpretation
     return Answered(
         answer=parsed.answer,
         confidence=parsed.confidence,
         interpretation=Interpretation(
-            as_asked=trace["question"],
-            resolved_to=change.resolved_to if change else trace["question"],
+            as_asked=question,
+            resolved_to=change.resolved_to if change else question,
             reframed=change is not None,
             reframe_reason=change.reason if change else None,
         ),
@@ -146,7 +150,9 @@ def answered_from_tool_input(data: dict, trace: dict) -> Answered:
     )
 
 
-def clarification_from_tool_input(data: dict, trace: dict) -> NeedsClarification:
+def clarification_from_tool_input(
+    data: dict[str, JsonValue], trace: dict[str, object]
+) -> NeedsClarification:
     parsed = ClarificationInput.model_validate(data)
     return NeedsClarification(
         question=parsed.question,

@@ -23,27 +23,23 @@ import json
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypedDict
 
 import httpx
 from pydantic import JsonValue, TypeAdapter
 
 from .. import ai, ai_prompts, tracing
 from ..agentloop import (
-    append_tool_error as _append_tool_error,
-)
-from ..agentloop import (
+    RunTrace,
     check_budget,
+    model_turn,
 )
-from ..agentloop import (
-    first_tool_use as _first_tool_use,
-)
-from ..agentloop import (
-    serialize as _serialize,
-)
-from ..agentloop import (
-    substrate_has as _substrate_has,
-)
+from ..agentloop import append_tool_error as _append_tool_error
+from ..agentloop import append_tool_result as _append_tool_result
+from ..agentloop import first_tool_use as _first_tool_use
+from ..agentloop import serialize as _serialize
+from ..agentloop import substrate_has as _substrate_has
+from ..agentloop import tool_uses as _tool_uses
 from . import prompts
 from .config import AskConfig
 from .events import AnswerDeltas, AskCancelled, AskEvent, AskStream, current_stream
@@ -133,7 +129,7 @@ class _RunContext:
     client: ai.ClaudeClient | httpx.Client | None
     substrate: SubstrateReader
     config: AskConfig
-    tools: list[dict]
+    tools: list[dict[str, object]]
     messages: list[dict[str, object]]
     trace: TraceBuilder
     start: float
@@ -162,13 +158,7 @@ def _execute(
     stream: AskStream,
 ) -> AskResult:
     start = time.monotonic()
-    trace = TraceBuilder(
-        question=question,
-        model=config.model,
-        provider=config.provider,
-        op_cap=config.limits.op_cap,
-        wall_clock_s=config.limits.wall_clock_s,
-    )
+    trace = TraceBuilder(question=question, run=RunTrace.for_config(config))
     instructions = ai_prompts.resolve("ask")
     trace.prompts.append(instructions.reference())
     tools = build_tools(substrate.tool_specs(), enforce_floor=config.enforce_floor)
@@ -199,7 +189,7 @@ def _execute(
         return _drive(ctx)
     except Exception as exc:
         outcome = "cancelled" if isinstance(exc, AskCancelled) else "error"
-        trace.notes.append(f"run ended: {outcome}")
+        trace.run.notes.append(f"run ended: {outcome}")
         record = _build_trace(ctx, outcome)
         if config.trace_log_path:
             from ..agentloop import write_record
@@ -237,7 +227,7 @@ def _drive(ctx: _RunContext) -> AskResult:
     while True:
         # Budget gates — forced finalize bypasses the floor and degrades.
         stream.check()
-        reason = check_budget(trace, config.limits, start, max_turns)
+        reason = check_budget(trace.run, config.limits, start, max_turns)
         if reason:
             return _forced_finalize(reason, ctx)
 
@@ -250,7 +240,7 @@ def _drive(ctx: _RunContext) -> AskResult:
             stream, allowed=not config.enforce_floor or floor["satisfied"]
         )
         try:
-            with trace.span("model_turn"):
+            with trace.run.span("model_turn"):
                 resp = _model_turn(
                     client,
                     config,
@@ -264,11 +254,10 @@ def _drive(ctx: _RunContext) -> AskResult:
             raise
         except Exception as exc:  # noqa: BLE001 — terminal API error after SDK backoff
             ctx.deltas.reset()
-            trace.notes.append(f"model error: {exc}")
+            trace.run.notes.append(f"model error: {exc}")
             return _forced_finalize("api_error", ctx)
         stream.check()
-        trace.model_turns += 1
-        trace.add_usage(getattr(resp, "usage", None))
+        trace.run.add_turn(resp.usage)
         messages.append({"role": "assistant", "content": resp.content})
 
         tool_uses = _tool_uses(resp)
@@ -314,7 +303,6 @@ def _drive(ctx: _RunContext) -> AskResult:
 
 
 def _run_reads(tool_uses: list[ai.ToolUse], ctx: _RunContext) -> None:
-    read_results: list[dict[str, Any]] = []
     previous_targeted = bool(ctx.ops_after_recon)
     available_ids = set(ctx.targeted_ids)
     for tu in tool_uses:
@@ -338,24 +326,22 @@ def _run_reads(tool_uses: list[ai.ToolUse], ctx: _RunContext) -> None:
             ctx.trace.evidence_checks.append(
                 {
                     "tool": tu.name,
-                    "turn": ctx.trace.model_turns,
+                    "turn": ctx.trace.run.model_turns,
                     "sources": [],
                     "adjacency": False,
                     "ok": False,
                     "error": str(exc),
                 }
             )
-            read_results.append(_tool_result_block(tu.id, str(exc), is_error=True))
+            _append_tool_error(ctx.messages, tu.id, str(exc))
             continue
         if check_budget(
-            ctx.trace,
+            ctx.trace.run,
             ctx.config.limits,
             ctx.start,
             ctx.config.limits.op_cap + _TURN_HEADROOM,
         ):
-            read_results.append(
-                _tool_result_block(tu.id, "Retrieval budget exhausted", is_error=True)
-            )
+            _append_tool_error(ctx.messages, tu.id, "Retrieval budget exhausted")
             continue
         ctx.stream.progress("retrieval", f"Retrieving evidence with {tu.name}.")
         ok = _dispatch_read(
@@ -364,7 +350,7 @@ def _run_reads(tool_uses: list[ai.ToolUse], ctx: _RunContext) -> None:
             tu.id,
             ctx.substrate,
             ctx.trace,
-            read_results,
+            ctx.messages,
             ctx.evidence,
         )
         adjacency = False
@@ -390,7 +376,7 @@ def _run_reads(tool_uses: list[ai.ToolUse], ctx: _RunContext) -> None:
         ctx.trace.evidence_checks.append(
             {
                 "tool": tu.name,
-                "turn": ctx.trace.model_turns,
+                "turn": ctx.trace.run.model_turns,
                 "sources": [*source_ids],
                 "adjacency": adjacency,
                 "ok": ok,
@@ -401,8 +387,6 @@ def _run_reads(tool_uses: list[ai.ToolUse], ctx: _RunContext) -> None:
             f"{tu.name} {'completed' if ok else 'failed'}. {len(ctx.evidence.ids)} statements supplied so far.",
         )
         ctx.stream.check()
-    if read_results:
-        ctx.messages.append({"role": "user", "content": read_results})
 
 
 def _handle_clarify(tool_use: ai.ToolUse, ctx: _RunContext) -> AskResult | None:
@@ -474,7 +458,7 @@ def _handle_submit(tool_use: ai.ToolUse, ctx: _RunContext) -> AskResult | None:
                 ctx.messages, tool_use.id, prompts.malformed_retry_message(str(exc))
             )
             return None
-        ctx.trace.notes.append(f"submit_answer malformed twice: {exc}")
+        ctx.trace.run.notes.append(f"submit_answer malformed twice: {exc}")
         return _fallback_answer(
             ctx,
             gap="answer formatting failed — returned a low-confidence partial",
@@ -491,17 +475,17 @@ def _recon(
 ) -> Any:
     args = {"query": question, "limit": config.limits.recon_k, "decompose": True}
     try:
-        with trace.span("recon"):
+        with trace.run.span("recon"):
             recon = substrate.call("search_statements", args)
-        trace.record_tool_call(
+        trace.run.record_tool_call(
             "search_statements", args, recon, ok=True, counts_as_op=True
         )
         return recon
     except SubstrateError as exc:
-        trace.record_tool_call(
+        trace.run.record_tool_call(
             "search_statements", args, None, ok=False, counts_as_op=True, error=str(exc)
         )
-        trace.notes.append(f"recon failed: {exc}")
+        trace.run.notes.append(f"recon failed: {exc}")
         return []
 
 
@@ -511,44 +495,35 @@ def _dispatch_read(
     tool_use_id: str,
     substrate: SubstrateReader,
     trace: TraceBuilder,
-    result_blocks: list[dict[str, Any]],
+    messages: list[dict[str, object]],
     evidence: Evidence,
 ) -> bool:
     """Execute one read; return True only if it succeeded (so the caller knows
-    whether it counts toward the floor).
-
-    The tool_result block is appended to `result_blocks`, not to `messages`
-    directly: with parallel tool use a turn may hold several reads, and the API
-    wants all of one turn's tool_results in the single following user message —
-    so the caller collects the blocks and appends them once."""
+    whether it counts toward the floor)."""
     if not _substrate_has(substrate, name):
-        trace.record_tool_call(
+        trace.run.record_tool_call(
             name, arguments, None, ok=False, counts_as_op=True, error="unknown tool"
         )
-        result_blocks.append(
-            _tool_result_block(tool_use_id, f"unknown tool: {name}", is_error=True)
-        )
+        _append_tool_error(messages, tool_use_id, f"unknown tool: {name}")
         return False
     try:
-        with trace.span(f"tool:{name}"):
+        with trace.run.span(f"tool:{name}"):
             result = substrate.call(name, arguments)
-        trace.record_tool_call(name, arguments, result, ok=True, counts_as_op=True)
+        trace.run.record_tool_call(name, arguments, result, ok=True, counts_as_op=True)
         sent = evidence.supply(result)
         if name == "retrieve_context" and isinstance(result, dict):
             trace.combined_reads.append(
                 TypeAdapter(JsonValue).validate_python(result.get("reads", []))
             )
-        result_blocks.append(_tool_result_block(tool_use_id, sent, is_error=False))
+        _append_tool_result(messages, tool_use_id, sent, is_error=False)
         return True
     except SubstrateError as exc:
         # Absence/failure is reported, never fabricated into an empty success.
-        trace.record_tool_call(
+        trace.run.record_tool_call(
             name, arguments, None, ok=False, counts_as_op=True, error=str(exc)
         )
-        result_blocks.append(
-            _tool_result_block(
-                tool_use_id, _serialize({"error": str(exc)}), is_error=True
-            )
+        _append_tool_result(
+            messages, tool_use_id, _serialize({"error": str(exc)}), is_error=True
         )
         return False
 
@@ -561,8 +536,8 @@ def _forced_finalize(reason: str, ctx: _RunContext) -> Answered:
     trace: TraceBuilder = ctx.trace
     ctx.stream.check()
     ctx.deltas.reset()
-    trace.forced_finalize = reason
-    trace.degraded = True
+    trace.run.forced_finalize = reason
+    trace.run.degraded = True
     ctx.stream.progress(
         "evidence_check", f"Finalizing with limited confidence: {reason}."
     )
@@ -574,7 +549,7 @@ def _forced_finalize(reason: str, ctx: _RunContext) -> Answered:
         {"role": "user", "content": prompts.forced_finalize_message(reason)}
     )
     try:
-        with trace.span("model_turn:forced"):
+        with trace.run.span("model_turn:forced"):
             resp = _model_turn(
                 ctx.client,
                 ctx.config,
@@ -584,17 +559,16 @@ def _forced_finalize(reason: str, ctx: _RunContext) -> Answered:
                 deltas=ctx.deltas,
                 system=ctx.system_prompt,
             )
-        trace.model_turns += 1
-        trace.add_usage(getattr(resp, "usage", None))
+        trace.run.add_turn(resp.usage)
         tool_use = _first_tool_use(resp)
         if tool_use is not None and tool_use.name == SUBMIT_TOOL:
             return _finish_answer(dict(tool_use.input or {}), ctx, degraded=True)
-        trace.notes.append("forced finalize: model did not emit submit_answer")
+        trace.run.notes.append("forced finalize: model did not emit submit_answer")
     except AskCancelled:
         raise
     except Exception as exc:  # noqa: BLE001
         ctx.deltas.reset()
-        trace.notes.append(f"forced finalize failed: {exc}")
+        trace.run.notes.append(f"forced finalize failed: {exc}")
     return _fallback_answer(
         ctx, gap=f"forced finalize ({reason}) — core left unresolved"
     )
@@ -606,7 +580,7 @@ def _forced_finalize(reason: str, ctx: _RunContext) -> Answered:
 
 
 def _finish_answer(
-    tool_input: dict,
+    tool_input: dict[str, JsonValue],
     ctx: _RunContext,
     *,
     degraded: bool,
@@ -614,49 +588,51 @@ def _finish_answer(
     trace: TraceBuilder = ctx.trace
     parsed = AnswerInput.model_validate(tool_input)
     expanded = ctx.evidence.expand(parsed.provenance)
-    tool_input = {**parsed.model_dump(), "provenance": expanded}
+    answer = {**parsed.model_dump(), "provenance": expanded}
     if ctx.evidence.omitted:
-        tool_input["gaps"] = [
+        answer["gaps"] = [
             *parsed.gaps,
             "Retrieved context exceeded configured limits; some evidence or relationships were omitted.",
         ]
         if parsed.confidence == "high":
-            tool_input["confidence"] = "medium"
+            answer["confidence"] = "medium"
     if not expanded:
-        tool_input["confidence"] = "low"
-        tool_input["gaps"] = [*tool_input["gaps"], "No statement evidence was cited."]
+        answer["confidence"] = "low"
+        answer["gaps"] = [*answer["gaps"], "No statement evidence was cited."]
     trace.sub_question_ledger = []
     trace.adjacency_note = f"{_floor_state(ctx)['adjacency_research']} grounded adjacency searches completed"
     if ctx.deltas.text and ctx.deltas.text != parsed.answer:
         ctx.deltas.reset()
     # After the streamed text is judged, so numbering refs never retracts it:
     # the completed result carries the corrected answer.
-    tool_input["answer"] = number_refs(parsed.answer, ctx.evidence.by_ref, expanded)
+    answer["answer"] = number_refs(parsed.answer, ctx.evidence.by_ref, expanded)
     if degraded:
-        tool_input["gaps"] = [
-            *tool_input["gaps"],
-            f"Finalization was forced ({trace.forced_finalize}); evidence checks or answer completion may be incomplete.",
+        answer["gaps"] = [
+            *answer["gaps"],
+            f"Finalization was forced ({trace.run.forced_finalize}); evidence checks or answer completion may be incomplete.",
         ]
-        trace.degraded = True
+        trace.run.degraded = True
         # A degraded finalize aborted the normal loop — the answer cannot be
         # high/medium confidence (acceptance: "degrade to a low-confidence
         # partial"). Enforce it in code, not just in the prompt.
-        if tool_input.get("confidence") != "low":
-            tool_input = dict(tool_input)
-            tool_input["confidence"] = "low"
-            trace.notes.append("confidence floored to low on degraded finalize")
+        if answer.get("confidence") != "low":
+            answer = dict(answer)
+            answer["confidence"] = "low"
+            trace.run.notes.append("confidence floored to low on degraded finalize")
     trace_dict = _build_trace(ctx, "answered")
-    return answered_from_tool_input(tool_input, trace_dict)
+    return answered_from_tool_input(answer, ctx.question, trace_dict)
 
 
-def _finish_clarification(tool_input: dict, ctx: _RunContext) -> NeedsClarification:
+def _finish_clarification(
+    tool_input: dict[str, JsonValue], ctx: _RunContext
+) -> NeedsClarification:
     trace_dict = _build_trace(ctx, "needs_clarification")
     return clarification_from_tool_input(tool_input, trace_dict)
 
 
 def _fallback_answer(ctx: _RunContext, *, gap: str) -> Answered:
     trace: TraceBuilder = ctx.trace
-    trace.degraded = True
+    trace.run.degraded = True
     trace_dict = _build_trace(ctx, "answered")
     return Answered(
         answer=(
@@ -682,7 +658,7 @@ def _fallback_answer(ctx: _RunContext, *, gap: str) -> Answered:
     )
 
 
-def _build_trace(ctx: _RunContext, outcome: str) -> dict:
+def _build_trace(ctx: _RunContext, outcome: str) -> dict[str, object]:
     trace: TraceBuilder = ctx.trace
     latency_ms = (time.monotonic() - ctx.start) * 1000.0
     record = trace.build(
@@ -698,7 +674,7 @@ def _build_trace(ctx: _RunContext, outcome: str) -> dict:
         )
     record["stream_timing_ms"] = dict(ctx.stream.timings)
     tracing.emit_trace(
-        trace.spans,
+        trace.run.spans,
         kind="ask",
         record=record,
     )
@@ -710,10 +686,17 @@ def _build_trace(ctx: _RunContext, outcome: str) -> dict:
 # --------------------------------------------------------------------------- #
 
 
-def _floor_state(ctx: _RunContext) -> dict:
+class FloorState(TypedDict):
+    recon: bool
+    targeted_retrievals: int
+    adjacency_research: int
+    satisfied: bool
+
+
+def _floor_state(ctx: _RunContext) -> FloorState:
     targeted = len(ctx.ops_after_recon)
     adjacency = sum(check.adjacency for check in ctx.ops_after_recon)
-    recon_ok = bool(ctx.trace.tool_calls and ctx.trace.tool_calls[0].ok)
+    recon_ok = bool(ctx.trace.run.tool_calls and ctx.trace.run.tool_calls[0].ok)
     return {
         "recon": recon_ok,
         "targeted_retrievals": targeted,
@@ -732,7 +715,7 @@ def _eligible_sources(evidence: Evidence, targeted_ids: set[str]) -> str:
     return "Refs that qualify as adjacency_sources: " + ", ".join(refs) + "."
 
 
-def _floor_detail(floor: dict) -> str:
+def _floor_detail(floor: FloorState) -> str:
     return (
         f"So far: {floor['targeted_retrievals']} targeted retrieval(s) and "
         f"{floor['adjacency_research']} adjacency re-search(es) after recon."
@@ -755,7 +738,7 @@ def _model_turn(
     system: str,
 ) -> ai.ModelResponse:
     with ai.usage.attributed("ask"):
-        return ai.turn(
+        return model_turn(
             ai.ToolTask(
                 system=system,
                 messages=messages,
@@ -765,30 +748,7 @@ def _model_turn(
                 on_tool_delta=deltas.receive if deltas.stream.emit else None,
                 check_cancel=deltas.stream.check,
             ),
-            ai.ModelConfig(
-                provider=config.provider,
-                model=config.model,
-                max_tokens=config.limits.max_tokens,
-                request_timeout_s=config.limits.request_timeout_s,
-                max_retries=config.limits.max_retries,
-                thinking=config.limits.thinking,
-                reasoning_effort=config.reasoning_effort,
-                cache=config.limits.cache,
-            ),
+            config,
             client=client,
+            cache=config.limits.cache,
         )
-
-
-def _tool_uses(resp: ai.ModelResponse) -> list[ai.ToolUse]:
-    return [block for block in resp.content if isinstance(block, ai.ToolUse)]
-
-
-def _tool_result_block(
-    tool_use_id: str, content: str, *, is_error: bool
-) -> dict[str, Any]:
-    return {
-        "type": "tool_result",
-        "tool_use_id": tool_use_id,
-        "content": content,
-        "is_error": is_error,
-    }
