@@ -4,14 +4,22 @@ from __future__ import annotations
 
 import hashlib
 import io
+import sqlite3
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
 
 import pytest
 
 import media_samples
 from mycelium import media_bytes, media_store
-from mycelium.media_bytes import BlobKey, Blobs, DirectoryBlobs, MemoryBlobs, S3Blobs
+from mycelium.media_bytes import (
+    BlobKey,
+    Blobs,
+    DirectoryBlobs,
+    MemoryBlobs,
+    S3Blobs,
+    S3Object,
+)
 
 DATA = bytes(range(256)) * 4
 KEY = BlobKey("med_000000000001", hashlib.sha256(DATA).hexdigest())
@@ -28,10 +36,10 @@ class _Bucket:
         self.objects: dict[tuple[str, str], bytes] = {}
         self.ranges: list[str | None] = []
 
-    def put_object(self, *, Bucket: str, Key: str, Body: bytes) -> Any:
+    def put_object(self, *, Bucket: str, Key: str, Body: bytes) -> None:
         self.objects[Bucket, Key] = Body
 
-    def get_object(self, *, Bucket: str, Key: str, **kwargs: str) -> Any:
+    def get_object(self, *, Bucket: str, Key: str, **kwargs: str) -> S3Object:
         data = self.head_object(Bucket=Bucket, Key=Key)
         requested = kwargs.get("Range")
         self.ranges.append(requested)
@@ -40,18 +48,18 @@ class _Bucket:
             data = data[int(first) : int(last) + 1 if last else None]
         return {"Body": _Body(data)}
 
-    def head_object(self, *, Bucket: str, Key: str) -> Any:
+    def head_object(self, *, Bucket: str, Key: str) -> bytes:
         if (Bucket, Key) not in self.objects:
             raise _Missing
         return self.objects[Bucket, Key]
 
-    def delete_object(self, *, Bucket: str, Key: str) -> Any:
+    def delete_object(self, *, Bucket: str, Key: str) -> None:
         self.objects.pop((Bucket, Key), None)
 
 
 class _Body(io.BytesIO):
-    def iter_chunks(self, size: int) -> Any:
-        return iter(lambda: self.read(size), b"")
+    def iter_chunks(self, chunk_size: int) -> Iterator[bytes]:
+        return iter(lambda: self.read(chunk_size), b"")
 
 
 def _stores(tmp_path: Path) -> list[Blobs]:
@@ -149,7 +157,7 @@ def test_an_address_that_is_not_a_bucket_is_refused(tmp_path, address):
         media_bytes.configured(tmp_path, {media_bytes.STORE_VARIABLE: address})
 
 
-def _media_db() -> Any:
+def _media_db() -> sqlite3.Connection:
     conn = media_store.connect(":memory:")
     media_store.migrate(conn)
     return conn
@@ -164,7 +172,9 @@ def test_an_instance_keeps_the_byte_store_it_first_used(tmp_path):
         media_store.check_store(conn, MemoryBlobs(), record=True)
 
 
-def _item(conn: Any, media_id: str, data: bytes, sha256: str | None = None) -> BlobKey:
+def _item(
+    conn: sqlite3.Connection, media_id: str, data: bytes, sha256: str | None = None
+) -> BlobKey:
     key = BlobKey(media_id, hashlib.sha256(data).hexdigest())
     at = "2026-08-01T00:00:00.000Z"
     conn.execute(

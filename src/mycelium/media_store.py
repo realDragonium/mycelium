@@ -219,7 +219,14 @@ def move_legacy_bytes(conn: sqlite3.Connection, store: Blobs) -> int:
                 item["id"],
             )
             continue
-        store.put(key(item), data)
+        try:
+            blob = key(item)
+        except ValueError:
+            logger.error(
+                "media %s: not a media id; its bytes are not moved", item["id"]
+            )
+            continue
+        store.put(blob, data)
         # One item at a time, so an interrupted start loses nothing and the
         # next one carries on.
         conn.execute(f"DELETE FROM {_LEGACY_BYTES} WHERE media_id = ?", (item["id"],))

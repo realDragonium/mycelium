@@ -371,6 +371,23 @@ def test_media_bytes_that_do_not_match_their_hash_refuse_the_restore(tmp_path):
     assert not (tmp_path / "dst" / "mycelium.db").exists()
 
 
+def test_bytes_that_no_longer_match_their_hash_are_left_out_of_the_archive(
+    tmp_path, caplog
+):
+    src = tmp_path / "src"
+    src.mkdir()
+    _seed_substrate(src)
+    key = _seed_media(src)
+    media_bytes.configured(src).put(key, b"damaged")
+    archive = tmp_path / "snap.tar.gz"
+
+    backup.export_substrate(src, archive)
+    backup.import_substrate(archive, tmp_path / "dst")
+
+    assert _restored_media(tmp_path / "dst", key) == (1, None)
+    assert key.media_id in caplog.text
+
+
 def test_export_refuses_while_bytes_still_wait_in_the_media_database(tmp_path):
     src = tmp_path / "src"
     src.mkdir()

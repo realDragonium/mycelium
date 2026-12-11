@@ -515,6 +515,7 @@ def _archive_media_bytes(
     blobs = media_bytes.configured(data_dir)
     media_store.check_store(snapshot, blobs, record=False)
     absent: list[str] = []
+    damaged: list[str] = []
     for row in snapshot.execute("SELECT id, sha256 FROM media_items ORDER BY id"):
         try:
             key = media_store.key(row)
@@ -536,9 +537,19 @@ def _archive_media_bytes(
         if data is None:
             absent.append(key.media_id)
             continue
+        if hashlib.sha256(data).hexdigest() != key.sha256:
+            # An import refuses a whole archive over one such member.
+            damaged.append(key.media_id)
+            continue
         target = staging / _MEDIA_BYTES_DIR / key.media_id / key.sha256
         target.parent.mkdir(parents=True)
         target.write_bytes(data)
+    if damaged:
+        logger.warning(
+            "the byte store's bytes for media %s do not match the content "
+            "hash; the archive carries these items without them",
+            ", ".join(damaged),
+        )
     if absent:
         logger.warning(
             "the byte store holds no bytes for media %s; the archive carries "

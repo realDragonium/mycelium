@@ -736,14 +736,13 @@ def published_files(
             f"The document places media that no longer exists: {', '.join(missing)}. "
             "Revise it before publishing."
         )
-    hidden = [
-        item
-        for item in wanted
-        if audience is not None
-        and not store.audience_labels.grants(
-            media_store.label(rows[item]), audiences.sees_of(audience[0]), audience[1]
+
+    def visible(row: sqlite3.Row) -> bool:
+        return audience is None or store.audience_labels.grants(
+            media_store.label(row), audiences.sees_of(audience[0]), audience[1]
         )
-    ]
+
+    hidden = [item for item in wanted if not visible(rows[item])]
     if hidden:
         raise ValueError(
             "The document places media its audience may not see: "
@@ -756,8 +755,10 @@ def published_files(
         data = stored_bytes(row)
         if data is None:
             # Replaced since the rows were read, which removed those bytes.
-            row = media_store.get(conn, media_id) or row
-            data = stored_bytes(row)
+            # Its label may have changed with it.
+            current = media_store.get(conn, media_id)
+            if current is not None and visible(current):
+                row, data = current, stored_bytes(current)
         if data is None:
             raise ValueError(f"The bytes of media {media_id} are missing.")
         files.append((row, data))
