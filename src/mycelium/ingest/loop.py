@@ -578,8 +578,7 @@ def _forced_finalize(reason: str, ctx: _RunContext) -> IngestResult:
     trace.run.forced_finalize = reason
     trace.run.degraded = True
     if ctx.submitted is not None:
-        ops, ledger, flagged, skipped = parse_emit_input(ctx.submitted)
-        return _assemble_draft(ops, ledger, flagged, skipped, ctx, degraded=True)
+        return _assemble_degraded(parse_emit_input(ctx.submitted), ctx)
     ctx.messages.append(
         {"role": "user", "content": prompts.forced_finalize_message(reason)}
     )
@@ -598,15 +597,11 @@ def _forced_finalize(reason: str, ctx: _RunContext) -> IngestResult:
         tool_use = _first_tool_use(resp)
         if tool_use is not None and tool_use.name == EMIT_TOOL:
             try:
-                ops, ledger, flagged, skipped = parse_emit_input(
-                    dict(tool_use.input or {})
-                )
+                emitted = parse_emit_input(dict(tool_use.input or {}))
             except ValueError as exc:
                 trace.run.notes.append(f"forced finalize: emit_draft malformed: {exc}")
             else:
-                return _assemble_draft(
-                    ops, ledger, flagged, skipped, ctx, degraded=True
-                )
+                return _assemble_degraded(emitted, ctx)
         else:
             trace.run.notes.append("forced finalize: model did not emit emit_draft")
     except Exception as exc:  # noqa: BLE001
@@ -629,15 +624,30 @@ def _cut_emit(
     if call is None or call.name != EMIT_TOOL:
         return None
     try:
-        ops, ledger, flagged, skipped = parse_emit_input(dict(call.input))
+        emitted = parse_emit_input(dict(call.input))
     except ValueError as error:
         ctx.trace.run.notes.append(f"emit_draft cut off ({cause}), unusable: {error}")
         return None
     ctx.trace.run.notes.append(
-        f"emit_draft cut off ({cause}); kept the {len(ops)} ops it had finished"
+        f"emit_draft cut off ({cause}); kept the {len(emitted[0])} ops it had finished"
     )
     ctx.trace.run.forced_finalize = ctx.trace.run.forced_finalize or cause
-    return _assemble_draft(ops, ledger, flagged, skipped, ctx, degraded=True)
+    return _assemble_degraded(emitted, ctx)
+
+
+def _assemble_degraded(
+    emitted: tuple[list[dict], list[dict], list[str], list[str]], ctx: _RunContext
+) -> IngestResult:
+    """The draft of a run that is ending anyway. A failure here closes the run
+    without a draft: there is no later turn to hand it to."""
+    try:
+        return _assemble_draft(*emitted, ctx, degraded=True)
+    except Exception as exc:  # noqa: BLE001
+        ctx.trace.run.notes.append(f"forced finalize failed: {exc}")
+        return _degrade_no_draft(
+            f"degraded: could not assemble a draft ({ctx.trace.run.forced_finalize})",
+            ctx,
+        )
 
 
 # --------------------------------------------------------------------------- #
@@ -655,8 +665,9 @@ def _assemble_draft(
     degraded: bool,
 ) -> IngestResult:
     """Validate the model's ops, queue the valid ones into a draft via the
-    emitter, and return the structured outcome. Never throws; hard-validation
-    failures are moved to `flagged`, not queued, and never become a live write."""
+    emitter, and return the structured outcome. Hard-validation failures are
+    moved to `flagged`, not queued, and never become a live write; a registry
+    the emitter cannot read raises."""
     trace: TraceBuilder = ctx.trace
     emitter: DraftEmitter = ctx.emitter
     if degraded:
@@ -897,7 +908,7 @@ def _validate_op(
     if kind not in _OP_KINDS:
         flagged.append(f"op[{idx}] dropped: '{kind}' is not a known draft op kind")
         return None
-    if valid_kinds and kind not in valid_kinds:
+    if kind not in valid_kinds:
         flagged.append(
             f"op[{idx}] dropped: '{kind}' is not a registered substrate tool "
             "(curator replay could never run it)"
@@ -932,18 +943,15 @@ def _validate_op(
     # wrong key (e.g. patch_statement with 'links', merge_statements with
     # 'reason') would raise "unexpected keyword argument" and abort the whole
     # all-or-nothing draft. allowed_keys() comes through the emitter seam (the
-    # real tool's PRE-draft-splice signature, draft_id already excluded). An
-    # empty set means "unknown — do not filter", so we never over-drop. Flag-
+    # real tool's PRE-draft-splice signature, draft_id already excluded). Flag-
     # and-skip the WHOLE op rather than silently strip a half-understood payload.
-    allowed = emitter.allowed_keys(kind)
-    if allowed:
-        extra = set(payload) - allowed
-        if extra:
-            flagged.append(
-                f"op[{idx}] ({kind}) dropped: unexpected key(s) {sorted(extra)} "
-                "the tool does not accept (would TypeError at replay)"
-            )
-            return None
+    extra = set(payload) - emitter.allowed_keys(kind)
+    if extra:
+        flagged.append(
+            f"op[{idx}] ({kind}) dropped: unexpected key(s) {sorted(extra)} "
+            "the tool does not accept (would TypeError at replay)"
+        )
+        return None
 
     # Phrasing pre-validation for statement-text ops. The curator's all-or-
     # nothing replay runs the real phrasing.check; pre-running it here lets us

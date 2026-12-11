@@ -129,16 +129,12 @@ class FakeEmitter:
         return set(self._valid)
 
     def allowed_keys(self, kind: str) -> set[str]:
-        # Pull the REAL accepted-kwarg set from server._ORIG_SIGNATURES (the
-        # tool's pre-draft-splice signature, draft_id already excluded), with
-        # the same empty-set fallback as InProcessDraftEmitter — so the
-        # unexpected-key filter is genuinely exercised against real signatures.
+        # The real emitter's answer, so the unexpected-key filter is exercised
+        # against real signatures.
         from mycelium import server
+        from mycelium.ingest.draft import InProcessDraftEmitter
 
-        sigs = getattr(server, "_ORIG_SIGNATURES", None)
-        if not sigs or kind not in sigs:
-            return set()
-        return set(sigs[kind].parameters)
+        return InProcessDraftEmitter(server).allowed_keys(kind)
 
     def create(
         self,
@@ -486,11 +482,12 @@ def test_op_with_kind_not_in_valid_kinds_is_flagged():
     assert any("not a registered substrate tool" in f for f in result.trace["flagged"])
 
 
-def test_a_registry_failure_surfaces_instead_of_disabling_validation():
-    class BrokenRegistry(FakeEmitter):
-        def allowed_keys(self, kind: str) -> set[str]:
-            raise RuntimeError("tool registry unavailable")
+class BrokenRegistry(FakeEmitter):
+    def allowed_keys(self, kind: str) -> set[str]:
+        raise RuntimeError("tool registry unavailable")
 
+
+def test_a_registry_failure_surfaces_instead_of_disabling_validation():
     emitter = BrokenRegistry()
     emit = _emit_input(
         ops=[_op("upsert_statement", {"kind": "event", "text": "an invite is sent"})],
@@ -501,6 +498,61 @@ def test_a_registry_failure_surfaces_instead_of_disabling_validation():
     with pytest.raises(RuntimeError, match="tool registry unavailable"):
         _run(responses, emitter=emitter)
     assert emitter.queued == []
+
+
+def test_a_registry_failure_ends_a_cut_off_forced_emit_without_a_draft():
+    finished = _good_new_op_emit()["ops"][0]
+    cut = _tool_use(EMIT_TOOL, {"ops": [finished, {"op": "upsert_statement"}]})
+    emitter = BrokenRegistry()
+
+    result, _client, _sub, _e = _run(
+        [_message([cut], stop="max_tokens")], emitter=emitter, op_cap=3
+    )
+
+    assert isinstance(result, NothingToIngest)
+    assert emitter.queued == []
+    assert any("tool registry unavailable" in n for n in result.trace["notes"])
+
+
+def test_a_registry_failure_ends_a_submission_at_the_floor_cap_without_a_draft():
+    from mycelium.ai import ToolUse
+    from mycelium.ingest import loop
+
+    config = IngestConfig(model="agent", trace_log_path=None)
+    task, _instructions = loop.ingest_task("An invite is submitted.", config)
+    emitter = BrokenRegistry()
+    ctx = loop._open(task, None, FakeSubstrate(), emitter, config)
+    ctx.floor_blocks = loop._MAX_FLOOR_BLOCKS
+    ctx.submitted = _good_new_op_emit()
+
+    result = loop._handle_emit(
+        ToolUse(id="submit", name=EMIT_TOOL, input=ctx.submitted), ctx
+    )
+
+    assert isinstance(result, NothingToIngest)
+    assert emitter.queued == []
+    assert result.trace["forced_finalize"] == "floor_stuck"
+
+
+def test_an_emitter_with_no_registered_kinds_accepts_no_op():
+    emit = _good_new_op_emit()
+    responses = _reconcile_then_adjacency() + [_message([_tool_use(EMIT_TOOL, emit)])]
+
+    result, _client, _sub, emitter = _run(
+        responses, emitter=FakeEmitter(valid_kinds=set())
+    )
+
+    assert isinstance(result, NothingToIngest)
+    assert emitter.queued == []
+    assert any("not a registered substrate tool" in f for f in result.trace["flagged"])
+
+
+def test_a_registered_kind_without_a_signature_is_a_registry_failure():
+    emitter, _conn, _store = _real_emitter_against_memory_db()
+    emitter._server._ORIG_SIGNATURES = {}
+
+    with pytest.raises(RuntimeError, match="upsert_statement"):
+        emitter.allowed_keys("upsert_statement")
 
 
 def test_missing_required_key_is_flagged():
@@ -1499,9 +1551,9 @@ def test_i_tiny_op_cap_degrades_records_gap_and_still_emits_draft():
 
 def _real_emitter_against_memory_db():
     """A real InProcessDraftEmitter wired to a stub server_module that exposes a
-    live in-memory drafts connection via `_drafts_db()` and a `TOOLS` list whose
-    function names cover the op kinds."""
-    from mycelium import drafts_store
+    live in-memory drafts connection via `_drafts_db()`, a `TOOLS` list whose
+    function names cover the op kinds, and the real tool signatures."""
+    from mycelium import drafts_store, server
     from mycelium.ingest.draft import InProcessDraftEmitter
 
     conn = drafts_store.connect(":memory:")
@@ -1513,7 +1565,11 @@ def _real_emitter_against_memory_db():
         return f
 
     tools = [_named(n) for n in sorted(_DEFAULT_KINDS)]
-    server_module = types.SimpleNamespace(_drafts_db=lambda: conn, TOOLS=tools)
+    server_module = types.SimpleNamespace(
+        _drafts_db=lambda: conn,
+        TOOLS=tools,
+        _ORIG_SIGNATURES=server._ORIG_SIGNATURES,
+    )
     return InProcessDraftEmitter(server_module=server_module), conn, drafts_store
 
 
