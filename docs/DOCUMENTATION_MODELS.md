@@ -321,10 +321,8 @@ Archives predating document backups contain no document library to restore.
 
 REST exposes `request_documentation`, `list_generated_documents`,
 `get_generated_document`, `list_document_revisions`, `get_document_revision`,
-`revise_document`, and `deliver_document`. MCP exposes `request_documentation`,
-`get_documentation_run`, `get_generated_document`, `revise_document`,
-`request_documentation_plan`, `get_documentation_plan` and `deliver_document`; see
-[the MCP tool manifest](MCP_TOOLS.md).
+`revise_document`, and `deliver_document`. The documentation tools MCP advertises are
+listed in [the MCP tool manifest](MCP_TOOLS.md).
 
 #### Delivery
 

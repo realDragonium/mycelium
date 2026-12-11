@@ -160,6 +160,7 @@ settings (see [AI model configuration](AI_MODELS.md)).
 | `MYCELIUM_DISABLE_EMBED_WORKER` | unset | `1` stops the background worker that embeds statements and names saved without a vector (see [When the provider is unavailable](#when-the-provider-is-unavailable)); they then stay out of semantic search. Meant for tests. |
 | `MYCELIUM_DISABLE_REVIEW_SWEEP` | unset | `1` stops the sweep that retries failed draft reviews. Meant for tests. |
 | `MYCELIUM_DISABLE_AUDIENCE_WORKER` | unset | `1` stops the background worker that labels statements with audiences. Meant for tests. |
+| `MYCELIUM_DISABLE_CURATION_WORKER` | unset | `1` stops the background worker that runs the AI curation pass. Meant for tests. |
 | `MYCELIUM_DISABLE_MAINTENANCE_WORKER` | unset | `1` stops the background worker that keeps generated documents current. Meant for tests. |
 | `MYCELIUM_DISABLE_LAYOUT_BAKE` | unset | `1` stops recomputing the entity graph layout after entity changes. Meant for tests. |
 
@@ -283,7 +284,7 @@ process exits with status 1, so systemd restarts it.
 3. Log in with the **same email** you put in
    `MYCELIUM_BOOTSTRAP_ADMIN_EMAIL`.
 4. You're now the admin. Visit **Settings** in the top nav — you should
-   see the "Users & invites" admin section.
+   see the "Members & invites" admin section.
 
 If you see a 403 "this account is not authorized — request an invite"
 instead, double-check that:
@@ -304,7 +305,7 @@ reachable from the **Connect** button in the top nav).
 
 Short version:
 
-1. Settings → MCP tokens → create a token named `laptop`.
+1. Settings → Account & tokens → create a token named `laptop`.
 2. Copy the secret immediately (shown once).
 3. Run:
 
