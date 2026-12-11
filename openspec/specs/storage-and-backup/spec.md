@@ -40,7 +40,7 @@ The system SHALL, before opening the data directory, detect a substrate that hol
 - **THEN** no partial restore is reported
 
 ### Requirement: Substrate schema version
-The system SHALL record the substrate schema version in `mycelium.db`'s `user_version`, and on startup SHALL apply every migration above the stored version in order, up to the build's current version (32).
+The system SHALL record the substrate schema version in `mycelium.db`'s `user_version`, and on startup SHALL apply every migration above the stored version in order, up to the build's current version.
 
 #### Scenario: Instance at an older version
 - **WHEN** a substrate at schema version 32 starts on a build at version 34
@@ -51,7 +51,7 @@ The system SHALL record the substrate schema version in `mycelium.db`'s `user_ve
 - **THEN** no migration runs
 
 ### Requirement: Upgrade floor
-The system MUST refuse to start on, and to export, a substrate below schema version 32, the version release v0.8.4 leaves behind, including one from before schema versions were recorded. The refusal MUST come before any database in the data directory is created or changed, and SHALL say to start the instance once on v0.8.4 and then upgrade. The `mycelium` commands SHALL print that message and exit with status 1.
+The system MUST refuse to start on, and to export, a substrate below schema version 32, the version release v0.8.4 leaves behind, including one from before schema versions were recorded. The refusal MUST come before any database in the data directory is created or changed, from a read-only look at the substrate, and SHALL say to start the instance once on v0.8.4 and then upgrade. Every `mycelium` command that opens the instance SHALL print that message and exit with status 1.
 
 #### Scenario: Instance last run on an older release
 - **WHEN** a substrate at schema version 27 starts on the current build
@@ -64,6 +64,21 @@ The system MUST refuse to start on, and to export, a substrate below schema vers
 #### Scenario: Stepping through the floor release
 - **WHEN** the operator starts that instance once on v0.8.4 and then on the current build
 - **THEN** the current build starts and applies its own migrations
+
+#### Scenario: Other commands
+- **WHEN** an operator runs `mycelium docs-site` or `mycelium snapshot-indexes` against a substrate at schema version 27
+- **THEN** the command prints the refusal, exits with status 1 and writes nothing
+
+### Requirement: Substrate missing beside other databases
+The system MUST refuse to start on a data directory that holds other instance databases but no `mycelium.db`, or an empty one, without changing it, and SHALL say to restore the substrate or move the other files away. A new substrate SHALL receive its version before any other database is written, so a first start that was interrupted is retried as a new instance.
+
+#### Scenario: Restore without the substrate
+- **WHEN** a data directory holding `mycelium-auth.db` and `mycelium-drafts.db` but no `mycelium.db` starts
+- **THEN** startup fails naming those files, and no database is created or changed
+
+#### Scenario: Interrupted first start
+- **WHEN** the first start of a new instance stops after `mycelium.db` was created and the instance is started again
+- **THEN** it starts as a new instance
 
 ### Requirement: Fresh databases skip migrations
 The system SHALL create a new substrate directly at the current schema and set its version without running any migration. Only an empty database counts as new.
@@ -183,7 +198,7 @@ The system SHALL import an archive whose manifest `schema_version` lies between 
 - **THEN** the import fails with "Restore it on v0.8.4, export it again there, then import that archive", and the instance is unchanged
 
 ### Requirement: Archives are validated before the target changes
-The system SHALL check the archive's settings, documentation and section contents before replacing anything in the data directory, and treat archive contents as untrusted (no unsafe paths, no record kinds or columns the destination lacks).
+The system SHALL check the archive's knowledge, settings, documentation and section contents before replacing anything in the data directory, and treat archive contents as untrusted (no unsafe paths, no record kinds or columns the destination lacks).
 
 #### Scenario: Unknown column
 - **WHEN** an archive record names a column the destination table does not have
@@ -191,7 +206,11 @@ The system SHALL check the archive's settings, documentation and section content
 
 #### Scenario: Unknown record kind
 - **WHEN** an archive carries a record of a table this build does not have
-- **THEN** the import fails
+- **THEN** the import fails and the target is unchanged
+
+#### Scenario: Knowledge in an older shape
+- **WHEN** an operator force-imports an archive that v0.8.4 exported from an instance that never finished starting on it, whose records carry a column this build does not have
+- **THEN** the import fails saying to start that instance once on v0.8.4 and export again, and the target instance is unchanged
 
 ### Requirement: Sections replace only what the archive carries
 The system SHALL replace the auth, drafts, shipped-default and media tables only when the archive carries that section, leaving a target's existing rows in place otherwise.

@@ -445,11 +445,18 @@ once on v0.8.4, which brings the database up to date, then upgrade to this
 build.
 ```
 
-The startup page and `/api/server-info` show the same message, `mycelium-http`
-exits with status 1, and the `mycelium` commands (`serve`, `export`, `import`)
-print it and exit with status 1. A `mycelium.db` at `user_version` 0 that
-already holds tables is from before versions were recorded and is refused the
-same way.
+The startup page and `/api/server-info` show the same message and
+`mycelium-http` exits with status 1. Every `mycelium` command that opens the
+instance (`serve`, `export`, `snapshot-indexes`, `docs-site`, `users`) prints
+it and exits with status 1. The check only reads `mycelium.db`. A `mycelium.db`
+at `user_version` 0 that already holds tables is from before versions were
+recorded and is refused the same way.
+
+A data directory that holds other databases but no `mycelium.db`, or an empty
+one, is refused as well: that is a restore that lost its substrate, and
+starting on it would create an empty knowledge base beside the old data.
+Restore `mycelium.db` with the other files, or move those files away to start
+a new instance.
 
 To bring such an instance to a current build:
 
@@ -466,6 +473,9 @@ either step is a restore, as described in
 
 The same floor holds for archives: see
 [Moving to a fresh instance](#moving-to-a-fresh-instance-export--import).
+`mycelium import --force` takes its safety snapshot with `export`, so it
+refuses to replace an instance below the floor; move that data directory aside
+and import into an empty one.
 
 ---
 
@@ -698,6 +708,13 @@ below 32) is refused, before the target is touched, with a message that names
 the way through: import it with v0.8.4 into an empty data dir, export again
 with that build, and import the new archive with the current build.
 
+The manifest records the build that exported, not the database it read. So
+import also loads the archive's knowledge into a scratch database first, and
+refuses, again before the target is touched, when a record does not fit this
+build's schema. That happens with an archive v0.8.4 exported from an instance
+that never finished starting on it: start that instance once on v0.8.4 until
+it is ready, then export again.
+
 1. Stop writes so nothing is lost between export and switch-over, then
    export:
 
@@ -853,19 +870,18 @@ The first start of a build without research runs deletes what that feature
 left: the `research_runs` table in `mycelium-drafts.db`, and the research
 instructions, model selection, limits, sources and concurrency limit in
 `mycelium-prompts.db`. Drafts that research runs created are ordinary drafts
-and stay. Importing an older archive skips the same data.
+and stay.
 
 The first start of a build where audiences no longer scope principals drops
 `audience_id` from the users, MCP tokens and OAuth codes in
 `mycelium-auth.db`. A user or token that was scoped to an audience now reads
 what its role allows, and each one is logged as a warning naming its id and
-former audience. Importing an older archive drops the column the same way. A
-code-only rollback adds the column back empty, so every principal stays
-unscoped.
+former audience. A code-only rollback adds the column back empty, so every
+principal stays unscoped.
 
 The same start turns the retired `asker` role into `reader` on users, MCP
 tokens (OAuth grants included) and invites, logging how many rows of each
-changed. Importing an older archive does the same, with a deprecation warning.
+changed.
 
 Each start withdraws open drafts in `mycelium-drafts.db` that have no
 operations, no creator and no repository source. Earlier builds' connect and
