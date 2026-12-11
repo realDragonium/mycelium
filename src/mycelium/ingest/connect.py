@@ -377,7 +377,7 @@ def connect_task(
     task = Task(
         text="\n".join(t.text for t in batch),
         system_prompt=build_system_prompt(instructions.text),
-        first_message=lambda vocab: first_message(batch, vocab),
+        first_message=lambda vocab, _substrate: first_message(batch, vocab),
         title=f"connect: {len(batch)} statement{'' if len(batch) == 1 else 's'}",
         notes=(instructions.note,) if instructions.note else (),
         screen=screen(batch, known_name),
