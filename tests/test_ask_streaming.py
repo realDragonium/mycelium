@@ -137,7 +137,6 @@ def test_real_provider_stream_delivers_answer_before_completion(provider, monkey
                 model="claude-haiku-4-5",
                 provider=provider,
                 enforce_floor=False,
-                trace_dir="",
             ),
             stream=AskStream(emit=events.append),
         )
@@ -237,9 +236,7 @@ def execute(monkeypatch, turns, *, standard=False, sink=None):
                 },
             }
         ),
-        config=AskConfig(
-            model="claude-haiku-4-5", enforce_floor=standard, trace_dir=""
-        ),
+        config=AskConfig(model="claude-haiku-4-5", enforce_floor=standard),
         stream=stream,
     )
     return result, events, requests
@@ -363,9 +360,7 @@ def test_cancel_after_answer_delta_never_forces_another_model_call(monkeypatch):
         run_ask(
             "Why?",
             substrate=FakeSubstrate({"recon": [{"id": "stm_1", "text": "retry"}]}),
-            config=AskConfig(
-                model="claude-haiku-4-5", enforce_floor=False, trace_dir=""
-            ),
+            config=AskConfig(model="claude-haiku-4-5", enforce_floor=False),
             stream=stream,
         )
     assert len(requests) == 1
@@ -379,7 +374,7 @@ def test_cancel_before_start_does_no_retrieval():
         run_ask(
             "Why?",
             substrate=substrate,
-            config=AskConfig(model="claude-haiku-4-5", trace_dir=""),
+            config=AskConfig(model="claude-haiku-4-5"),
             stream=stream,
         )
     assert substrate.calls == []
@@ -452,7 +447,7 @@ def test_recon_only_reference_cannot_satisfy_adjacency(monkeypatch):
                 "get_statements": {"statements": [], "missing": ["stm_missing"]},
             }
         ),
-        config=AskConfig(model="claude-haiku-4-5", trace_dir=""),
+        config=AskConfig(model="claude-haiku-4-5"),
     )
     assert result.trace["floor"]["satisfied"] is False
     assert result.confidence == "low"
@@ -485,7 +480,7 @@ def test_rejected_adjacency_sources_name_the_refs_that_qualify(monkeypatch):
                 },
             }
         ),
-        config=AskConfig(model="claude-haiku-4-5", trace_dir=""),
+        config=AskConfig(model="claude-haiku-4-5"),
     )
     check = result.trace["evidence_checks"][-1]
     assert check["ok"] is False
@@ -497,9 +492,7 @@ def test_forced_finalize_keeps_deterministic_coverage_gaps(monkeypatch):
     result = run_ask(
         "Why?",
         substrate=FakeSubstrate({"recon": [{"id": "stm_1", "text": "x" * 25_000}]}),
-        config=AskConfig(
-            model="claude-haiku-4-5", limits=AskSettings(op_cap=1), trace_dir=""
-        ),
+        config=AskConfig(model="claude-haiku-4-5", limits=AskSettings(op_cap=1)),
     )
     assert result.confidence == "low"
     assert any("omitted" in gap for gap in result.gaps)
@@ -521,7 +514,6 @@ def test_cancelled_trace_has_first_text_but_no_completion(monkeypatch, tmp_path)
             config=AskConfig(
                 model="claude-haiku-4-5",
                 enforce_floor=False,
-                trace_dir="",
                 trace_log_path=str(path),
             ),
             stream=stream,
@@ -560,9 +552,7 @@ def test_cancellation_during_recon_records_incomplete_trace(tmp_path):
         run_ask(
             "Why?",
             substrate=FakeSubstrate({"recon": recon}),
-            config=AskConfig(
-                model="claude-haiku-4-5", trace_dir="", trace_log_path=str(path)
-            ),
+            config=AskConfig(model="claude-haiku-4-5", trace_log_path=str(path)),
             stream=stream,
         )
     trace = json.loads(path.read_text())
