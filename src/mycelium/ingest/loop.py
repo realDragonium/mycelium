@@ -27,7 +27,7 @@ import re
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, get_args
 
 import httpx
 
@@ -77,7 +77,7 @@ _VOCAB_CALLS = (
 )
 
 #: The valid OpKind set, for fast membership checks.
-_OP_KINDS: frozenset[str] = frozenset(OpKind.__args__)  # type: ignore[attr-defined]
+_OP_KINDS: frozenset[str] = frozenset(get_args(OpKind))
 
 #: Per-op required keys for the kinds with mandatory args. Missing one is a hard
 #: validation failure (the op is flagged, not queued) — never a throw.
@@ -1336,12 +1336,14 @@ def _normalize_ledger_row(row: dict) -> dict:
     }
     if cls not in allowed:
         cls = "unprocessed"
-    return CandidateLedger(
-        candidate=str(row.get("candidate") or ""),
-        classification=cls,  # type: ignore[arg-type]
-        matched_against=row.get("matched_against") or [],
-        link_candidates_considered=row.get("link_candidates_considered") or [],
-        note=str(row.get("note") or ""),
+    return CandidateLedger.model_validate(
+        {
+            "candidate": str(row.get("candidate") or ""),
+            "classification": cls,
+            "matched_against": row.get("matched_against") or [],
+            "link_candidates_considered": row.get("link_candidates_considered") or [],
+            "note": str(row.get("note") or ""),
+        }
     ).model_dump()
 
 

@@ -40,7 +40,7 @@ import sqlite3
 import uuid
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
-from typing import Literal
+from typing import Literal, TypeGuard
 
 from .require import require
 
@@ -162,7 +162,7 @@ def principal_satisfies(principal: Principal, required: str) -> bool:
     return _ROLE_RANK[principal.role] >= _ROLE_RANK[required]
 
 
-def is_valid_role(role: str) -> bool:
+def is_valid_role(role: str) -> TypeGuard[Role]:
     """True when `role` is one of the recognized roles. Used to validate
     externally-supplied role names (e.g. the JIT default role from an env
     var) before trusting them to grant a privilege level."""
@@ -321,14 +321,14 @@ def parse_bearer(header_value: str | None) -> str | None:
 # --- principal resolution -------------------------------------------------
 
 
-def _clamp_scope(scope: str, role: str) -> Role:
+def _clamp_scope(scope: Scope, role: Role) -> Role:
     """A token's effective role is min(scope, current_user_role). Lets
     admins demote themselves at issuance time (a read-only token for a
     sandbox agent) AND lets a later user demotion narrow every existing
     token transparently."""
     if _ROLE_RANK[scope] <= _ROLE_RANK[role]:
-        return scope  # type: ignore[return-value]
-    return role  # type: ignore[return-value]
+        return scope
+    return role
 
 
 #: Why a presented bearer token was refused. `expired_no_refresh` singles out
@@ -795,7 +795,7 @@ def _jit_default_role() -> Role | None:
             role,
         )
         return None
-    return role  # type: ignore[return-value]
+    return role
 
 
 def _consume_invite(conn: sqlite3.Connection, email: str) -> str | None:
