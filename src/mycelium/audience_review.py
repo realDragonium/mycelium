@@ -5,9 +5,10 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Literal, Protocol, TypeVar, overload
+from typing import Literal
 
 from pydantic import (
     BaseModel,
@@ -36,7 +37,6 @@ _json = TypeAdapter(dict[str, JsonValue])
 Subject = Literal["grants", "curator_labels", "kept_grants"]
 DecisionValue = Literal["confirm", "reject"]
 DecisionKey = tuple[str, str]
-AttemptKey = tuple[Subject, str, str, str, str]
 
 GRANT_INSTRUCTIONS = """You are the second reviewer of external audience grants proposed by another AI labeller.
 For every supplied grant, decide whether to confirm or reject it. Confirm only
@@ -166,29 +166,72 @@ class KeptGrantBatch(BaseModel):
     statements: list[KeptGrantState]
 
 
+Item = GrantState | CuratorLabelState | KeptGrantState
 Batch = AgentBatch | CuratorLabelBatch | KeptGrantBatch
 Output = Review | StatementReview
 SubmittedOutput = _SubmittedReview | _SubmittedStatementReview
 
-OutputT = TypeVar("OutputT", bound=BaseModel)
+_batch: TypeAdapter[Batch] = TypeAdapter(Batch)
 
-
-class Call(Protocol):
-    @overload
-    def __call__(
-        self, task: ai.StructuredTask[Review], config: ai.ModelConfig
-    ) -> tuple[Review, ai.Usage]: ...
-
-    @overload
-    def __call__(
-        self, task: ai.StructuredTask[StatementReview], config: ai.ModelConfig
-    ) -> tuple[StatementReview, ai.Usage]: ...
+Call = Callable[[ai.StructuredTask[Output], ai.ModelConfig], tuple[Output, ai.Usage]]
 
 
 def _call(
-    task: ai.StructuredTask[OutputT], config: ai.ModelConfig
-) -> tuple[OutputT, ai.Usage]:
+    task: ai.StructuredTask[Output], config: ai.ModelConfig
+) -> tuple[Output, ai.Usage]:
     return ai.structured_with_usage(task, config)
+
+
+@dataclass(frozen=True)
+class _Kind:
+    """What a subject asks of its reviewer and reports when a task closes."""
+
+    system: str
+    output: type[Review] | type[StatementReview]
+    #: The output read leniently, so a blank reason is a finding of its own.
+    submitted: type[_SubmittedReview] | type[_SubmittedStatementReview]
+    result: str
+    closed: str
+
+
+def _system(instructions: str, protocol: str) -> str:
+    return instructions + "\n\n=== FIXED REVIEW CONTRACT ===\n" + protocol
+
+
+_PER_STATEMENT = "One decision per supplied statement_id."
+
+_KINDS: dict[Subject, _Kind] = {
+    "grants": _Kind(
+        system=_system(GRANT_INSTRUCTIONS, GRANT_PROTOCOL),
+        output=Review,
+        submitted=_SubmittedReview,
+        result="One decision per supplied statement_id and audience_id pair.",
+        closed=(
+            "Confirmed {done.confirmed}, rejected {done.rejected}, "
+            "skipped {done.skipped} grants."
+        ),
+    ),
+    "curator_labels": _Kind(
+        system=_system(CURATOR_LABEL_INSTRUCTIONS, STATEMENT_PROTOCOL),
+        output=StatementReview,
+        submitted=_SubmittedStatementReview,
+        result=_PER_STATEMENT,
+        closed=(
+            "Confirmed {done.confirmed}, handed {done.rejected} back to AI, "
+            "skipped {done.skipped} curator labels."
+        ),
+    ),
+    "kept_grants": _Kind(
+        system=_system(KEPT_GRANT_INSTRUCTIONS, STATEMENT_PROTOCOL),
+        output=StatementReview,
+        submitted=_SubmittedStatementReview,
+        result=_PER_STATEMENT,
+        closed=(
+            "Confirmed {done.confirmed}, narrowed {done.rejected}, "
+            "skipped {done.skipped} kept-grant checks."
+        ),
+    ),
+}
 
 
 def _settings() -> product_settings.AudienceLabellingSettings | None:
@@ -216,265 +259,164 @@ def _external() -> bool:
         return False
 
 
-def _pending(conn: sqlite3.Connection, subject: Subject) -> list[sqlite3.Row]:
+@dataclass(frozen=True)
+class _Waiting:
+    """A decision that waits for review, and what the reviewer is shown of it
+    beside the statement and its concepts."""
+
+    item: Item
+    kind: str
+    shown: dict[str, object]
+
+
+def _waiting(
+    conn: sqlite3.Connection, subject: Subject, live_ids: set[str]
+) -> list[_Waiting]:
+    labels = store.audience_labels
+    found: list[_Waiting] = []
     if subject == "grants":
-        return list(
-            conn.execute(
-                "SELECT s.id AS statement_id, s.kind, s.text, l.reason, l.model, "
-                "l.labelled_at, p.value AS audience_id "
-                "FROM statement_audience_labels l JOIN statements s "
-                "ON s.id = l.statement_id, json_each(l.pending) p "
-                "ORDER BY l.labelled_at, s.id, p.value"
-            )
-        )
-    if subject == "curator_labels":
-        return list(
-            conn.execute(
-                "SELECT s.id AS statement_id, s.kind, s.text, l.audiences, "
-                "l.reason, l.labelled_by, l.labelled_at "
-                "FROM statement_audience_labels l JOIN statements s "
-                "ON s.id = l.statement_id "
-                "WHERE l.source = 'curator' AND l.text_changed_at IS NOT NULL "
-                "ORDER BY l.text_changed_at, s.id"
-            )
-        )
-    return list(
-        conn.execute(
-            "SELECT s.id AS statement_id, s.kind, s.text, l.model, l.kept_on_edit "
-            "FROM statement_audience_labels l JOIN statements s "
-            "ON s.id = l.statement_id WHERE l.kept_on_edit IS NOT NULL "
-            "ORDER BY json_extract(l.kept_on_edit, '$.at'), s.id"
-        )
-    )
-
-
-def _key(subject: Subject, row: sqlite3.Row) -> AttemptKey:
-    statement_id = str(row["statement_id"])
-    text = str(row["text"])
-    if subject == "grants":
-        return (
-            subject,
-            statement_id,
-            str(row["audience_id"]),
-            str(row["labelled_at"]),
-            text,
-        )
-    if subject == "curator_labels":
-        return subject, statement_id, "", str(row["labelled_at"]), text
-    checking = store.audience_labels.label_spot_check(row)
-    return (
-        subject,
-        statement_id,
-        "",
-        checking["at"] if checking is not None else "",
-        text,
-    )
-
-
-def _stop_key(key: AttemptKey) -> tuple[str, str]:
-    subject, statement_id, audience_id, marker, text = key
-    item_id = f"{subject}:{statement_id}:{audience_id}"
-    inputs = json.dumps([marker, text], ensure_ascii=False, separators=(",", ":"))
-    return item_id, inputs
-
-
-def _stop_inputs(keys: set[AttemptKey]) -> dict[str, str]:
-    return dict(_stop_key(key) for key in keys)
-
-
-def _audiences_input(live: tuple[Audience, ...]) -> list[dict[str, object]]:
-    return [
-        {
-            "id": item.id,
-            "name": item.name,
-            "scope": item.scope,
-            "description": item.description,
-            "includes": list(item.includes),
-        }
-        for item in live
-    ]
-
-
-def _prompt(
-    conn: sqlite3.Connection,
-    subject: Subject,
-    rows: list[sqlite3.Row],
-    live: tuple[Audience, ...],
-) -> str:
-    from .audience_labelling import _context
-
-    data: dict[str, object] = {"audiences": _audiences_input(live)}
-    if subject == "grants":
-        data["grants"] = [
-            {
-                "statement_id": str(row["statement_id"]),
-                "kind": str(row["kind"]),
-                "text": str(row["text"]),
-                "mentions": _context(conn, str(row["statement_id"])),
-                "audience_id": str(row["audience_id"]),
-                "labeller_reason": str(row["reason"]),
-            }
-            for row in rows
-        ]
+        for row in labels.pending_grants(conn):
+            audience_id = str(row["audience_id"])
+            if audience_id in live_ids:
+                found.append(
+                    _Waiting(
+                        GrantState(
+                            statement_id=str(row["id"]),
+                            audience_id=audience_id,
+                            text=str(row["text"]),
+                            labelled_at=str(row["labelled_at"]),
+                        ),
+                        str(row["kind"]),
+                        {
+                            "audience_id": audience_id,
+                            "labeller_reason": str(row["reason"]),
+                        },
+                    )
+                )
     elif subject == "curator_labels":
-        data["curator_labels"] = [
-            {
-                "statement_id": str(row["statement_id"]),
-                "kind": str(row["kind"]),
-                "text": str(row["text"]),
-                "mentions": _context(conn, str(row["statement_id"])),
-                "audiences": store.audience_labels.label_audiences(row),
-                "curator_reason": str(row["reason"]),
-                "labelled_by": row["labelled_by"],
-            }
-            for row in rows
-        ]
+        for row in labels.changed_curator_labels(conn):
+            found.append(
+                _Waiting(
+                    CuratorLabelState(
+                        statement_id=str(row["id"]),
+                        text=str(row["text"]),
+                        labelled_at=str(row["labelled_at"]),
+                    ),
+                    str(row["kind"]),
+                    {
+                        "audiences": labels.label_audiences(row),
+                        "curator_reason": str(row["reason"]),
+                        "labelled_by": row["labelled_by"],
+                    },
+                )
+            )
     else:
-        items: list[dict[str, object]] = []
-        for row in rows:
-            checking = store.audience_labels.label_spot_check(row)
-            if checking is None:
-                continue
-            items.append(
-                {
-                    "statement_id": str(row["statement_id"]),
-                    "kind": str(row["kind"]),
-                    "text": str(row["text"]),
-                    "mentions": _context(conn, str(row["statement_id"])),
-                    "audiences": checking["audiences"],
-                    "old_text": checking["old_text"],
-                }
-            )
-        data["kept_grants"] = items
-    return json.dumps(data, ensure_ascii=False)
-
-
-def _grant_task(
-    conn: sqlite3.Connection, rows: list[sqlite3.Row], live: tuple[Audience, ...]
-) -> ai.StructuredTask[Review]:
-    return ai.StructuredTask(
-        system=GRANT_INSTRUCTIONS
-        + "\n\n=== FIXED REVIEW CONTRACT ===\n"
-        + GRANT_PROTOCOL,
-        prompt=_prompt(conn, "grants", rows, live),
-        output_type=Review,
-    )
-
-
-def _statement_task(
-    conn: sqlite3.Connection,
-    subject: Literal["curator_labels", "kept_grants"],
-    rows: list[sqlite3.Row],
-    live: tuple[Audience, ...],
-) -> ai.StructuredTask[StatementReview]:
-    instructions = (
-        CURATOR_LABEL_INSTRUCTIONS
-        if subject == "curator_labels"
-        else KEPT_GRANT_INSTRUCTIONS
-    )
-    return ai.StructuredTask(
-        system=instructions
-        + "\n\n=== FIXED REVIEW CONTRACT ===\n"
-        + STATEMENT_PROTOCOL,
-        prompt=_prompt(conn, subject, rows, live),
-        output_type=StatementReview,
-    )
-
-
-def _batch(subject: Subject, rows: list[sqlite3.Row]) -> Batch:
-    if subject == "grants":
-        return AgentBatch(
-            grants=[
-                GrantState(
-                    statement_id=str(row["statement_id"]),
-                    audience_id=str(row["audience_id"]),
-                    text=str(row["text"]),
-                    labelled_at=str(row["labelled_at"]),
+        for row in labels.spot_checks(conn, oldest_first=True):
+            checking = labels.label_spot_check(row)
+            if checking is not None:
+                found.append(
+                    _Waiting(
+                        KeptGrantState(
+                            statement_id=str(row["id"]),
+                            text=str(row["text"]),
+                            kept_at=checking["at"],
+                        ),
+                        str(row["kind"]),
+                        {
+                            "audiences": checking["audiences"],
+                            "old_text": checking["old_text"],
+                        },
+                    )
                 )
-                for row in rows
-            ]
+    return found
+
+
+def _key(item: Item) -> DecisionKey:
+    return item.statement_id, item.audience_id if isinstance(item, GrantState) else ""
+
+
+def _decision_key(
+    decision: Decision
+    | StatementDecision
+    | _SubmittedDecision
+    | _SubmittedStatementDecision,
+) -> DecisionKey:
+    return (
+        decision.statement_id,
+        decision.audience_id
+        if isinstance(decision, (Decision, _SubmittedDecision))
+        else "",
+    )
+
+
+def _stop(subject: Subject, item: Item) -> tuple[str, str]:
+    """The item's failure-stop id and the inputs a stop holds it for."""
+    marker = item.kept_at if isinstance(item, KeptGrantState) else item.labelled_at
+    inputs = json.dumps([marker, item.text], ensure_ascii=False, separators=(",", ":"))
+    return ":".join((subject, *_key(item))), inputs
+
+
+def _due(
+    conn: sqlite3.Connection, subjects: tuple[Subject, ...], live: tuple[Audience, ...]
+) -> dict[Subject, list[_Waiting]]:
+    """What waits per subject, without the items a failure stop holds. Stops
+    whose item changed or no longer waits are dropped first."""
+    live_ids = {item.id for item in live}
+    waiting = {subject: _waiting(conn, subject, live_ids) for subject in subjects}
+    with store.transaction(conn):
+        automation_stops.prune(
+            conn,
+            "audience_review",
+            dict(
+                _stop(subject, found.item)
+                for subject, items in waiting.items()
+                for found in items
+            ),
         )
-    if subject == "curator_labels":
-        return CuratorLabelBatch(
-            subject=subject,
-            statements=[
-                CuratorLabelState(
-                    statement_id=str(row["statement_id"]),
-                    text=str(row["text"]),
-                    labelled_at=str(row["labelled_at"]),
-                )
-                for row in rows
-            ],
-        )
-    states: list[KeptGrantState] = []
-    for row in rows:
-        checking = store.audience_labels.label_spot_check(row)
-        if checking is not None:
-            states.append(
-                KeptGrantState(
-                    statement_id=str(row["statement_id"]),
-                    text=str(row["text"]),
-                    kept_at=checking["at"],
-                )
-            )
-    return KeptGrantBatch(subject=subject, statements=states)
-
-
-def _parse_batch(state: dict[str, JsonValue]) -> Batch:
-    subject = state.get("subject", "grants")
-    if subject == "curator_labels":
-        return CuratorLabelBatch.model_validate(state)
-    if subject == "kept_grants":
-        return KeptGrantBatch.model_validate(state)
-    return AgentBatch.model_validate(state)
-
-
-def _batch_keys(batch: Batch) -> set[DecisionKey]:
-    if isinstance(batch, AgentBatch):
-        return {(item.statement_id, item.audience_id) for item in batch.grants}
-    return {(item.statement_id, "") for item in batch.statements}
-
-
-def _batch_attempt_keys(batch: Batch) -> set[AttemptKey]:
-    if isinstance(batch, AgentBatch):
-        return {
-            (
-                "grants",
-                item.statement_id,
-                item.audience_id,
-                item.labelled_at,
-                item.text,
-            )
-            for item in batch.grants
-        }
-    if isinstance(batch, CuratorLabelBatch):
-        return {
-            (
-                "curator_labels",
-                item.statement_id,
-                "",
-                item.labelled_at,
-                item.text,
-            )
-            for item in batch.statements
-        }
+    stopped = automation_stops.stopped(conn, "audience_review")
     return {
-        ("kept_grants", item.statement_id, "", item.kept_at, item.text)
-        for item in batch.statements
+        subject: [
+            found
+            for found in items
+            if stopped.get((stop := _stop(subject, found.item))[0]) != stop[1]
+        ]
+        for subject, items in waiting.items()
     }
 
 
-def _item_key(item: GrantState | CuratorLabelState | KeptGrantState) -> DecisionKey:
-    return (
-        item.statement_id,
-        item.audience_id if isinstance(item, GrantState) else "",
+def _task(
+    conn: sqlite3.Connection,
+    subject: Subject,
+    waiting: list[_Waiting],
+    live: tuple[Audience, ...],
+) -> ai.StructuredTask[Output]:
+    prompt = {
+        "audiences": [item.described() for item in live],
+        subject: [
+            {
+                "statement_id": found.item.statement_id,
+                "kind": found.kind,
+                "text": found.item.text,
+                "mentions": store.audience_labels.mentioned_concepts(
+                    conn, found.item.statement_id
+                ),
+                **found.shown,
+            }
+            for found in waiting
+        ],
+    }
+    return ai.StructuredTask(
+        system=_KINDS[subject].system,
+        prompt=json.dumps(prompt, ensure_ascii=False),
+        output_type=_KINDS[subject].output,
     )
 
 
-def _row_key(subject: Subject, row: sqlite3.Row) -> DecisionKey:
+def _stored(task: agent_tasks.Task) -> tuple[Subject, Sequence[Item]]:
+    batch = _batch.validate_python(task.state)
     return (
-        str(row["statement_id"]),
-        str(row["audience_id"]) if subject == "grants" else "",
+        batch.subject,
+        batch.grants if isinstance(batch, AgentBatch) else batch.statements,
     )
 
 
@@ -490,97 +432,60 @@ def _queue_agent_tasks(limit: int) -> int:
         return 0
     drafts = drafts_store.connection()
     conn = store.substrate_connection()
-    open_batches = [
-        _parse_batch(task.state)
+    held = {
+        _key(item)
         for task in agent_tasks.open_tasks(drafts, "audience_review")
-    ]
-    held = {key for batch in open_batches for key in _batch_keys(batch)}
-    live_ids = {item.id for item in live}
-    pending = {
-        subject: [
-            row
-            for row in _pending(conn, subject)
-            if subject != "grants" or str(row["audience_id"]) in live_ids
-        ]
-        for subject in subjects
+        for item in _stored(task)[1]
     }
-    current_keys = {
-        _key(subject, row) for subject, rows in pending.items() for row in rows
-    }
-    with store.transaction(conn):
-        automation_stops.prune(conn, "audience_review", _stop_inputs(current_keys))
-    stopped = automation_stops.stopped(conn, "audience_review")
     queued = 0
-    for subject in subjects:
-        rows = [
-            row
-            for row in pending[subject]
-            if _row_key(subject, row) not in held
-            and stopped.get(_stop_key(_key(subject, row))[0])
-            != _stop_key(_key(subject, row))[1]
-        ]
-        for start in range(0, len(rows), settings.batch_size):
+    for subject, waiting in _due(conn, subjects, live).items():
+        free = [found for found in waiting if _key(found.item) not in held]
+        for start in range(0, len(free), settings.batch_size):
             if queued >= limit:
                 return queued
-            chunk = rows[start : start + settings.batch_size]
-            batch = _batch(subject, chunk)
-            if subject == "grants":
-                grant_task = _grant_task(conn, chunk, live)
-                brief = agent_tasks.structured_brief(
-                    instructions=grant_task.system,
-                    input=grant_task.prompt,
-                    result=(
-                        "One decision per supplied statement_id and audience_id pair."
-                    ),
-                    schema=Review,
-                )
-            else:
-                statement_task = _statement_task(conn, subject, chunk, live)
-                brief = agent_tasks.structured_brief(
-                    instructions=statement_task.system,
-                    input=statement_task.prompt,
-                    result="One decision per supplied statement_id.",
-                    schema=StatementReview,
-                )
+            chunk = free[start : start + settings.batch_size]
+            task = _task(conn, subject, chunk, live)
+            items = [found.item.model_dump() for found in chunk]
             agent_tasks.create(
                 drafts,
                 "audience_review",
                 subject_id=None,
-                brief=brief,
-                state=_json.validate_python(batch.model_dump()),
+                brief=agent_tasks.structured_brief(
+                    instructions=task.system,
+                    input=task.prompt,
+                    result=_KINDS[subject].result,
+                    schema=task.output_type,
+                ),
+                state=_json.validate_python(
+                    {
+                        "subject": subject,
+                        "grants" if subject == "grants" else "statements": items,
+                    }
+                ),
             )
-            held.update(_batch_keys(batch))
+            held.update(_key(found.item) for found in chunk)
             queued += 1
     return queued
 
 
-def _submitted_key(
-    decision: _SubmittedDecision | _SubmittedStatementDecision,
-) -> DecisionKey:
-    return (
-        decision.statement_id,
-        decision.audience_id if isinstance(decision, _SubmittedDecision) else "",
-    )
-
-
 def _decision_findings(
-    review: SubmittedOutput, batch: Batch
+    review: SubmittedOutput, subject: Subject, items: Sequence[Item]
 ) -> list[agent_tasks.Finding]:
-    expected = _batch_keys(batch)
+    expected = {_key(item) for item in items}
     seen: set[DecisionKey] = set()
     findings: list[agent_tasks.Finding] = []
-    check = "grants" if isinstance(batch, AgentBatch) else batch.subject
+    grants = subject == "grants"
     for decision in review.decisions:
-        key = _submitted_key(decision)
+        key = _decision_key(decision)
         where = "/".join(part for part in key if part)
         if key not in expected:
             findings.append(
                 agent_tasks.Finding(
-                    check=check,
+                    check=subject,
                     where=where,
                     problem=(
                         "not a grant of this task"
-                        if isinstance(batch, AgentBatch)
+                        if grants
                         else "not a decision of this task"
                     ),
                 )
@@ -588,25 +493,21 @@ def _decision_findings(
         elif key in seen:
             findings.append(
                 agent_tasks.Finding(
-                    check=check,
+                    check=subject,
                     where=where,
-                    problem=(
-                        "grant decided twice"
-                        if isinstance(batch, AgentBatch)
-                        else "decision given twice"
-                    ),
+                    problem="grant decided twice" if grants else "decision given twice",
                 )
             )
         if not decision.reason.strip():
             findings.append(
                 agent_tasks.Finding(
-                    check=check, where=where, problem="give a short reason"
+                    check=subject, where=where, problem="give a short reason"
                 )
             )
         seen.add(key)
     findings.extend(
         agent_tasks.Finding(
-            check=check,
+            check=subject,
             where="/".join(part for part in key if part),
             problem="no decision given",
         )
@@ -629,10 +530,7 @@ def _narrow_reason(reviewer: str, reason: str) -> str:
     return f"{reviewer} narrowed the external grants an edit had kept: {reason}"
 
 
-def _still_current(
-    conn: sqlite3.Connection,
-    item: GrantState | CuratorLabelState | KeptGrantState,
-) -> sqlite3.Row | None:
+def _still_current(conn: sqlite3.Connection, item: Item) -> sqlite3.Row | None:
     statement = store.get_statement(conn, item.statement_id)
     label = store.audience_labels.get_label(conn, item.statement_id)
     if statement is None or label is None or str(statement["text"]) != item.text:
@@ -671,23 +569,17 @@ class _Applied:
 
 
 def _proposals(review: Output | SubmittedOutput) -> dict[DecisionKey, _Proposed]:
-    found: dict[DecisionKey, _Proposed] = {}
-    for decision in review.decisions:
-        key = (
-            decision.statement_id,
-            decision.audience_id
-            if isinstance(decision, (Decision, _SubmittedDecision))
-            else "",
-        )
-        found[key] = _Proposed(
+    return {
+        _decision_key(decision): _Proposed(
             decision=decision.decision, reason=decision.reason.strip()
         )
-    return found
+        for decision in review.decisions
+    }
 
 
 def _apply(
     conn: sqlite3.Connection,
-    batch: Batch,
+    items: Sequence[Item],
     proposals: dict[DecisionKey, _Proposed],
     *,
     reviewer: str,
@@ -698,19 +590,14 @@ def _apply(
     graph = audiences.graph(live)
     applied = _Applied()
     handed_back = False
-    items: list[GrantState | CuratorLabelState | KeptGrantState]
-    if isinstance(batch, AgentBatch):
-        items = list(batch.grants)
-    else:
-        items = list(batch.statements)
     with store.transaction(conn):
         current: dict[DecisionKey, sqlite3.Row] = {}
         for item in items:
             label = _still_current(conn, item)
             if label is not None:
-                current[_item_key(item)] = label
+                current[_key(item)] = label
         for item in items:
-            key = _item_key(item)
+            key = _key(item)
             proposed = proposals.get(key)
             label = current.get(key)
             if proposed is None or label is None:
@@ -772,36 +659,35 @@ def _apply(
             else:
                 applied.rejected += 1
     if handed_back:
-        from . import audience_labelling
+        from . import audience_labelling  # local import: it imports this module
 
         audience_labelling.wake()
     return applied
 
 
-def _submission(
-    task: agent_tasks.Task, result: dict[str, JsonValue]
-) -> SubmittedOutput:
-    batch = _parse_batch(task.state)
-    if isinstance(batch, AgentBatch):
-        return _SubmittedReview.model_validate(result)
-    return _SubmittedStatementReview.model_validate(result)
-
-
-def _closed_message(batch: Batch, applied: _Applied) -> str:
-    if isinstance(batch, AgentBatch):
-        return (
-            f"Confirmed {applied.confirmed}, rejected {applied.rejected}, "
-            f"skipped {applied.skipped} grants."
-        )
-    if isinstance(batch, CuratorLabelBatch):
-        return (
-            f"Confirmed {applied.confirmed}, handed {applied.rejected} back to AI, "
-            f"skipped {applied.skipped} curator labels."
-        )
-    return (
-        f"Confirmed {applied.confirmed}, narrowed {applied.rejected}, "
-        f"skipped {applied.skipped} kept-grant checks."
-    )
+def _fail(
+    conn: sqlite3.Connection,
+    subject: Subject,
+    items: Sequence[Item],
+    reason: str,
+    retries: int,
+) -> int:
+    """Count a failure for every item; returns how many stopped."""
+    now = datetime.now(UTC)
+    stopped = 0
+    with store.transaction(conn):
+        for item in items:
+            item_id, inputs = _stop(subject, item)
+            stopped += automation_stops.fail(
+                conn,
+                "audience_review",
+                item_id,
+                inputs,
+                reason[:500],
+                retries=retries,
+                now=now,
+            )
+    return stopped
 
 
 def _submit_agent_task(
@@ -811,10 +697,11 @@ def _submit_agent_task(
     from . import drafts_store
 
     drafts = drafts_store.connection()
-    batch = _parse_batch(task.state)
+    conn = store.substrate_connection()
+    subject, items = _stored(task)
     try:
-        review = _submission(task, result)
-        findings = _decision_findings(review, batch)
+        review = _KINDS[subject].submitted.model_validate(result)
+        findings = _decision_findings(review, subject, items)
     except ValidationError as exc:
         findings = [agent_tasks.Finding(check="shape", problem=str(exc))]
     if findings:
@@ -824,10 +711,10 @@ def _submit_agent_task(
             reason = "An agent's decisions were refused too often."
             if detail and len(reason) + len(detail) + 1 <= 500:
                 reason = f"{reason} {detail}"
-            stopped = _fail_batch(batch, reason, settings.decision_retries)
+            stopped = _fail(conn, subject, items, reason, settings.decision_retries)
             message = (
                 "Refused too often; the grants remain pending."
-                if isinstance(batch, AgentBatch)
+                if subject == "grants"
                 else "Refused too often; the audience decisions remain for a person."
             )
             if stopped:
@@ -847,48 +734,28 @@ def _submit_agent_task(
         )
 
     principal = auth.current_principal.get()
-    reviewer_name = principal.name if principal is not None else claimant
     applied = _apply(
-        store.substrate_connection(),
-        batch,
+        conn,
+        items,
         _proposals(review),
         reviewer=claimant,
-        reviewer_name=reviewer_name,
+        reviewer_name=principal.name if principal is not None else claimant,
         live=audiences.live(),
     )
-    conn = store.substrate_connection()
     with store.transaction(conn):
         automation_stops.clear(
-            conn,
-            "audience_review",
-            [_stop_key(key)[0] for key in _batch_attempt_keys(batch)],
+            conn, "audience_review", [_stop(subject, item)[0] for item in items]
         )
-    return agent_tasks.closed(drafts, task, _closed_message(batch, applied))
-
-
-def _fail_batch(batch: Batch, reason: str, retries: int) -> int:
-    """Count a failure for every item of the batch; returns how many stopped."""
-    conn = store.substrate_connection()
-    stopped = 0
-    with store.transaction(conn):
-        for key in _batch_attempt_keys(batch):
-            item_id, inputs = _stop_key(key)
-            stopped += automation_stops.fail(
-                conn,
-                "audience_review",
-                item_id,
-                inputs,
-                reason[:500],
-                retries=retries,
-                now=datetime.now(UTC),
-            )
-    return stopped
+    return agent_tasks.closed(drafts, task, _KINDS[subject].closed.format(done=applied))
 
 
 def _give_up_agent_task(task: agent_tasks.Task, reason: str) -> None:
     settings = _settings() or product_settings.AudienceLabellingSettings()
-    _fail_batch(
-        _parse_batch(task.state),
+    subject, items = _stored(task)
+    _fail(
+        store.substrate_connection(),
+        subject,
+        items,
         f"An agent task was {reason}",
         settings.decision_retries,
     )
@@ -901,45 +768,23 @@ AGENT_TASK = agent_tasks.Handler(
 )
 
 
-def _record_failures(
-    conn: sqlite3.Connection,
-    keys: set[AttemptKey],
-    reason: str,
-    retries: int,
-) -> None:
-    now = datetime.now(UTC)
-    with store.transaction(conn):
-        for key in keys:
-            item_id, inputs = _stop_key(key)
-            automation_stops.fail(
-                conn,
-                "audience_review",
-                item_id,
-                inputs,
-                reason,
-                retries=retries,
-                now=now,
-            )
-
-
 def _model_proposals(
-    subject: Subject, rows: list[sqlite3.Row], review: Output
-) -> tuple[dict[DecisionKey, _Proposed], set[AttemptKey]]:
-    expected = {_row_key(subject, row): _key(subject, row) for row in rows}
+    items: Sequence[Item], review: Output
+) -> tuple[dict[DecisionKey, _Proposed], set[DecisionKey]]:
+    """The model's usable decisions and the items it gave none for. A decision
+    for an item outside the batch voids them all."""
+    expected = {_key(item) for item in items}
     seen: set[DecisionKey] = set()
     invalid: set[DecisionKey] = set()
     foreign = False
     for decision in review.decisions:
-        key = (
-            decision.statement_id,
-            decision.audience_id if isinstance(decision, Decision) else "",
-        )
+        key = _decision_key(decision)
         if key not in expected:
             foreign = True
         elif key in seen:
             invalid.add(key)
         seen.add(key)
-    invalid.update(set(expected) - seen)
+    invalid.update(expected - seen)
     if foreign:
         invalid.update(expected)
     proposals = {
@@ -947,45 +792,32 @@ def _model_proposals(
         for key, value in _proposals(review).items()
         if key in expected and key not in invalid
     }
-    return proposals, {expected[key] for key in invalid}
+    return proposals, invalid
 
 
 def _run_subject(
     conn: sqlite3.Connection,
     subject: Subject,
-    rows: list[sqlite3.Row],
+    waiting: list[_Waiting],
     live: tuple[Audience, ...],
     config: ai.ModelConfig,
     selected: model_settings.ModelSnapshot,
     call: Call,
     retries: int,
 ) -> int:
-    keys = {_key(subject, row) for row in rows}
+    items = [found.item for found in waiting]
     try:
         with ai.usage.attributed("audience_labelling"):
-            if subject == "grants":
-                grant_review, _ = call(_grant_task(conn, rows, live), config)
-                review: Output = grant_review
-            else:
-                statement_review, _ = call(
-                    _statement_task(conn, subject, rows, live), config
-                )
-                review = statement_review
+            review, _ = call(_task(conn, subject, waiting, live), config)
     except Exception as exc:
-        _record_failures(
-            conn,
-            keys,
-            f"The AI review failed: {exc}"[:500],
-            retries,
-        )
+        _fail(conn, subject, items, f"The AI review failed: {exc}", retries)
         logger.warning("audience %s review batch failed", subject, exc_info=True)
         return 0
 
-    proposals, failed = _model_proposals(subject, rows, review)
-    batch = _batch(subject, rows)
+    proposals, invalid = _model_proposals(items, review)
     applied = _apply(
         conn,
-        batch,
+        items,
         proposals,
         reviewer=f"model:{selected.model}",
         reviewer_name=f"model:{selected.model}",
@@ -995,9 +827,15 @@ def _run_subject(
         automation_stops.clear(
             conn,
             "audience_review",
-            [_stop_key(key)[0] for key in keys - failed],
+            [_stop(subject, item)[0] for item in items if _key(item) not in invalid],
         )
-    _record_failures(conn, failed, "The AI gave no valid decision.", retries)
+    _fail(
+        conn,
+        subject,
+        [item for item in items if _key(item) in invalid],
+        "The AI gave no valid decision.",
+        retries,
+    )
     return applied.confirmed + applied.rejected
 
 
@@ -1015,29 +853,9 @@ def review_batch(conn: sqlite3.Connection, *, call: Call = _call) -> int | None:
     live = audiences.live()
     if not live:
         return None
-    live_ids = {item.id for item in live}
-    pending = {
-        subject: [
-            row
-            for row in _pending(conn, subject)
-            if subject != "grants" or str(row["audience_id"]) in live_ids
-        ]
-        for subject in subjects
-    }
-    current_keys = {
-        _key(subject, row) for subject, rows in pending.items() for row in rows
-    }
-    with store.transaction(conn):
-        automation_stops.prune(conn, "audience_review", _stop_inputs(current_keys))
-    stopped = automation_stops.stopped(conn, "audience_review")
     batches = {
-        subject: [
-            row
-            for row in rows
-            if stopped.get(_stop_key(_key(subject, row))[0])
-            != _stop_key(_key(subject, row))[1]
-        ][: settings.batch_size]
-        for subject, rows in pending.items()
+        subject: waiting[: settings.batch_size]
+        for subject, waiting in _due(conn, subjects, live).items()
     }
     if not any(batches.values()):
         return None
@@ -1055,13 +873,13 @@ def review_batch(conn: sqlite3.Connection, *, call: Call = _call) -> int | None:
         _run_subject(
             conn,
             subject,
-            rows,
+            waiting,
             live,
             config,
             selected,
             call,
             settings.decision_retries,
         )
-        for subject, rows in batches.items()
-        if rows
+        for subject, waiting in batches.items()
+        if waiting
     )
