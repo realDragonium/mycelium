@@ -27,6 +27,7 @@ import media_samples
 from mycelium import (
     backup,
     docs_store,
+    draft_review_store,
     drafts_store,
     media_bytes,
     media_store,
@@ -1358,3 +1359,30 @@ def test_import_refuses_substrate_data_it_cannot_load_before_touching_the_target
     )
     assert {path.name: path.read_bytes() for path in dst.iterdir()} == before
     assert not list(tmp_path.glob("existing.before-restore.*"))
+
+
+def test_restore_fails_a_review_an_earlier_budget_paused(tmp_path):
+    src = tmp_path / "src"
+    src.mkdir()
+    _seed_substrate(src)
+    with closing(drafts_store.connect(src / "mycelium-drafts.db")) as conn:
+        drafts_store.migrate(conn)
+        draft_id = drafts_store.create_draft(conn, created_by="a", session_id=None)
+        run = draft_review_store.new(draft_id, "review-only", 0)
+        run.finished_at = run.started_at
+        body = run.model_dump_json().replace('"status":"running"', '"status":"paused"')
+        conn.execute(
+            "INSERT INTO draft_review_runs(id, draft_id, status, body_json) "
+            "VALUES (?, ?, 'paused', ?)",
+            (run.run_id, draft_id, body),
+        )
+        conn.execute("UPDATE drafts SET review_assessment_json = ?", (body,))
+        conn.commit()
+    archive = tmp_path / "snap.tar.gz"
+    backup.export_substrate(src, archive)
+
+    backup.import_substrate(archive, tmp_path / "dst")
+
+    with closing(drafts_store.connect(tmp_path / "dst" / "mycelium-drafts.db")) as conn:
+        assert draft_review_store.get(conn, run.run_id).status == "failed"
+        assert draft_review_store.latest(conn, draft_id).status == "failed"

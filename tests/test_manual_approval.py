@@ -55,8 +55,8 @@ def _statement_draft(*, submitted=False):
         drafts_store.add_op(
             conn,
             draft_id=draft_id,
-            kind="flag",
-            payload={"reason": "Check the invoice export."},
+            kind="retired_mutation",
+            payload={},
             created_by="drafter-1",
         )
         if submitted:
@@ -166,7 +166,7 @@ def test_manual_rejection_releases_claim_for_edit_and_retry(curator):
         drafts_store.update_op_payload(
             conn,
             draft_id,
-            1,
+            drafts_store.list_ops(conn, draft_id)[0]["id"],
             {"kind": "event", "text": "A user must log in.", "links": []},
         )
 
@@ -183,7 +183,7 @@ def test_manual_rejection_releases_claim_for_edit_and_retry(curator):
         drafts_store.update_op_payload(
             conn,
             draft_id,
-            1,
+            drafts_store.list_ops(conn, draft_id)[0]["id"],
             {"kind": "event", "text": "A user logs in.", "links": []},
         )
 

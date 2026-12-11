@@ -119,7 +119,7 @@ def seed_prompt_texts() -> None:
 # drafter-equivalence in `auth.principal_satisfies` can't stand in for one.
 
 
-@tool
+@tool(role="reader")
 def get_prompt_text(type: str, name: str) -> dict[str, Any]:
     """Fetch the current text stored under (type, name), body included.
 
@@ -133,7 +133,7 @@ def get_prompt_text(type: str, name: str) -> dict[str, Any]:
     return prompt_store.serialize(row)
 
 
-@tool
+@tool(role="reader")
 def list_prompt_texts(type: str | None = None) -> dict[str, Any]:
     """List the prompt texts currently in force, optionally narrowed to one
     `type`. Retired names are omitted.

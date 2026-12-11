@@ -327,7 +327,8 @@ settings section) that warned admins and could pause background actions,
 and a token budget for a backlog review. Both are gone. The first start of
 this version drops the saved section, logging the limit when one was set,
 and the setup checklist's budget step; restoring an older backup does the
-same. A draft review the budget had paused is resumed by the review sweep.
+same. A draft review the budget had paused counts as a failed one: retried by
+the review sweep if it is recent enough, left for the backlog review otherwise.
 Set spend limits in each provider's console instead.
 
 ## Upgrading from pre-settings versions

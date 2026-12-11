@@ -30,7 +30,7 @@ def _direction_entry(link_type: str) -> dict[str, list[str] | None] | None:
     }
 
 
-@draft_listing_tool
+@draft_listing_tool(role="reader")
 def list_link_types() -> list[dict[str, Any]]:
     """List the statement→statement link types known to the substrate.
 
@@ -100,7 +100,7 @@ def list_link_types() -> list[dict[str, Any]]:
     return rows
 
 
-@draft_listing_tool
+@draft_listing_tool(role="reader")
 def list_statement_kinds() -> list[dict[str, Any]]:
     """List the statement `kind` values known to the substrate.
 
@@ -136,7 +136,7 @@ def list_statement_kinds() -> list[dict[str, Any]]:
     ]
 
 
-@draft_listing_tool
+@draft_listing_tool(role="reader")
 def list_entity_link_types() -> list[dict[str, Any]]:
     """List entity→entity link types known to the substrate.
 
@@ -164,7 +164,7 @@ def list_entity_link_types() -> list[dict[str, Any]]:
     ]
 
 
-@draftable_tool
+@draftable_tool(role="writer")
 def upsert_statement_kind(
     kind: str, description: str, when_to_use: str | None = None
 ) -> dict[str, str]:
@@ -188,7 +188,7 @@ def upsert_statement_kind(
     return {"kind": kind}
 
 
-@draftable_tool
+@draftable_tool(role="admin")
 def delete_statement_kind(kind: str) -> dict[str, str]:
     """Remove a statement-kind glossary entry.
 
@@ -204,7 +204,7 @@ def delete_statement_kind(kind: str) -> dict[str, str]:
     return {"kind": kind}
 
 
-@draftable_tool
+@draftable_tool(role="writer")
 def upsert_link_type(link_type: str, description: str) -> dict[str, str]:
     """Create or update a statement→statement link-type glossary entry.
 
@@ -223,7 +223,7 @@ def upsert_link_type(link_type: str, description: str) -> dict[str, str]:
     return {"link_type": link_type}
 
 
-@draftable_tool
+@draftable_tool(role="admin")
 def delete_link_type(link_type: str) -> dict[str, str]:
     """Remove a statement→statement link-type glossary entry.
 
@@ -244,7 +244,7 @@ def delete_link_type(link_type: str) -> dict[str, str]:
 ALIAS_PROVENANCE = ("curator", "auto", "auto:low-confidence")
 
 
-@draftable_tool
+@draftable_tool(role="writer")
 def upsert_link_type_alias(
     link_type: str,
     alias: str,
@@ -304,7 +304,7 @@ def upsert_link_type_alias(
     }
 
 
-@draftable_tool
+@draftable_tool(role="admin")
 def delete_link_type_alias(link_type: str, alias: str) -> dict[str, Any]:
     """Delete one alternative phrasing from a canonical link type.
 
@@ -318,7 +318,7 @@ def delete_link_type_alias(link_type: str, alias: str) -> dict[str, Any]:
     return {"link_type": link_type, "alias": normalized, "deleted": deleted}
 
 
-@tool
+@tool(role="reader")
 def list_link_type_aliases(
     link_type: str | None = None,
 ) -> list[dict[str, Any]]:
@@ -340,7 +340,7 @@ def list_link_type_aliases(
     ]
 
 
-@draftable_tool
+@draftable_tool(role="writer")
 def upsert_entity_link_type(link_type: str, description: str) -> dict[str, str]:
     """Create or update an entity→entity link-type glossary entry.
 
@@ -358,7 +358,7 @@ def upsert_entity_link_type(link_type: str, description: str) -> dict[str, str]:
     return {"link_type": link_type}
 
 
-@draftable_tool
+@draftable_tool(role="admin")
 def delete_entity_link_type(link_type: str) -> dict[str, str]:
     """Remove an entity→entity link-type glossary entry.
 
@@ -425,7 +425,7 @@ VocabularyChange = Annotated[
 _vocabulary_change: TypeAdapter[VocabularyChange] = TypeAdapter(VocabularyChange)
 
 
-@tool
+@tool(role="writer")
 def edit_vocabulary(request: VocabularyChange) -> dict[str, Any] | DraftReceipt:
     """Edit the glossary as the Glossary screen does: statement kinds, link
     types, link-type aliases and entity link types.

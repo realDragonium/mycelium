@@ -1044,6 +1044,8 @@ def _restore_sections(
                 # here leaves no item without its bytes.
                 media_restore.write(conn)
             _replace_section_rows(conn, section, rows)
+            # Again, for the rewrites a migration makes to an older version's rows.
+            section.migrate(conn)
 
 
 @dataclass(frozen=True)

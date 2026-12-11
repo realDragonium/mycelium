@@ -146,39 +146,20 @@ def _call_attributed(
         return call(task, config)
 
 
-def _context(conn: sqlite3.Connection, statement_id: str) -> list[dict[str, str]]:
-    return [
-        {"name": str(row["text"]), "description": str(row["description"] or "")}
-        for row in conn.execute(
-            "SELECT n.text, e.description FROM statement_mentions m "
-            "JOIN names n ON n.id = m.name_id JOIN entities e ON e.id = n.entity_id "
-            "WHERE m.statement_id = ? ORDER BY n.text",
-            (statement_id,),
-        )
-    ]
-
-
 def prompt_for(
     conn: sqlite3.Connection, rows: list[sqlite3.Row], live: tuple[Audience, ...]
 ) -> str:
     return json.dumps(
         {
-            "audiences": [
-                {
-                    "id": item.id,
-                    "name": item.name,
-                    "scope": item.scope,
-                    "description": item.description,
-                    "includes": list(item.includes),
-                }
-                for item in live
-            ],
+            "audiences": [item.described() for item in live],
             "statements": [
                 {
                     "statement_id": str(row["id"]),
                     "kind": str(row["kind"]),
                     "text": str(row["text"]),
-                    "mentions": _context(conn, str(row["id"])),
+                    "mentions": store.audience_labels.mentioned_concepts(
+                        conn, str(row["id"])
+                    ),
                     **(
                         {"previous": previous}
                         if (previous := store.audience_labels.queued_previous(row))

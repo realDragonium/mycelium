@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 import mycelium.docgen
-from mycelium.docgen import flows, render, site
+from mycelium.docgen import flows, render, site_search
 from mycelium.docgen.schema import StoredFlow
 
 SCRIPT = Path(mycelium.docgen.__file__).parent / "site.js"
@@ -622,14 +622,12 @@ def test_a_seven_letter_word_is_corrected_by_one_edit_only():
 
 
 def test_list_items_after_an_added_full_stop_start_with_a_capital():
-    reader = site._Text()
-    reader.feed(
+    (lead,) = site_search.sections(
         "<ul><li>keeps the score</li><li>the assessment</li>"
         "<li><code>max_exports</code> is set</li><li>done.</li><li>more</li></ul>"
     )
-    reader.close()
 
-    assert " ".join("".join(reader.sections[0][2]).split()) == (
+    assert lead["text"] == (
         "keeps the score. The assessment. max_exports is set. Done. More."
     )
 
@@ -671,10 +669,7 @@ def _flow_page(href: str, prose: str) -> dict[str, object]:
         },
     )
     assert '<p class="flow-via">includes</p>' in html and "outcome:" in html
-    reader = site._Text()
-    reader.feed(html)
-    reader.close()
-    text = " ".join("".join(reader.sections[0][2]).split())
+    text = site_search.sections(html)[0]["text"]
     return _entry(href, "Exports", _section(text))
 
 

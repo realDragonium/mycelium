@@ -156,7 +156,7 @@ class InProcessSubstrate:
     def _discover(self) -> None:
         for wrapper in getattr(self._server, "TOOLS", []):
             name = getattr(wrapper, "__name__", "")
-            role = getattr(wrapper, "_mycelium_required_role", None)
+            role = wrapper._mycelium_required_role
             if role != "reader" or name in _NON_READ_READER_TOOLS:
                 continue
             self._funcs[name] = wrapper

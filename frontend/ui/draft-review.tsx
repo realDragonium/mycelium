@@ -26,7 +26,7 @@ interface AssessmentPart {
   corrections: Correction[]; contradictions: Contradiction[];
 }
 interface Assessment {
-  run_id: string; status: 'running' | 'completed' | 'failed' | 'paused'; label?: string | null; stale?: boolean;
+  run_id: string; status: 'running' | 'completed' | 'failed'; label?: string | null; stale?: boolean;
   provider?: string | null; model?: string | null; reasoning_effort?: string | null; mode?: string | null; reviewer_id?: string | null;
   application?: 'unapplied' | 'applied' | 'rejected' | 'needs_human' | 'held' | null; draft_revision?: number;
   rationale?: string | null; detail?: string | null; questions: string[]; corrections: Correction[];
@@ -50,7 +50,7 @@ interface Evidence {
   kind: 'code' | 'ui' | 'doc' | 'media' | 'other'; path?: string; lines?: string; commit?: string; url?: string;
   statement_id?: string; draft_id?: string; excerpt: string; claim: string;
 }
-interface DraftOp { seq: number; kind: string; payload: Payload; provenance: { source?: string } | null; evidence: Evidence[] }
+interface DraftOp { operation_ref: string; seq: number; kind: string; payload: Payload; evidence: Evidence[] }
 interface DraftSource { repository: string; pull_request: number; merged_commit: string; workflow_run_id: number; workflow_run_attempt: number }
 // Who approved, rejected, reopened or asked about the draft, person or agent.
 interface Decision {
@@ -76,8 +76,8 @@ const drafts = {
   reopen: (id: string, reason: string) => postJSON<unknown>(`/api/drafts/${enc(id)}/reopen`, { reason }),
   answer: (id: string, runId: string, answer: string) => postJSON<unknown>(`/api/drafts/${enc(id)}/review/answer`, { run_id: runId, answer }),
   accept: (id: string, runId: string, corrections: Correction[]) => postJSON<unknown>(`/api/drafts/${enc(id)}/review/accept`, { run_id: runId, corrections }),
-  discardOp: (id: string, seq: number) => deleteJSON<unknown>(`/api/drafts/${enc(id)}/ops/${seq}`),
-  editOp: (id: string, seq: number, payload: Payload) => patchJSON<unknown>(`/api/drafts/${enc(id)}/ops/${seq}`, { payload }),
+  discardOp: (id: string, ref: string) => deleteJSON<unknown>(`/api/drafts/${enc(id)}/ops/${enc(ref)}`),
+  editOp: (id: string, ref: string, payload: Payload) => patchJSON<unknown>(`/api/drafts/${enc(id)}/ops/${enc(ref)}`, { payload }),
   reviewSettings: () => getJSON<ReviewSettings>('/api/draft-review/settings'),
 };
 
@@ -92,7 +92,6 @@ function assessmentResult(a: AssessmentSummary): string {
   if (asksPerson(a)) return 'Question for a curator';
   if (heldForCurator(a)) return 'Corrections for a curator';
   if (a.status === 'running') return 'Running';
-  if (a.status === 'paused') return 'Paused';
   if (a.status === 'failed') return 'Failed';
   return (a.label && LABELS[a.label]) || 'Completed';
 }
@@ -160,45 +159,14 @@ function CorrectionLine({ c }: { c: Correction }) {
 }
 
 /* ============================ operations ============================ */
-type Category = 'statements' | 'entities' | 'names' | 'links' | 'flagged';
-function categoryOf(op: DraftOp): Category {
+type Category = 'statements' | 'entities' | 'names' | 'links';
+function categoryOf(op: DraftOp): Category | null {
   const k = op.kind;
-  if (k === 'flag') return 'flagged';
   if (['upsert_statement', 'upsert_statements', 'patch_statement', 'replace_text', 'merge_statements', 'delete_statement'].includes(k)) return 'statements';
   if (['upsert_entity', 'delete_entity', 'merge_entities'].includes(k)) return 'entities';
   if (['upsert_name', 'alias_suggestion', 'rename_name', 'move_name', 'delete_name'].includes(k)) return 'names';
-  return 'links';
-}
-
-// A `flag` records a fragment the retired ingest_text pipeline would not decide
-// on its own. Nothing writes flags any more, but older drafts carry them; they
-// never replay. The stage names who raised it; the sentence is what a curator
-// can act on.
-const FLAG_REASONS: Record<string, [string, string]> = {
-  unsplit: ['segmenter', 'A compound the segmenter could not cut into separate statements.'],
-  rejected: ['phrasing catalog', 'The wording was refused before the fragment was classified.'],
-  ambiguous: ['shape matching', 'More than one shape matched, so the statement kind stayed undecided.'],
-  unmatched: ['shape matching', 'No shape matched, so no statement kind could be assigned.'],
-  phrasing: ['planner', 'Classified, then refused by the phrasing catalog.'],
-  flip: ['planner', 'A link on this statement runs against a directional rule.'],
-  depends_on_rejected: ['planner', 'It builds on another fragment that was itself rejected.'],
-  cue: ['cue gate', 'The connective joining two fragments could not be typed, so both were written without a link between them.'],
-};
-
-function FlagExplanation({ op }: { op: DraftOp }) {
-  const reason = str(op.payload.reason);
-  const known = Object.prototype.hasOwnProperty.call(FLAG_REASONS, reason) ? FLAG_REASONS[reason] : null;
-  return (
-    <div className="op-flag-reason">
-      <I.warn className="ofr-i" width="15" height="15" />
-      <div>
-        <div className="mono small">{known ? known[0] : op.provenance?.source || 'pipeline'} · {reason || 'unknown'}</div>
-        <div>{known ? known[1] : 'This stage refused the fragment; see the detail below.'}</div>
-        {!!op.payload.detail && <div className="mono small pre-wrap">{str(op.payload.detail)}</div>}
-        <div className="muted small">A flag is a record, not a queued write: approving the draft replays none of them.</div>
-      </div>
-    </div>
-  );
+  if (['add_links', 'remove_links', 'add_entity_links', 'remove_entity_links'].includes(k)) return 'links';
+  return null;
 }
 
 function routeFor(id: string): Route | null {
@@ -268,8 +236,6 @@ function OpBody({ op }: { op: DraftOp }) {
       const rest = Object.fromEntries(Object.entries(p).filter(([k]) => k !== 'id' && k !== 'system'));
       return <><div className="op-name-line"><span className="arr">patch</span><Ref id={p.id} /></div><KV obj={rest} /><SystemLine payload={p} /></>;
     }
-    case 'flag':
-      return <><div className="op-stmt-text">{str(p.text) || <i className="muted">(no text on this flag)</i>}</div><FlagExplanation op={op} /></>;
     default:
       return <KV obj={p} />;
   }
@@ -298,27 +264,26 @@ function EvidenceList({ items }: { items: Evidence[] }) {
 }
 
 function OpCard({ op, editable, busy, onDiscard, onSave }: {
-  op: DraftOp; editable: boolean; busy: boolean; onDiscard: (seq: number) => void; onSave: (seq: number, payload: Payload) => Promise<boolean>;
+  op: DraftOp; editable: boolean; busy: boolean; onDiscard: () => void; onSave: (payload: Payload) => Promise<boolean>;
 }) {
   const [json, setJson] = useState<string | null>(null);
   const [parseErr, setParseErr] = useState<string | null>(null);
-  const flagged = op.kind === 'flag';
   const save = async () => {
     let parsed: unknown;
     try { parsed = JSON.parse(json || ''); } catch (e) { setParseErr(errorMessage(e)); return; }
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) { setParseErr('The payload must be a JSON object.'); return; }
-    if (await onSave(op.seq, parsed as Payload)) setJson(null);
+    if (await onSave(parsed as Payload)) setJson(null);
   };
   return (
-    <div className={`op${flagged ? ' flagged' : ''}`}>
+    <div className="op">
       <div className="op-head">
-        <span className="op-plus">{flagged ? '!' : '+'}</span>
+        <span className="op-plus">+</span>
         <span className="op-type">{op.kind}</span>
         <span className="op-seq">op {String(op.seq).padStart(2, '0')}</span>
         <span className="op-spacer" />
         {editable && json == null && <>
           <button className="btn ghost xs" disabled={busy} onClick={() => { setParseErr(null); setJson(JSON.stringify(op.payload, null, 2)); }} title="Edit this operation's payload as JSON">Edit</button>
-          <button className="op-discard" disabled={busy} title="Discard this operation" aria-label={`Discard operation ${op.seq}`} onClick={() => onDiscard(op.seq)}>✕</button>
+          <button className="op-discard" disabled={busy} title="Discard this operation" aria-label={`Discard operation ${op.seq}`} onClick={onDiscard}>✕</button>
         </>}
       </div>
       <div className="op-body">
@@ -599,8 +564,8 @@ export function DraftReview({ id }: { id: string }) {
   const ops = draft.ops;
   const active = isActive(draft);
   const pendingAliases = ops.some(op => op.kind === 'alias_suggestion' && op.payload.status === 'pending');
-  const counts: Record<'all' | Category, number> = { all: ops.length, statements: 0, entities: 0, names: 0, links: 0, flagged: 0 };
-  ops.forEach(o => { counts[categoryOf(o)]++; });
+  const counts: Record<'all' | Category, number> = { all: ops.length, statements: 0, entities: 0, names: 0, links: 0 };
+  ops.forEach(o => { const category = categoryOf(o); if (category) counts[category]++; });
   const shown = ops.filter(o => filter === 'all' || categoryOf(o) === filter);
   const canRunReview = draft.status === 'submitted' && !!settings?.can_review && settings.mode !== 'off' && !running;
   const source = draft.source;
@@ -637,8 +602,8 @@ export function DraftReview({ id }: { id: string }) {
       <div className="draft-grid">
         <div>
           <div className="filter-row" role="group" aria-label="Filter operations">
-            {(['all', 'statements', 'entities', 'names', 'links', 'flagged'] as const).map(f => (
-              <button key={f} className={`fchip${filter === f ? ' on' : ''}${f === 'flagged' ? ' flag' : ''}`} aria-pressed={filter === f} onClick={() => setFilter(f)}>
+            {(['all', 'statements', 'entities', 'names', 'links'] as const).map(f => (
+              <button key={f} className={`fchip${filter === f ? ' on' : ''}`} aria-pressed={filter === f} onClick={() => setFilter(f)}>
                 {f}<span className="fc-ct">{counts[f]}</span>
               </button>
             ))}
@@ -649,9 +614,9 @@ export function DraftReview({ id }: { id: string }) {
           {ops.length === 0 ? <EmptyState title="This draft is empty" blurb="Every operation was discarded." />
             : shown.length === 0 ? <p className="muted mono small">No operations match this filter.</p>
             : <div className="ops">{shown.map(op => (
-              <OpCard key={op.seq} op={op} busy={busy} editable={active && op.kind !== 'alias_suggestion' && op.kind !== 'flag'}
-                onDiscard={seq => void run('Discard', () => drafts.discardOp(id, seq))}
-                onSave={(seq, payload) => run('Save', () => drafts.editOp(id, seq, payload))} />
+              <OpCard key={op.seq} op={op} busy={busy} editable={active && op.kind !== 'alias_suggestion'}
+                onDiscard={() => void run('Discard', () => drafts.discardOp(id, op.operation_ref))}
+                onSave={payload => run('Save', () => drafts.editOp(id, op.operation_ref, payload))} />
             ))}</div>}
         </div>
 

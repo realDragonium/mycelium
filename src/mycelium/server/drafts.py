@@ -81,7 +81,7 @@ def open_draft(title: str | None = None) -> OpenedDraft:
     }
 
 
-@tool
+@tool(role="writer")
 def submit_draft(draft_id: str | None = None) -> dict[str, Any]:
     """Submit a draft for curator review.
 
@@ -240,7 +240,7 @@ def set_operation_evidence(
     return {"draft_id": draft_id, "operation_ref": operation_ref, "revision": revision}
 
 
-@tool
+@tool(role="reader")
 def list_my_drafts() -> list[dict[str, Any]]:
     """List drafts created by the calling principal, newest first.
 
@@ -315,7 +315,7 @@ def list_drafts(
     return out
 
 
-@tool
+@tool(role="reader")
 def get_draft(draft_id: str) -> dict[str, Any]:
     """Return a draft and its queued ops, in seq order.
 
@@ -423,7 +423,7 @@ def revise_draft_operation(
     conn = _drafts_db()
     with store.transaction(conn):
         _require_mutable_draft(draft_id)
-        revision = drafts_store.update_op_payload_by_ref(
+        revision = drafts_store.update_op_payload(
             conn,
             draft_id,
             operation_ref,
@@ -445,7 +445,7 @@ def strike_draft_operation(
     conn = _drafts_db()
     with store.transaction(conn):
         _require_mutable_draft(draft_id)
-        revision = drafts_store.remove_op_by_ref(
+        revision = drafts_store.remove_op(
             conn,
             draft_id,
             operation_ref,
@@ -456,16 +456,16 @@ def strike_draft_operation(
     return {"draft_id": draft_id, "operation_ref": operation_ref, "revision": revision}
 
 
-@tool
+@tool(role="writer")
 def discard_draft_op(
-    draft_id: str, seq: int, expected_revision: int | None = None
-) -> dict[str, Any]:
-    """Remove a queued op from an open draft by its seq number.
+    draft_id: str, operation_ref: str, expected_revision: int | None = None
+) -> DraftMutationReceipt:
+    """Remove a queued operation from an open draft.
 
-    Lets a drafter self-correct a mistake without abandoning the whole
-    draft. The op's seq stays burned — remaining ops keep their original
-    sequence numbers (no renumbering) so any external references to a
-    `(draft_id, seq)` pair stay stable.
+    Lets a drafter correct a mistake without abandoning the whole draft.
+    `operation_ref` is in the receipt of the queued write and in `get_draft`.
+    The remaining operations keep their `seq`, so `@seq:index` references
+    between them stay valid.
     """
     row = drafts_store.get_draft(_drafts_db(), draft_id)
     if row is None:
@@ -478,16 +478,11 @@ def discard_draft_op(
     _require_draft_owner(_auth.current_principal.get(), row)
     with store.transaction(_drafts_db()):
         revision = drafts_store.remove_op(
-            _drafts_db(), draft_id, seq, expected_revision=expected_revision
+            _drafts_db(), draft_id, operation_ref, expected_revision=expected_revision
         )
     if revision is None:
-        raise ValueError(f"no op with seq {seq} in draft '{draft_id}'")
-    return {
-        "draft_id": draft_id,
-        "seq": seq,
-        "removed": True,
-        "revision": revision,
-    }
+        raise ValueError(f"operation '{operation_ref}' not found in draft '{draft_id}'")
+    return {"draft_id": draft_id, "operation_ref": operation_ref, "revision": revision}
 
 
 @tool(role="drafter")

@@ -25,7 +25,7 @@ Each account has **one open draft** (per MCP session when the client keeps one);
 
 **Substrate reads:** `search_statements`, `grep_statements`, `get_statements`, `discover_facts`, `list_entities`, `search_entities`, `get_entity`, `list_link_types`, `list_entity_link_types`, `list_statement_kinds`, `list_statements`.
 
-**Draft writes (queued, never live, with `draft_id` on a writer or admin connection):** `upsert_entity`, `upsert_name`, `upsert_statements`, `add_links`, `add_entity_links`, `patch_statement`; then `set_operation_evidence`, `set_draft_review_evidence`, `attach_draft_source` (CI only) and `submit_draft`. `upsert_name` and `add_entity_links` take entity ids, and a queued `upsert_entity` returns none, so they can only target entities that already exist (see "Writing the draft"). `discard_draft_op` removes a queued operation while the draft is open; `get_draft` shows it; `withdraw_draft` discards the whole draft.
+**Draft writes (queued, never live, with `draft_id` on a writer or admin connection):** `upsert_entity`, `upsert_name`, `upsert_statements`, `add_links`, `add_entity_links`, `patch_statement`; then `set_operation_evidence`, `set_draft_review_evidence`, `attach_draft_source` (CI only) and `submit_draft`. `upsert_name` and `add_entity_links` take entity ids, and a queued `upsert_entity` returns none, so they can only target entities that already exist (see "Writing the draft"). `discard_draft_op` removes a queued operation, named by its `operation_ref`, while the draft is open; `get_draft` shows it; `withdraw_draft` discards the whole draft.
 
 **Files / shell:** read-only. Nothing is written to disk.
 
@@ -387,14 +387,14 @@ After incorporating all corrections, triaging Uncertainties, and re-syncing the 
 
 ## Writing the draft
 
-Queue the operations in dependency order, each with the `draft_id` from `open_draft`. Each call returns a receipt (`draft_id`, `seq`, `queued`, `revision`), not a substrate result; the draft replays them in `seq` order.
+Queue the operations in dependency order, each with the `draft_id` from `open_draft`. Each call returns a receipt (`draft_id`, `seq`, `operation_ref`, `queued`, `revision`), not a substrate result; the draft replays them in `seq` order.
 
 1. **Entities first** — `upsert_entity` for each new entity, so its name exists when the statements replay and their mentions resolve. Aliases (`upsert_name`) and entity links (`add_entity_links`) need entity ids: queue them only for entities that already exist. For a new entity, list its aliases and entity links in the evidence and your report, to be added once the draft is applied; never guess an id, because a missing entity fails the whole replay.
 2. **All new statements in one `upsert_statements` batch.** Queued statements have no ids until the draft is applied, so every link that touches a new statement belongs in this batch: outgoing edges in each item's `links`, edges from existing statements in `incoming_links`, and `@N` (the item's 0-based position) wherever an edge or a `when` leaf points at another new statement. Existing statements are referenced by their real `stm_` ids. When the code is an integration's (another app or platform, such as a payment platform's connector), give each statement about that platform its `system`: the batch `system="Paylark"` when all of them are, or a per-item `system` where steps alternate between the platform and our product (`mycelium-authoring` §3a). The draft has no default system; a statement without one belongs to our product.
 3. **Links between two existing statements** — `add_links`.
 4. **Entity ↔ entity links between existing entities** — `add_entity_links`.
 5. **Text updates** to existing statements — `patch_statement`.
-6. `get_draft(draft_id)` and read the queued operations back against the plan. Remove a wrong one with `discard_draft_op` and queue it again.
+6. `get_draft(draft_id)` and read the queued operations back against the plan. Remove a wrong one with `discard_draft_op(draft_id, operation_ref)` and queue it again.
 7. **Attach the evidence behind each operation**: `set_operation_evidence(draft_id, operation_ref, evidence, expected_revision)` for every operation whose claim, reuse or link is not plain from its text. Each item names where you checked (`kind`, `path` and `lines`, or a `url`), a short `excerpt` and the one-line `claim` it shows. The reviewer uses it to decide which of two similar live statements a change is about, whether it replaces a live claim or adds to it, and whether a link's type and direction hold; it strikes a link that has neither evidence nor plain support in the texts.
 8. **Give the reviewer the context**: `set_draft_review_evidence(draft_id, evidence, expected_revision=<the draft's current revision>)`. The reviewer trusts you on what the product does and never sees the code, so this is where the rest goes: the Context, why each `exists`/`near` discover match was kept or reused, and the remaining Uncertainties. Plain text, at most 30,000 characters.
 9. **In CI, attach the provenance**: `attach_draft_source(draft_id, source, expected_revision)` with the repository, pull request number, merge commit and workflow run id and attempt. The reviewer checks that the draft stays within that change, and the UI links the pull request. A source belongs to one draft.
@@ -423,7 +423,7 @@ changed after the draft was created wins over it. It never sees the code; your
 evidence is all it has on that.
 
 Follow it with `get_draft(draft_id)` and read `review_assessment`: `status`
-(`running`, `completed`, `failed`, `paused`), `stale`, `label` (`good`,
+(`running`, `completed`, `failed`), `stale`, `label` (`good`,
 `changes_suggested`, `reject`, `needs_context`), `rationale`, `questions`,
 `corrections`, `contradictions`, `application` and `detail`. A review takes a
 minute or two; poll sparingly.
@@ -446,9 +446,6 @@ minute or two; poll sparingly.
   is off) — the draft waits for a curator; report the assessment.
 - `status: failed` — failed attempts are retried by a sweep for about two and
   a half hours; a curator can start one at once with **Run again**.
-- `status: paused` — an earlier version's monthly AI budget stopped the
-  review. It is not a failure: the sweep resumes it; tell the operator if it
-  stays paused.
 - No assessment — review is off, or on without a model or reviewer account
   configured. The draft waits for a curator; tell the operator which, if you
   can tell.

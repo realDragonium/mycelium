@@ -8,8 +8,8 @@ Covers the contract:
   - Submit + approve replays ops against the substrate as the curator.
   - Reject leaves substrate untouched.
   - Failed replay halts cleanly.
-  - discard_draft_op (MCP) and DELETE /api/drafts/<id>/ops/<seq> drop
-    queued ops.
+  - discard_draft_op (MCP) and DELETE /api/drafts/<id>/ops/<operation_ref>
+    drop queued ops.
   - An op carries optional provenance, and replay resolves cross-op
     `@<seq>:<index>` statement references without touching an
     `upsert_statements` payload's own bare `@N` siblings.
@@ -138,6 +138,12 @@ def test_legacy_drafts_migrate_with_zero_revision_and_no_source():
     assert saved["source"] is None
 
 
+def _ref(conn, draft_id, seq=1) -> str:
+    return conn.execute(
+        "SELECT id FROM draft_ops WHERE draft_id = ? AND seq = ?", (draft_id, seq)
+    ).fetchone()["id"]
+
+
 def _pr_source(*, attempt: int = 1, commit: str = "abc123"):
     return {
         "repository": "dragonium/mycelium",
@@ -203,7 +209,7 @@ def test_every_reviewable_mutation_advances_revision_and_stale_is_atomic(
     with client:
         conn = server._drafts_db()
         draft_id = drafts_store.create_draft(conn, created_by="author", session_id=None)
-        seq = drafts_store.add_op(
+        drafts_store.add_op(
             conn,
             draft_id=draft_id,
             kind="upsert_entity",
@@ -211,19 +217,20 @@ def test_every_reviewable_mutation_advances_revision_and_stale_is_atomic(
             created_by="author",
         )
         op = drafts_store.serialize_op(drafts_store.list_ops(conn, draft_id)[0])
-        assert op["operation_ref"] == op["id"]
+        ref = op["operation_ref"]
+        assert ref == op["id"]
         assert drafts_store.get_draft(conn, draft_id)["revision"] == 1
 
         revision = drafts_store.update_op_payload(
             conn,
             draft_id,
-            seq,
+            ref,
             {"name": "After"},
             expected_revision=1,
         )
         assert revision == 2
         with pytest.raises(drafts_store.StaleDraftRevisionError):
-            drafts_store.remove_op(conn, draft_id, seq, expected_revision=1)
+            drafts_store.remove_op(conn, draft_id, ref, expected_revision=1)
         assert len(drafts_store.list_ops(conn, draft_id)) == 1
         assert drafts_store.get_draft(conn, draft_id)["revision"] == 2
 
@@ -245,7 +252,7 @@ def test_every_reviewable_mutation_advances_revision_and_stale_is_atomic(
             )
             == 4
         )
-        assert drafts_store.remove_op(conn, draft_id, seq) == 5
+        assert drafts_store.remove_op(conn, draft_id, ref) == 5
         next_seq = drafts_store.add_op(
             conn,
             draft_id=draft_id,
@@ -259,15 +266,13 @@ def test_every_reviewable_mutation_advances_revision_and_stale_is_atomic(
         assert next_seq == 1
         assert replacement["operation_ref"] != op["operation_ref"]
         assert drafts_store.get_draft(conn, draft_id)["revision"] == 6
-        assert (
-            drafts_store.remove_op_by_ref(conn, draft_id, op["operation_ref"]) is None
-        )
+        assert drafts_store.remove_op(conn, draft_id, ref) is None
         assert drafts_store.list_ops(conn, draft_id)[0]["id"] == replacement["id"]
         with pytest.raises(drafts_store.StaleDraftRevisionError):
-            drafts_store.update_op_payload_by_ref(
+            drafts_store.update_op_payload(
                 conn,
                 draft_id,
-                op["operation_ref"],
+                ref,
                 {"name": "Stale"},
                 expected_revision=5,
             )
@@ -287,17 +292,18 @@ def test_revision_compare_and_swap_rejects_another_connection(tmp_path):
         created_by="author",
     )
     first.commit()
+    ref = _ref(first, draft_id)
 
     assert (
         drafts_store.update_op_payload(
-            second, draft_id, 1, {"name": "Winner"}, expected_revision=1
+            second, draft_id, ref, {"name": "Winner"}, expected_revision=1
         )
         == 2
     )
     second.commit()
     with pytest.raises(drafts_store.StaleDraftRevisionError):
         drafts_store.update_op_payload(
-            first, draft_id, 1, {"name": "Stale"}, expected_revision=1
+            first, draft_id, ref, {"name": "Stale"}, expected_revision=1
         )
     first.rollback()
 
@@ -325,7 +331,7 @@ def test_draft_detail_uses_one_revision_and_operation_snapshot(tmp_path, monkeyp
     def mutate_between_reads(conn, selected_draft_id):
         assert (
             drafts_store.update_op_payload(
-                writer, draft_id, 1, {"name": "Revision two"}
+                writer, draft_id, _ref(writer, draft_id), {"name": "Revision two"}
             )
             == 2
         )
@@ -357,7 +363,9 @@ def test_terminal_transition_prevents_store_mutation(tmp_path):
     decider.commit()
 
     assert (
-        drafts_store.update_op_payload(editor, draft_id, 1, {"name": "Too late"})
+        drafts_store.update_op_payload(
+            editor, draft_id, _ref(editor, draft_id), {"name": "Too late"}
+        )
         is None
     )
     editor.rollback()
@@ -427,18 +435,19 @@ def test_http_edit_and_removal_return_revision_and_reject_stale(tmp_path, monkey
             created_by="author",
         )
         server._drafts_db().commit()
+        ref = _ref(server._drafts_db(), draft_id)
         edited = client.patch(
-            f"/api/drafts/{draft_id}/ops/1",
+            f"/api/drafts/{draft_id}/ops/{ref}",
             json={"payload": {"name": "After"}, "expected_revision": 1},
         )
         assert edited.status_code == 200
         assert edited.json()["revision"] == 2
 
-        stale = client.delete(f"/api/drafts/{draft_id}/ops/1?expected_revision=1")
+        stale = client.delete(f"/api/drafts/{draft_id}/ops/{ref}?expected_revision=1")
         assert stale.status_code == 409
         assert len(drafts_store.list_ops(server._drafts_db(), draft_id)) == 1
 
-        removed = client.delete(f"/api/drafts/{draft_id}/ops/1")
+        removed = client.delete(f"/api/drafts/{draft_id}/ops/{ref}")
         assert removed.status_code == 200
         assert removed.json()["revision"] == 3
 
@@ -530,7 +539,9 @@ def test_direct_draft_queue_and_edit_reject_mixed_add_links(tmp_path, monkeypatc
             created_by="tester",
         )
         with pytest.raises(ValueError, match="statement-to-statement"):
-            drafts_store.update_op_payload(conn, draft_id, seq, payload)
+            drafts_store.update_op_payload(
+                conn, draft_id, _ref(conn, draft_id, seq), payload
+            )
         saved = drafts_store.serialize_op(drafts_store.list_ops(conn, draft_id)[0])
         assert saved["payload"]["links"][0]["from_id"] == "stm_one"
         assert drafts_store.get_draft(conn, draft_id)["revision"] == 1
@@ -614,11 +625,11 @@ def test_submit_then_approve_replays_to_substrate(tmp_path, monkeypatch):
             _restore(tokens)
         draft_id = r["draft_id"]
         with store.transaction(server._drafts_db()):
-            flag_seq = drafts_store.add_op(
+            retired_seq = drafts_store.add_op(
                 server._drafts_db(),
                 draft_id=draft_id,
-                kind="flag",
-                payload={"reason": "unmatched"},
+                kind="retired_mutation",
+                payload={},
                 created_by="d1",
             )
 
@@ -632,9 +643,9 @@ def test_submit_then_approve_replays_to_substrate(tmp_path, monkeypatch):
         assert body["applied"] == 2
         assert body["skipped"] == 1
         assert body["results"][-1] == {
-            "seq": flag_seq,
-            "kind": "flag",
-            "skipped": "flag",
+            "seq": retired_seq,
+            "kind": "retired_mutation",
+            "skipped": "obsolete_tool",
         }
 
         # Both entities now exist in the substrate.
@@ -682,8 +693,7 @@ def test_discard_draft_op_drops_a_queued_op(tmp_path, monkeypatch):
             _restore(tokens)
         draft_id = r2["draft_id"]
 
-        # Drop the second op.
-        server.discard_draft_op(draft_id=draft_id, seq=2)
+        server.discard_draft_op(draft_id, r2["operation_ref"])
         ops = (
             server._drafts_db()
             .execute(
@@ -755,7 +765,7 @@ def test_approve_refuses_the_whole_draft_when_a_statement_is_rejected(
         assert drafts_store.status_for(row) == "open"
         assert store.get_knowledge_gap(server._db(), gap_id)["resolved_at"] is None
 
-        server.discard_draft_op(draft_id=draft_id, seq=2)
+        server.discard_draft_op(draft_id, _ref(server._drafts_db(), draft_id, 2))
         assert client.post(f"/api/drafts/{draft_id}/approve").status_code == 200
         gap = store.get_knowledge_gap(server._db(), gap_id)
         assert gap["resolved_at"] is not None
@@ -1188,7 +1198,7 @@ def test_a_drafter_cannot_change_another_users_draft(tmp_path, monkeypatch):
             with pytest.raises(auth.RoleRequired):
                 server.upsert_entity(name="Injected", description="", draft_id=victim)
             with pytest.raises(auth.RoleRequired):
-                server.discard_draft_op(draft_id=victim, seq=1)
+                server.discard_draft_op(victim, _ref(server._drafts_db(), victim))
             with pytest.raises(auth.RoleRequired):
                 server.submit_draft(draft_id=victim)
         finally:

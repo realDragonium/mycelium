@@ -272,8 +272,8 @@ ROUTES: dict[tuple[str, str], Parity] = {
     ("GET", "/api/me/draft"): Tool("list_my_drafts"),
     # A curator edits a submitted draft's operations through the corrections
     # of `review_draft`; the creator discards from an open one.
-    ("PATCH", "/api/drafts/{draft_id}/ops/{seq}"): Tool("review_draft"),
-    ("DELETE", "/api/drafts/{draft_id}/ops/{seq}"): Tool("review_draft"),
+    ("PATCH", "/api/drafts/{draft_id}/ops/{operation_ref}"): Tool("review_draft"),
+    ("DELETE", "/api/drafts/{draft_id}/ops/{operation_ref}"): Tool("review_draft"),
     ("POST", "/api/drafts/{draft_id}/submit"): Tool("submit_draft"),
     ("POST", "/api/drafts/{draft_id}/approve"): Tool("review_draft"),
     ("POST", "/api/drafts/{draft_id}/reject"): Tool("review_draft"),
