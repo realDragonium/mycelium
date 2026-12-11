@@ -282,8 +282,8 @@ def client(tmp_path, monkeypatch):
         with _app(tmp_path, monkeypatch) as client:
             yield client
     finally:
-        documentation_planning.wait_all()
-        doc_runs.wait_all()
+        documentation_planning.runs.wait_all()
+        doc_runs.runs.wait_all()
         doc_runs.RUNNER = None
 
 
@@ -304,7 +304,7 @@ def _plan(client, monkeypatch, *items: ProposedItem) -> dict:
     monkeypatch.setattr(documentation_planning, "_call", call)
     started = client.post("/api/documentation/plans/public")
     assert started.status_code == 200, started.text
-    documentation_planning.wait_all()
+    documentation_planning.runs.wait_all()
     return client.get("/api/documentation/plans/public").json()
 
 
@@ -340,7 +340,7 @@ def test_a_plan_is_reviewed_into_runs_and_a_dismissal_sticks(client, monkeypatch
         "/api/documentation/plan-items/approve", json={"item_ids": [first["id"]]}
     ).json()
     assert approved[0]["run"]["anchor_entity_id"] == exports
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
     assert client.post(f"/api/documentation/plan-items/{second['id']}/dismiss").json()
 
     plan = client.get("/api/documentation/plans/public").json()
@@ -420,7 +420,7 @@ def test_a_batch_beyond_the_run_limit_queues_in_order(client, monkeypatch):
         ("queued", 2),
     ]
     release.set()
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
     finished = client.get("/api/documentation/plans/public").json()["items"]
     assert all(item["run"]["status"] not in ("queued", "running") for item in finished)
 
@@ -455,7 +455,7 @@ def test_an_approved_item_that_wrote_nothing_is_retried_from_the_plan(
     client.post(
         "/api/documentation/plan-items/approve", json={"item_ids": [item["id"]]}
     )
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
     refused = client.get("/api/documentation/plans/public").json()["items"][0]["run"]
     assert refused["status"] == "nothing_written"
     assert refused["review_notes"] is True
@@ -468,7 +468,7 @@ def test_an_approved_item_that_wrote_nothing_is_retried_from_the_plan(
     assert retry.json()["review_notes"] == [
         {"check": "conformance", "where": "Steps", "problem": "no steps"}
     ]
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
 
     followed = client.get("/api/documentation/plans/public").json()["items"][0]["run"]
     assert followed["id"] == retry.json()["id"] != refused["id"]
@@ -589,8 +589,8 @@ def test_an_ai_reviewer_approves_and_dismisses_with_reasons(client, monkeypatch)
 
     monkeypatch.setattr(documentation_plan_review, "_call", review)
     documentation_plan_review.sweep(documentation_profiles.capture())
-    documentation_plan_review.wait_all()
-    doc_runs.wait_all()
+    documentation_plan_review.runs.wait_all()
+    doc_runs.runs.wait_all()
 
     assert "admins can export invoices" in prompts[0]
     items = client.get("/api/documentation/plans/public").json()["items"]
@@ -605,7 +605,7 @@ def test_an_ai_reviewer_approves_and_dismisses_with_reasons(client, monkeypatch)
     ]
     # Decided items are not reviewed again.
     documentation_plan_review.sweep(documentation_profiles.capture())
-    documentation_plan_review.wait_all()
+    documentation_plan_review.runs.wait_all()
     assert len(prompts) == 1
 
 
@@ -629,7 +629,7 @@ def test_a_failed_review_leaves_the_items_for_a_person(client, monkeypatch):
     monkeypatch.setattr(documentation_plan_review, "_call", review)
     for _ in range(2):
         documentation_plan_review.sweep(documentation_profiles.capture())
-        documentation_plan_review.wait_all()
+        documentation_plan_review.runs.wait_all()
 
     items = client.get("/api/documentation/plans/public").json()["items"]
     assert [(item["state"], item["review"]["decision"]) for item in items] == [
@@ -719,7 +719,7 @@ def test_an_agent_reviews_the_plan_it_made_over_the_task_queue(client):
         )
     finally:
         auth.current_principal.reset(planner)
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
 
     assert done.status == "accepted", done.message
     items = client.get("/api/documentation/plans/public").json()["items"]
@@ -767,7 +767,7 @@ def test_a_failed_review_is_retried_then_given_up_while_ai_recovers(
     monkeypatch.setattr(documentation_plan_review, "_call", review)
     for _ in range(4):
         documentation_plan_review.sweep(documentation_profiles.capture())
-        documentation_plan_review.wait_all()
+        documentation_plan_review.runs.wait_all()
 
     # Two retry attempts by default, then the items wait for a person.
     assert len(calls) == 3
@@ -785,8 +785,8 @@ def _sweep_plans() -> None:
     documentation_planning.plan_automatically(
         server._drafts_db(), server._db(), documentation_profiles.capture()
     )
-    documentation_planning.wait_all()
-    doc_runs.wait_all()
+    documentation_planning.runs.wait_all()
+    doc_runs.runs.wait_all()
 
 
 def test_a_failed_automatic_plan_is_retried_within_the_attempts(client, monkeypatch):
@@ -932,14 +932,14 @@ def test_an_item_the_ai_reviewer_dismissed_is_not_proposed_again_by_automatic_pl
     monkeypatch.setattr(documentation_plan_review, "_call", dismiss)
     _sweep_plans()
     documentation_plan_review.sweep(documentation_profiles.capture())
-    documentation_plan_review.wait_all()
+    documentation_plan_review.runs.wait_all()
     with store.transaction(server._db()):
         store.create_statement(
             server._db(), "capability", "workspace exports include invoice totals"
         )
     _sweep_plans()
     documentation_plan_review.sweep(documentation_profiles.capture())
-    documentation_plan_review.wait_all()
+    documentation_plan_review.runs.wait_all()
     for _ in range(3):
         _sweep_plans()
 
@@ -993,7 +993,7 @@ def test_an_item_whose_run_gave_up_is_not_proposed_again_until_a_person_retries(
     )
     assert retried.status_code == 200, retried.text
     assert documentation_planning.given_up(server._drafts_db(), "public") == {}
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
 
 
 def test_a_given_up_item_stays_visible_after_a_newer_automatic_plan(
@@ -1068,7 +1068,7 @@ def test_a_large_backlog_is_planned_over_several_calls(client, monkeypatch):
 
     monkeypatch.setattr(documentation_planning, "_call", call)
     client.post("/api/documentation/plans/public")
-    documentation_planning.wait_all()
+    documentation_planning.runs.wait_all()
 
     # The third call is not made: every statement was offered.
     assert len(prompts) == 2
