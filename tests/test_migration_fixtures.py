@@ -23,7 +23,9 @@ shape the next migration starts from is always on hand.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import shutil
 import sqlite3
 from collections import Counter
 from contextlib import closing
@@ -63,6 +65,8 @@ def _load(fixture: Path, data_dir: Path) -> None:
     for dump in fixture.glob("*.sql"):
         with closing(sqlite3.connect(data_dir / f"{dump.stem}.db")) as conn:
             conn.executescript(dump.read_text(encoding="utf-8"))
+    if (fixture / "media").is_dir():
+        shutil.copytree(fixture / "media", data_dir / "media")
 
 
 def _start(data_dir: Path) -> None:
@@ -247,12 +251,11 @@ def _assert_rows_kept(before: dict[str, dict[str, list[dict]]], data_dir: Path) 
 def _assert_media_bytes_kept(
     before: dict[str, dict[str, list[dict]]], data_dir: Path
 ) -> None:
-    """Bytes a build kept in the media database are in the byte store."""
-    tables = before.get("mycelium-media.db", {})
-    hashes = {row["id"]: row["sha256"] for row in tables.get("media_items", [])}
-    for row in tables.get("media_blobs", []):
-        stored = data_dir / "media" / row["media_id"] / hashes[row["media_id"]]
-        assert stored.read_bytes() == row["data"]
+    """Every media item's bytes are in the byte store, wherever the captured
+    build kept them."""
+    for row in before.get("mycelium-media.db", {}).get("media_items", []):
+        stored = data_dir / "media" / row["id"] / row["sha256"]
+        assert hashlib.sha256(stored.read_bytes()).hexdigest() == row["sha256"]
 
 
 def _assert_serves(statements: list[dict]) -> None:
