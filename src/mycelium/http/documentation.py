@@ -21,6 +21,7 @@ from .. import (
     docs_store,
     document_maintenance,
     documentation_planning,
+    media,
     server,
 )
 from ..docgen import publication, site
@@ -111,6 +112,7 @@ def _document_preview(document: dict[str, object]) -> dict[str, object]:
             body,
             links=_link_targets(document),
             flows={flow.name: flow for flow in flows},
+            recordings=media.recordings(body),
         ),
     }
 

@@ -423,6 +423,15 @@ def test_an_image_address_can_be_given_by_media_id():
     ) == ('<p><img src="../media/a b.png" alt="Dialog" loading="lazy"> Gone</p>\n')
 
 
+def test_a_recording_is_a_player_labelled_by_its_alt_text():
+    body = "![Exporting invoices](media:med_000000000001)\n"
+    assert render_markdown(body, recordings={"med_000000000001"}) == (
+        '<p><video src="/api/media/med_000000000001/content" '
+        'aria-label="Exporting invoices" controls preload="metadata">'
+        "Exporting invoices</video></p>\n"
+    )
+
+
 def test_a_frame_renders_the_lead_apart_from_the_sections():
     lead, sections = render_frame(BODY, links={"Invoice": LinkTarget(href="i.html")})
     assert (

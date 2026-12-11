@@ -2,7 +2,8 @@
 
 Images a document places as `media:<id>` are committed beside the Markdown, in
 `<file stem>-media/<id>-v<version>.<ext>`, and the body links them by that
-relative path. The version is in the name, so a replaced image changes the
+relative path. A recording is linked as a plain link: an image link to a
+video shows as broken wherever the Markdown is rendered. The version is in the name, so a replaced image changes the
 body and therefore its blob. Reading the file back turns those links into
 `media:` references again, so a revision starts from the text it wrote.
 """
@@ -25,6 +26,7 @@ from urllib.parse import quote, urlsplit
 import httpx
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from .. import media_formats
 from .destinations import (
     Delivery,
     DeliveryDocument,
@@ -54,6 +56,10 @@ JsonValue: TypeAlias = (
 JsonObject: TypeAlias = dict[str, JsonValue]
 JsonList: TypeAlias = list[JsonValue]
 _MEDIA_LINK_RE = re.compile(r"\]\(media:(med_[0-9a-f]{12})\)")
+# The `!` of an image whose target is a media reference.
+_MEDIA_IMAGE_MARK_RE = re.compile(
+    r"!(?=\[(?:[^\]\n]|\n(?!\n)|\](?!\())*\]\(media:(med_[0-9a-f]{12})\))"
+)
 
 
 class _Response(BaseModel):
@@ -255,11 +261,17 @@ def _with_media_files(
     if not document.media:
         return document, []
     names = {item.id: _media_name(path, item) for item in document.media}
+    recordings = {
+        item.id for item in document.media if item.extension in media_formats.VIDEO
+    }
+    body = _MEDIA_IMAGE_MARK_RE.sub(
+        lambda match: "" if match.group(1) in recordings else "!", document.body
+    )
     body = _MEDIA_LINK_RE.sub(
         lambda match: (
             f"]({names[match.group(1)]})" if match.group(1) in names else match.group(0)
         ),
-        document.body,
+        body,
     )
     folder = PurePosixPath(path).parent
     files = [(str(folder / names[item.id]), item) for item in document.media]

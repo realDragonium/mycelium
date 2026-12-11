@@ -697,6 +697,11 @@ def _render_body(substrate: sqlite3.Connection, export: _Export, page: _Page) ->
             str(item["id"]): f"{root}{MEDIA_DIRECTORY}/{_media_name(item)}"
             for item, _data in page.media
         },
+        recordings={
+            str(item["id"])
+            for item, _data in page.media
+            if media.is_recording(str(item["content_type"]))
+        },
         concept_names=[name for item in candidates for name in item.names]
         + list(written),
     )
