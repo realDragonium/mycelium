@@ -26,7 +26,7 @@ import os
 import sys
 from pathlib import Path
 
-from mycelium import phrasing, store
+from mycelium import databases, phrasing, store
 
 # Sort order for the `category` column. Cheaper / more mechanical fixes
 # come first so a reviewer working top-to-bottom hits the easy wins
@@ -112,6 +112,7 @@ def main() -> int:
         print(f"database not found: {db_path}", file=sys.stderr)
         return 1
 
+    databases.require_openable(args.data_dir)
     conn = store.connect(db_path)
     total, rows = _audit(conn)
     args.out.parent.mkdir(parents=True, exist_ok=True)

@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from .. import automation_stops, embed, store, vector
+from .. import automation_stops, databases, embed, store, vector
 from .runtime import _db, _idx, _idx_path, _name_idx, _name_idx_path
 
 logger = logging.getLogger(__name__)
@@ -556,6 +556,7 @@ def snapshot_indexes(data_dir: Path, out_dir: Path) -> None:
     database = data_dir / "mycelium.db"
     if not database.exists():
         raise SnapshotRefused(f"no database at {database}")
+    databases.require_openable(data_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     with (
         _flock(data_dir),

@@ -5,6 +5,9 @@
 silent on its own: the engine recreates that database empty and serves on, so
 `check_restore` looks for the one shape a fresh install never has — a
 substrate holding knowledge beside a missing peer.
+
+`require_openable` is the admission every entry that opens an instance passes
+first. It only reads, so a refused data directory is left as it was found.
 """
 
 from __future__ import annotations
@@ -13,6 +16,8 @@ import logging
 import sqlite3
 from contextlib import closing
 from pathlib import Path
+
+from . import migrations
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +38,40 @@ FILES: dict[str, int] = {
     "mycelium-prompts.db": 7,
     "mycelium-media.db": 25,
 }
+
+
+class SubstrateMissing(RuntimeError):
+    """Other databases of an instance are present without its substrate."""
+
+
+def require_openable(data_dir: Path) -> None:
+    """Refuse a data directory this build must not open: a substrate below
+    the upgrade floor or from a newer build, or other databases left without
+    their substrate, which is a partial restore and not a new instance."""
+    substrate = data_dir / SUBSTRATE
+    if substrate.exists():
+        with closing(read_only(substrate)) as conn:
+            created = migrations.require_supported(conn)
+        if created:
+            return
+    orphans = [
+        name for name in FILES if name != SUBSTRATE and _present(data_dir / name)
+    ]
+    if orphans:
+        raise SubstrateMissing(
+            f"{data_dir} holds {', '.join(orphans)} but no {SUBSTRATE} with "
+            "content. That is a data directory restored without its substrate, "
+            "not a new instance, and starting on it would create an empty "
+            f"knowledge base beside the old data. Restore {SUBSTRATE} with the "
+            "files `mycelium databases` lists, or move these files away to "
+            "start a new instance. Nothing was changed."
+        )
+
+
+def read_only(path: Path) -> sqlite3.Connection:
+    """A connection that cannot change the database, not even its journal
+    mode, for checks that must leave a refused instance as it was found."""
+    return sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
 
 
 def partial_restore(data_dir: Path) -> tuple[str, ...]:

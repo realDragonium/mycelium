@@ -18,6 +18,7 @@ import json
 import os
 import sqlite3
 from collections import deque
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TypedDict
@@ -415,6 +416,10 @@ def main(argv: list[str] | None = None) -> None:
     if not args.db.exists():
         raise SystemExit(f"DB not found: {args.db}")
 
+    from . import databases, migrations
+
+    with closing(databases.read_only(args.db)) as conn:
+        migrations.require_supported(conn)
     print(f"loading graph from {args.db} …")
     entities, edges = load_graph(args.db)
     n = len(entities)

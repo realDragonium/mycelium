@@ -63,6 +63,10 @@ The system SHALL, when background startup fails, log one `MYCELIUM_ERROR` line w
 - **WHEN** startup fails because the substrate's schema version is newer than the build's
 - **THEN** a `MYCELIUM_ERROR where=startup` line is logged and `mycelium-http` exits with status 1
 
+#### Scenario: Instance below the upgrade floor
+- **WHEN** startup refuses a substrate older than the upgrade floor (see the `storage-and-backup` capability)
+- **THEN** the startup page and `/api/server-info` show the refusal, which names v0.8.4 as the release to start once first, and `mycelium-http` exits with status 1
+
 ### Requirement: Contradictory configuration refuses to start
 The system MUST refuse to start, before listening, when the email domain policy is contradictory (see the `access-control` capability); a start refused by configuration SHALL log one `MYCELIUM_ERROR` line with `where=startup` and exit with status 1.
 

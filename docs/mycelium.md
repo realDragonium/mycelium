@@ -10,8 +10,7 @@ generated from `src/mycelium/server/` and are authoritative.
 The substrate stores three record kinds (entities, names and statements) and
 two link kinds (statement to statement, and entity to entity). Names connect
 entities to statement text through derived mentions. There are no
-entity-to-statement links; schema 14 removed them (see
-[the migration notes](ENTITY_STATEMENT_MIGRATION.md)).
+entity-to-statement links.
 
 An **entity** is a long-lived domain referent: an opaque id, a description and
 a preferred name. It has no name field of its own; its identity as text lives
@@ -72,9 +71,7 @@ statements that mention both entities.
 
 Claims *about* a statement or entity (permissions, invariants, defaults,
 calculations) are statements of the appropriate kind, linked to what they
-govern. The earlier annotation records were removed; upgrading an older
-database turns them into `rule` statements its annotated statements are
-`governed-by`, and archive import skips their records.
+govern.
 
 ## Vocabularies
 

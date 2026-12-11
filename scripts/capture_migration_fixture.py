@@ -1,23 +1,16 @@
 """Freeze a populated instance of this build as a migration fixture.
 
 Writes `tests/migration_fixtures/v<NN>-<label>/`: one `<database>.sql` dump
-per instance database, `export.tar.gz` made by this build's own `export`,
-and `fixture.json`. `tests/test_migration_fixtures.py` starts the current
+per instance database, the media byte store as `media/`, `export.tar.gz` made
+by this build's own `export`, and `fixture.json`. `tests/test_migration_fixtures.py` starts the current
 build on every fixture and imports every archive into a fresh instance, so
-each schema shape and archive format this repository has shipped is proven
-to carry forward.
+each schema shape and archive format shipped since the upgrade floor is
+proven to carry forward.
 
 Run it whenever that test reports the newest fixture is behind the schema —
 in the change that alters the schema, after the migration is written:
 
     uv run python scripts/capture_migration_fixture.py
-
-To capture an older build, put its source first on the path; the scenario
-detects which tables and tools that build has:
-
-    git archive <commit> src | tar -x -C /tmp/old
-    PYTHONPATH=/tmp/old/src uv run python scripts/capture_migration_fixture.py \\
-        --label <commit>
 """
 
 from __future__ import annotations
@@ -25,6 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -75,6 +69,8 @@ def main() -> None:
             (out / f"{db.stem}.sql").write_text(
                 f"PRAGMA user_version = {user_version};\n{dump}\n", encoding="utf-8"
             )
+        if (data_dir / "media").is_dir():
+            shutil.copytree(data_dir / "media", out / "media")
     (out / "fixture.json").write_text(
         json.dumps(
             {
