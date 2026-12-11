@@ -31,7 +31,7 @@ from typing import Any
 
 import httpx
 
-from .. import ai, ai_prompts, link_rules, store, tracing, when_expression
+from .. import ai, ai_prompts, link_rules, tracing, when_expression
 from ..agentloop import (
     append_tool_error as _append_tool_error,
 )
@@ -142,8 +142,8 @@ def ingest_task(
     task = Task(
         text=guarded,
         system_prompt=prompts.build_system_prompt(instructions.text),
-        first_message=lambda vocab: prompts.initial_user_message(
-            guarded, vocab, system=_system_name(system)
+        first_message=lambda vocab, substrate: prompts.initial_user_message(
+            guarded, vocab, system=_system_name(substrate, system)
         ),
         title=_draft_title(guarded),
         notes=tuple(n for n in (instructions.note, input_note) if n),
@@ -152,12 +152,11 @@ def ingest_task(
     return task, instructions
 
 
-def _system_name(system: str | None) -> str | None:
+def _system_name(substrate: SubstrateReader, system: str | None) -> str | None:
     if system is None:
         return None
-    return store.entity_names(store.substrate_connection(), [system]).get(
-        system, system
-    )
+    names = substrate.call("get_entity", {"id": system}).get("names")
+    return names[0]["text"] if names else system
 
 
 def run(
@@ -202,8 +201,8 @@ class Task:
     #: The text the run works from; alias evidence without a statement quotes it.
     text: str
     system_prompt: str
-    #: The opening message, given the live vocabulary.
-    first_message: Callable[[dict[str, Any]], str]
+    #: The opening message, given the live vocabulary and the substrate reader.
+    first_message: Callable[[dict[str, Any], SubstrateReader], str]
     title: str
     notes: tuple[str, ...] = ()
     #: Narrows one op to what this task may propose: the op, possibly with
@@ -286,7 +285,7 @@ def _open(
     vocab = _fetch_vocab(substrate, trace)
 
     messages: list[dict[str, Any]] = [
-        {"role": "user", "content": task.first_message(vocab)}
+        {"role": "user", "content": task.first_message(vocab, substrate)}
     ]
 
     reads_after_vocab: list[str] = []  # successful read names, for the floor
