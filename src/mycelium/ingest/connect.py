@@ -18,6 +18,8 @@ from collections.abc import Callable, Mapping, Sequence, Set
 from dataclasses import dataclass, replace
 from typing import Any, Final
 
+from pydantic import JsonValue
+
 from .. import (
     ai_prompts,
     link_rules,
@@ -33,6 +35,7 @@ from .directions import Statement
 from .draft import DraftEmitter
 from .loop import Task, run
 from .schema import IngestResult
+from .tools import EmittedOp, LedgerRow
 
 ACTION: Final = "connect"
 
@@ -175,14 +178,11 @@ def first_message(targets: Sequence[Target], vocab: dict[str, Any]) -> str:
     )
 
 
-Op = dict[str, Any]
-
-
 def screen(
     targets: Sequence[Target], known_name: Callable[[str], bool]
 ) -> Callable[
-    [Op, Mapping[str, Statement], Sequence[Mapping[str, Any]]],
-    tuple[Op | None, list[str]],
+    [EmittedOp, Mapping[str, Statement], Sequence[LedgerRow]],
+    tuple[EmittedOp | None, list[str]],
 ]:
     """What the pass may propose for `targets`; see the module docstring.
 
@@ -192,20 +192,18 @@ def screen(
     texts = {t.id: t.text for t in targets}
 
     def check(
-        op: Op, existing: Mapping[str, Statement], ledger: Sequence[Mapping[str, Any]]
-    ) -> tuple[Op | None, list[str]]:
-        kind = op.get("op")
-        payload = op.get("payload")
-        if not isinstance(payload, Mapping):
-            return op, []
+        op: EmittedOp, existing: Mapping[str, Statement], ledger: Sequence[LedgerRow]
+    ) -> tuple[EmittedOp | None, list[str]]:
+        kind = op["op"]
+        payload = op["payload"]
         if kind == "add_links":
             kinds = {i: s.kind for i, s in existing.items()} | {
                 t.id: t.kind for t in targets
             }
             unphraseable = {
-                row.get("candidate")
+                row["candidate"]
                 for row in ledger
-                if row.get("classification") == "unphraseable"
+                if row["classification"] == "unphraseable"
             }
             return _links(op, payload, texts, kinds, unphraseable)
         if kind == "upsert_entity":
@@ -249,16 +247,16 @@ def screen(
 
 
 def _links(
-    op: Op,
-    payload: Mapping[str, Any],
+    op: EmittedOp,
+    payload: dict[str, JsonValue],
     texts: Mapping[str, str],
     kinds: Mapping[str, str],
-    unphraseable: Set[object],
-) -> tuple[Op | None, list[str]]:
+    unphraseable: Set[str],
+) -> tuple[EmittedOp | None, list[str]]:
     links = payload.get("links")
     if not isinstance(links, list):
         return op, []
-    kept: list[object] = []
+    kept: list[JsonValue] = []
     dropped: list[str] = []
     for edge in links:
         if not isinstance(edge, Mapping):

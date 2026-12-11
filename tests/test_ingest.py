@@ -673,7 +673,7 @@ def test_ingest_preserves_statement_and_draft_result_references_in_conditions():
             ],
         },
     }
-    from mycelium.ingest.loop import _normalize_and_check
+    from mycelium.ingest.validation import _normalize_and_check
 
     flagged: list[str] = []
     payload = {"links": [edge]}
