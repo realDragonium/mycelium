@@ -39,6 +39,7 @@ from . import (
     request_timing,
     store,
     timestamps,
+    workers,
 )
 from .documentation_planning import Target
 
@@ -273,12 +274,12 @@ def start_approved(drafts: sqlite3.Connection, guideline_set: str) -> list[str]:
 
 # --- reviewing ---------------------------------------------------------------------
 
-_threads: dict[str, threading.Thread] = {}
+runs = workers.Runs("docplan-review")
 _start_lock = threading.Lock()
 
 
 def _open(drafts: sqlite3.Connection, guideline_set: str) -> bool:
-    return guideline_set in _threads or any(
+    return guideline_set in runs or any(
         task.state.get("guideline_set") == guideline_set
         for task in agent_tasks.open_tasks(drafts, "plan_review")
     )
@@ -290,8 +291,6 @@ def start(guideline_set: str, *, call: Call | None = None) -> bool:
     planning is set to External agent. Items whose review failed are
     reviewed again while the profile's recovery attempts last. Returns
     whether one started."""
-    import contextvars
-
     drafts = drafts_store.connection()
     selected = model_settings.get("documentation_planning")
     if not selected.external_agent and (
@@ -319,21 +318,9 @@ def start(guideline_set: str, *, call: Call | None = None) -> bool:
                 state={"guideline_set": guideline_set, "item_ids": list(item_ids)},
             )
             return True
-        context = contextvars.copy_context()
-
-        def run() -> None:
-            try:
-                review(guideline_set, item_ids, call=call or _call)
-            finally:
-                _threads.pop(guideline_set, None)
-
-        thread = threading.Thread(
-            target=lambda: context.run(run),
-            daemon=True,
-            name=f"docplan-review-{guideline_set}",
+        runs.spawn(
+            guideline_set, lambda: review(guideline_set, item_ids, call=call or _call)
         )
-        _threads[guideline_set] = thread
-        thread.start()
     return True
 
 
@@ -392,11 +379,6 @@ def sweep(snapshot: documentation_profiles.CatalogueSnapshot) -> list[str]:
         started += start_approved(drafts, profile.name)
         start(profile.name)
     return started
-
-
-def wait_all(timeout: float = 10.0) -> None:
-    for thread in list(_threads.values()):
-        thread.join(timeout)
 
 
 # --- an outside agent reviews ------------------------------------------------------

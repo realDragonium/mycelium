@@ -30,7 +30,6 @@ either creates a document.
 
 from __future__ import annotations
 
-import contextvars
 import json
 import logging
 import sqlite3
@@ -46,6 +45,7 @@ from . import (
     product_settings,
     prompt_store,
     request_timing,
+    workers,
 )
 from .ai import Provider
 from .docgen.config import DocgenConfig
@@ -73,7 +73,7 @@ QUARANTINE_RESTART_ERROR = (
     "not started again. Retry starts it again."
 )
 _spawn_lock = threading.Lock()
-_threads: dict[str, threading.Thread] = {}
+runs = workers.Runs("docgen")
 _waiting: dict[str, Callable[[sqlite3.Connection], None]] = {}
 _in_memory_conns: dict[str, sqlite3.Connection] = {}
 
@@ -422,11 +422,9 @@ def _launch(
     if not db_path:
         _in_memory_conns[run_id] = conn
 
-    ctx = contextvars.copy_context()
-    ctx.run(ai.usage.attribute, run_id=run_id)
-    t = threading.Thread(
-        target=lambda: ctx.run(
-            _execute_run,
+    def run() -> None:
+        ai.usage.attribute(run_id=run_id)
+        _execute_run(
             run_id,
             prompt,
             guideline_set,
@@ -442,18 +440,14 @@ def _launch(
             writer_anchor,
             review_notes,
             refused_draft,
-        ),
-        daemon=True,
-        name=f"docgen-{run_id}",
-    )
-    _threads[run_id] = t
-    t.start()
+        )
+
+    runs.spawn(run_id, run)
 
 
 def _fail_start(conn: sqlite3.Connection, run_id: str, exc: Exception) -> None:
     """A run that never got its worker must not stay unfinished."""
     _in_memory_conns.pop(run_id, None)
-    _threads.pop(run_id, None)
     try:
         docs_store.finish_run(
             conn,
@@ -598,15 +592,6 @@ def _review_notes(review: object) -> list[ReviewNote]:
         if check.status == "fail"
         for finding in check.findings
     ]
-
-
-def wait_all(timeout: float = 10.0) -> None:
-    """Wait for every worker, including waiting runs started meanwhile."""
-    while _threads:
-        for thread in list(_threads.values()):
-            thread.join(timeout)
-            if thread.is_alive():
-                return
 
 
 def _default_runner(
@@ -844,13 +829,11 @@ def _execute_run(
                 matched_document_id=matched_document_id,
                 summary=summary,
             )
-            # Start the next run before leaving `_threads`, so `wait_all`
-            # never sees an empty set while queued runs are still to start.
+            # This run is still in `runs` here, so `runs.wait_all` never sees
+            # an empty set while queued runs are still to start.
             _start_waiting(conn)
-            _threads.pop(run_id, None)
         except Exception:  # noqa: BLE001
             logger.exception("could not finalize documentation run %s", run_id)
         finally:
             if own_conn is not None:
                 own_conn.close()
-            _threads.pop(run_id, None)
