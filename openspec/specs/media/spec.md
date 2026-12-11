@@ -129,11 +129,14 @@ The system SHALL flag a labelled item with `content_changed_at` when its bytes a
 - **THEN** the label is unchanged and `content_changed_at` is cleared
 
 ### Requirement: Serving media bytes
-The system SHALL serve an item's bytes through `GET /api/media/{id}/content` to authenticated callers as its sniffed content type with `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Content-Disposition: inline; filename="<id>.<ext>"`, `Cache-Control: private, no-cache`, `Accept-Ranges: bytes` and an ETag of its content hash, answering 304 to a matching `If-None-Match`. A request with a single byte range SHALL get 206 with `Content-Range` and only those bytes, and a range outside the content SHALL get 416. A request naming several ranges SHALL get the whole content with 200.
+The system SHALL serve an item's bytes through `GET /api/media/{id}/content` to authenticated callers as its sniffed content type with `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Content-Disposition: inline; filename="<id>.<ext>"`, `Cache-Control: private, no-cache`, `Accept-Ranges: bytes` and an ETag of its content hash, answering 304 to a matching `If-None-Match`.
 
 #### Scenario: Revalidating a cached image
 - **WHEN** a browser requests content with the current ETag in `If-None-Match`
 - **THEN** the response is 304 with no body
+
+### Requirement: Media byte ranges
+A content request with a single byte range SHALL get 206 with `Content-Range` and only those bytes, and a range outside the content SHALL get 416. A request naming several ranges SHALL get the whole content with 200.
 
 #### Scenario: Seeking in a recording
 - **WHEN** a browser requests a 1,000,000-byte recording with `Range: bytes=500000-`
@@ -183,7 +186,7 @@ The system SHALL, after each read a documentation run makes, offer the writer th
 - **THEN** the writer is told the screenshot's id, alt text and caption
 
 ### Requirement: Media placement gate
-The system MUST refuse a generated document that places media the run was not offered, an image or recording with empty alt text, or a `media:` reference outside image syntax; a manual edit may place any item with alt text that the document's audience may see. A recording SHALL be placed with the same image syntax as an image. The reviewer judges each placed image or recording by its alt text and caption for fit and exposure.
+The system MUST refuse a generated document that places media the run was not offered, an image or recording with empty alt text, or a `media:` reference outside image syntax. A recording SHALL be placed with the same image syntax as an image. The reviewer judges each placed image or recording by its alt text and caption for fit and exposure.
 
 #### Scenario: Unoffered media
 - **WHEN** the writer places a media id it was never offered
@@ -205,7 +208,7 @@ The system SHALL render a `media:` image in a document's `body_html` from the me
 - **THEN** its `body_html` holds a video player with controls whose source is the item's content route and whose label is `Exporting invoices to CSV`
 
 ### Requirement: Media in published documents
-The system SHALL commit each image or recording a published document places beside the Markdown as `<file stem>-media/<id>-v<version>.<ext>`, link an image by that relative path as an image and a recording as a plain link, and map those links back to `media:` references when reading the published copy; publishing MUST be refused when a placed item was deleted, or its bytes are missing, or the audience the document was written for may no longer see it.
+The system SHALL commit each image or recording a published document places beside the Markdown as `<file stem>-media/<id>-v<version>.<ext>`, link an image by that relative path as an image and a recording as a plain link; publishing MUST be refused when a placed item was deleted, or its bytes are missing, or the audience the document was written for may no longer see it.
 
 #### Scenario: Publishing a document with a screenshot
 - **WHEN** `docs/exporting-invoices.md` places media `med_0123456789ab` at `content_version` 2

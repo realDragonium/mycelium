@@ -287,7 +287,7 @@ The system SHALL store conditions in canonical form: nested same-op `and`/`or` n
 - **THEN** the second `add_links` returns `inserted: 0`
 
 ### Requirement: Merging statements
-`merge_statements(from_id, into_id)` SHALL move the source's links and media onto the target, rewrite `when` leaves that referenced the source to the target, and delete the source, leaving the target's text unchanged. Moved links that would become self-loops, or that collide with an existing link of the same `(from, to, link_type, when)`, MUST be dropped. Merging a statement into itself MUST be a no-op; an unknown id MUST fail the call. Merging two statements with different systems MUST fail without writing, with an error naming both systems.
+`merge_statements(from_id, into_id)` SHALL move the source's links and media onto the target, rewrite `when` leaves that referenced the source to the target, and delete the source, leaving the target's text unchanged. Moved links that would become self-loops, or that collide with an existing link of the same `(from, to, link_type, when)`, MUST be dropped. Merging a statement into itself MUST be a no-op; an unknown id MUST fail the call.
 
 #### Scenario: Duplicate wording collapsed
 - **WHEN** statements S1 and S2 say the same thing, S1 has an incoming `contains` link from P, and an admin merges S1 into S2
@@ -297,6 +297,9 @@ The system SHALL store conditions in canonical form: nested same-op `and`/`or` n
 #### Scenario: Link between the pair
 - **WHEN** S1 has a link to S2 and S1 is merged into S2
 - **THEN** that link is dropped rather than becoming a self-loop
+
+### Requirement: Merging statements across systems
+Merging two statements with different systems MUST fail without writing, with an error naming both systems.
 
 #### Scenario: Same wording in two systems
 - **WHEN** "A webhook delivery is retried" belongs to our product and the same text belongs to Paylark, and an admin merges one into the other
@@ -371,11 +374,14 @@ When the query cannot be embedded, `search_entities` SHALL fall back to case-ins
 - **THEN** those three statements belong to Paylark
 
 ### Requirement: Deleting entities
-`delete_entity(id)` SHALL permanently delete an entity with all its names, the mentions of those names and the entity links from or to it; anchored generated documents MUST keep their body and history but lose the anchor. It SHALL return `{deleted: true, names_removed, mentions_removed, outgoing_entity_links_removed, incoming_entity_links_removed, documents_unanchored}` and fail on an unknown id. Deleting an entity that is any statement's system MUST fail without writing, with an error giving how many statements use it.
+`delete_entity(id)` SHALL permanently delete an entity with all its names, the mentions of those names and the entity links from or to it; anchored generated documents MUST keep their body and history but lose the anchor. It SHALL return `{deleted: true, names_removed, mentions_removed, outgoing_entity_links_removed, incoming_entity_links_removed, documents_unanchored}` and fail on an unknown id.
 
 #### Scenario: Retired concept
 - **WHEN** an admin deletes an entity with the name "Legacy export" (and its plural) and one outgoing entity link
 - **THEN** the response reports `names_removed: 2` and `outgoing_entity_links_removed: 1`
+
+### Requirement: Deleting an entity used as a system
+Deleting an entity that is any statement's system MUST fail without writing, with an error giving how many statements use it.
 
 #### Scenario: Entity still used as a system
 - **WHEN** Paylark is the system of five statements and an admin deletes it
