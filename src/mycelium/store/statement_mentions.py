@@ -36,36 +36,6 @@ def get_mentions(conn: sqlite3.Connection, statement_id: str) -> list[sqlite3.Ro
     ).fetchall()
 
 
-def add_mentions(
-    conn: sqlite3.Connection, statement_id: str, name_ids: list[str]
-) -> int:
-    """Append mentions idempotently. Returns rows actually inserted —
-    pre-existing (statement_id, name_id) pairs are silently skipped."""
-    if not name_ids:
-        return 0
-    cur = conn.executemany(
-        "INSERT OR IGNORE INTO statement_mentions (statement_id, name_id) VALUES (?, ?)",
-        [(statement_id, nid) for nid in name_ids],
-    )
-    return cur.rowcount
-
-
-def remove_mentions(
-    conn: sqlite3.Connection, statement_id: str, name_ids: list[str]
-) -> int:
-    """Remove the listed mention rows. Missing rows are silently skipped.
-    Returns rows actually deleted."""
-    if not name_ids:
-        return 0
-    placeholders = ",".join("?" * len(name_ids))
-    cur = conn.execute(
-        f"DELETE FROM statement_mentions "
-        f"WHERE statement_id = ? AND name_id IN ({placeholders})",
-        [statement_id, *name_ids],
-    )
-    return cur.rowcount
-
-
 # --- derived mentions -------------------------------------------------------
 #
 # Mentions are not asserted; they are derived from statement text by the
@@ -175,27 +145,6 @@ def statements_mentioning_name(conn: sqlite3.Connection, name_id: str) -> list[s
             (name_id,),
         ).fetchall()
     ]
-
-
-def statements_sharing_entities(
-    conn: sqlite3.Connection, entity_ids: Iterable[str]
-) -> list[tuple[str, str]]:
-    """Return statement and entity pairs for materialized shared mentions."""
-    unique_ids = list(dict.fromkeys(entity_ids))
-    pairs: list[tuple[str, str]] = []
-    # Keep each query below SQLite's host-parameter limit.
-    for start in range(0, len(unique_ids), 500):
-        chunk = unique_ids[start : start + 500]
-        placeholders = ",".join("?" * len(chunk))
-        rows = conn.execute(
-            "SELECT DISTINCT sm.statement_id, n.entity_id "
-            "FROM statement_mentions sm "
-            "JOIN names n ON n.id = sm.name_id "
-            f"WHERE n.entity_id IN ({placeholders})",
-            chunk,
-        ).fetchall()
-        pairs.extend((row["statement_id"], row["entity_id"]) for row in rows)
-    return pairs
 
 
 def all_statement_ids(conn: sqlite3.Connection) -> list[str]:

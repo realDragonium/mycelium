@@ -115,7 +115,7 @@ def run_ask(
     )
 
     if config.trace_log_path:
-        from .trace import write_record
+        from ..agentloop import write_record
 
         write_record(config.trace_log_path, result.trace)
     return result
@@ -202,7 +202,7 @@ def _execute(
         trace.notes.append(f"run ended: {outcome}")
         record = _build_trace(ctx, outcome)
         if config.trace_log_path:
-            from .trace import write_record
+            from ..agentloop import write_record
 
             write_record(config.trace_log_path, record)
         raise
@@ -684,7 +684,6 @@ def _fallback_answer(ctx: _RunContext, *, gap: str) -> Answered:
 
 def _build_trace(ctx: _RunContext, outcome: str) -> dict:
     trace: TraceBuilder = ctx.trace
-    config: AskConfig = ctx.config
     latency_ms = (time.monotonic() - ctx.start) * 1000.0
     record = trace.build(
         outcome=outcome,
@@ -701,9 +700,7 @@ def _build_trace(ctx: _RunContext, outcome: str) -> dict:
     tracing.emit_trace(
         trace.spans,
         kind="ask",
-        label=trace.question,
         record=record,
-        trace_dir=config.trace_dir,
     )
     return record
 

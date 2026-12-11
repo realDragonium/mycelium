@@ -63,11 +63,11 @@ type ActionRunner = Provider | 'external';
 
 const actionProviderName = (provider: Provider): string => provider === 'claude' ? 'Claude' : 'OpenAI';
 
-function ActionRunnerSelect({ value, agentSupported, hint, onChange }: { value: ActionRunner; agentSupported: boolean; hint?: string; onChange: (value: ActionRunner) => void }) {
+function ActionRunnerSelect({ value, hint, onChange }: { value: ActionRunner; hint?: string; onChange: (value: ActionRunner) => void }) {
   return (
     <label className="field"><span>Runs on</span>
       <select className="input" value={value} onChange={e => onChange(e.target.value === 'external' ? 'external' : e.target.value === 'openai' ? 'openai' : 'claude')}>
-        <option value="claude">Claude</option><option value="openai">OpenAI</option>{agentSupported && <option value="external">External agent</option>}
+        <option value="claude">Claude</option><option value="openai">OpenAI</option><option value="external">External agent</option>
       </select>
       {hint && <span className="hint">{hint}</span>}
     </label>
@@ -226,7 +226,7 @@ function ActionModelSettings({ settings, catalog, canConfigure }: { settings: Ac
         <form onSubmit={save}>
           <fieldset disabled={busy || conflict}>
             <div className="field-grid">
-              <ActionRunnerSelect value={form.external_agent ? 'external' : form.provider} agentSupported={current.agent_supported === true} hint={form.external_agent ? settings.action === 'ask'
+              <ActionRunnerSelect value={form.external_agent ? 'external' : form.provider} hint={form.external_agent ? settings.action === 'ask'
                   ? 'Ask runs no model on the server. People ask their own agent, connected over MCP, which researches with the read tools (mycelium-research skill). Ask is hidden in this web app and from the MCP tool list.'
                   : 'Agents with a writer token claim this work over MCP (claim_agent_task). See Agent tasks in the docs.' : undefined} onChange={value => edit(value === 'external' ? { external_agent: true } : { provider: value, external_agent: false })} />
               {settings.action === 'docgen' && form.external_agent && <label className="field"><span>Review</span>
@@ -460,7 +460,7 @@ function DraftReviewForm({ initial, onReload }: { initial: ReviewConfig; onReloa
                 </select>
                 <span className="hint">With only clean approvals, a draft the reviewer wants to correct waits for a curator, who applies or edits the suggested corrections.</span>
               </label>
-              <ActionRunnerSelect value={form.external_agent ? 'external' : form.provider} agentSupported
+              <ActionRunnerSelect value={form.external_agent ? 'external' : form.provider}
                 hint={form.external_agent ? 'Agents with a writer token claim reviews over MCP (claim_agent_task, kind draft_review) and act as the reviewer.' : undefined}
                 onChange={p => change(p === 'external' ? { external_agent: true } : {
                   external_agent: false,

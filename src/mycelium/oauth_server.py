@@ -814,7 +814,6 @@ def _resource_matches(value: str, base: str) -> bool:
     would otherwise let a value that is not our identifier be accepted as
     if it were.
     """
-    from urllib.parse import urlsplit
 
     def _canon(u: str) -> tuple[str, str, str] | None:
         try:

@@ -197,7 +197,7 @@ The system SHALL run the mention recompute worker, the embedding retry worker, t
 - **THEN** the error is logged and the sweep runs again after its interval
 
 ### Requirement: Disabling workers
-The system SHALL skip starting a background worker when its switch is `1`: `MYCELIUM_DISABLE_MENTION_WORKER`, `MYCELIUM_DISABLE_EMBED_WORKER`, `MYCELIUM_DISABLE_AUDIENCE_WORKER`, `MYCELIUM_DISABLE_REVIEW_SWEEP` or `MYCELIUM_DISABLE_MAINTENANCE_WORKER`, and SHALL skip entity layout recomputation when `MYCELIUM_DISABLE_LAYOUT_BAKE` is `1`.
+The system SHALL skip starting a background worker when its switch is `1`: `MYCELIUM_DISABLE_MENTION_WORKER`, `MYCELIUM_DISABLE_EMBED_WORKER`, `MYCELIUM_DISABLE_AUDIENCE_WORKER`, `MYCELIUM_DISABLE_CURATION_WORKER`, `MYCELIUM_DISABLE_REVIEW_SWEEP` or `MYCELIUM_DISABLE_MAINTENANCE_WORKER`, and SHALL skip entity layout recomputation when `MYCELIUM_DISABLE_LAYOUT_BAKE` is `1`.
 
 #### Scenario: Labeller off for tests
 - **WHEN** the server starts with `MYCELIUM_DISABLE_AUDIENCE_WORKER=1`

@@ -244,5 +244,4 @@ A handler has a `submit` that checks and keeps a result, and optionally a
 `prepare` that briefs a claimed task, a `read` for kinds whose model reads
 as it works, and a `queue` for work nobody requests. Kinds whose internal
 run is one structured model call use `structured_brief`; refusals and
-closing go through `refused` and `closed`. The action is then added to
-`model_settings.AGENT_ACTIONS`.
+closing go through `refused` and `closed`.

@@ -326,11 +326,12 @@ def list_statement_kind_glossary(conn: sqlite3.Connection) -> list[sqlite3.Row]:
 def get_statement_kind_glossary(
     conn: sqlite3.Connection, kind: str
 ) -> sqlite3.Row | None:
-    return conn.execute(
+    row: sqlite3.Row | None = conn.execute(
         "SELECT kind, description, when_to_use FROM statement_kind_glossary "
         "WHERE kind = ?",
         (kind,),
     ).fetchone()
+    return row
 
 
 def upsert_statement_kind_glossary(
@@ -373,11 +374,12 @@ def list_statement_link_type_glossary(
 def get_statement_link_type_glossary(
     conn: sqlite3.Connection, link_type: str
 ) -> sqlite3.Row | None:
-    return conn.execute(
+    row: sqlite3.Row | None = conn.execute(
         "SELECT link_type, description FROM statement_link_type_glossary "
         "WHERE link_type = ?",
         (link_type,),
     ).fetchone()
+    return row
 
 
 def upsert_statement_link_type_glossary(
@@ -422,11 +424,12 @@ def list_entity_link_type_glossary(
 def get_entity_link_type_glossary(
     conn: sqlite3.Connection, link_type: str
 ) -> sqlite3.Row | None:
-    return conn.execute(
+    row: sqlite3.Row | None = conn.execute(
         "SELECT link_type, description FROM entity_link_type_glossary "
         "WHERE link_type = ?",
         (link_type,),
     ).fetchone()
+    return row
 
 
 def upsert_entity_link_type_glossary(
@@ -455,11 +458,3 @@ def delete_entity_link_type_glossary(conn: sqlite3.Connection, link_type: str) -
         "DELETE FROM entity_link_type_glossary WHERE link_type = ?",
         (link_type,),
     )
-
-
-def count_statements_by_kind(conn: sqlite3.Connection, kind: str) -> int:
-    """Used by list_statement_kinds to compute `in_use`."""
-    row = conn.execute(
-        "SELECT COUNT(*) FROM statements WHERE kind = ?", (kind,)
-    ).fetchone()
-    return int(row[0]) if row else 0

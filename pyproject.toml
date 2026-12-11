@@ -64,166 +64,41 @@ requires = ["uv_build>=0.9.18,<0.10.0"]
 build-backend = "uv_build"
 
 [tool.mypy]
-# The type gate. Two tiers over one baseline; docs/STYLE.md explains the
-# ratchet. `uv run mypy src` must exit 0.
+# The type gate: every module is checked with --strict. docs/STYLE.md explains
+# the arrangement. `uv run mypy src` must exit 0.
 python_version = "3.11"
-check_untyped_defs = true
-no_implicit_optional = true
-warn_redundant_casts = true
-warn_unused_ignores = true
+strict = true
 warn_unreachable = true
-strict_equality = true
-extra_checks = true
 # Every ignore names its code; truthy-bool catches `if func:`-style tests that
 # are always true.
 enable_error_code = ["deprecated", "ignore-without-code", "truthy-bool"]
+# types-authlib leaves this one method unannotated.
+untyped_calls_exclude = [
+    "authlib.integrations.starlette_client.apps.StarletteOAuth2App.authorize_access_token",
+]
 
-# Strict tier: modules that already pass --strict. A module joins by passing
-# these flags; it never leaves.
+# Not yet strict: modules that still pass JSON payloads as bare `dict`. Each
+# entry relaxes only the flags its modules fail. Give the dicts a value type
+# and delete the entry; never add a module to this list.
 [[tool.mypy.overrides]]
 module = [
-    "mycelium",
-    "mycelium.__main__",
-    "mycelium.ai",
-    "mycelium.ai.claude",
-    "mycelium.ai.openai",
-    "mycelium.ai.types",
-    "mycelium.ai_prompts",
-    "mycelium.alias_suggestions",
-    "mycelium.app_context",
-    "mycelium.ask",
-    "mycelium.ask.config",
-    "mycelium.ask.events",
-    "mycelium.ask.evidence",
-    "mycelium.ask.prompts",
-    "mycelium.ask.retrieval",
-    "mycelium.ask.transport",
-    "mycelium.auth_store",
-    "mycelium.backup",
-    "mycelium.cimd",
-    "mycelium.connect_page",
-    "mycelium.connections",
-    "mycelium.databases",
-    "mycelium.doc_runs",
-    "mycelium.docgen",
-    "mycelium.docgen.config",
-    "mycelium.docgen.github_destination",
-    "mycelium.docgen.publication",
-    "mycelium.documentation_archive",
-    "mycelium.documentation_profiles",
-    "mycelium.draft_review_model",
-    "mycelium.draft_review_runs",
-    "mycelium.draft_review_settings",
-    "mycelium.draft_review_store",
-    "mycelium.embed",
-    "mycelium.github_app",
-    "mycelium.github_connect",
-    "mycelium.github_connections",
-    "mycelium.github_credentials",
-    "mycelium.guidelines",
-    "mycelium.http",
-    "mycelium.http.access",
-    "mycelium.http.account",
-    "mycelium.http.admin",
-    "mycelium.http.authentication",
-    "mycelium.http.documentation",
-    "mycelium.http.draft_review",
-    "mycelium.http.drafts",
-    "mycelium.http.gaps",
-    "mycelium.http.media",
-    "mycelium.http.history",
-    "mycelium.http.names",
-    "mycelium.http.prompt_texts",
-    "mycelium.http.settings",
-    "mycelium.http.substrate",
-    "mycelium.http.tool_routes",
-    "mycelium.http.traces",
-    "mycelium.http.webui",
-    "mycelium.ingest",
-    "mycelium.ingest.config",
-    "mycelium.ingest.prompts",
-    "mycelium.init_kb",
-    "mycelium.layout_baker",
-    "mycelium.link_authoring",
-    "mycelium.link_rules",
-    "mycelium.media",
-    "mycelium.media_formats",
-    "mycelium.media_store",
-    "mycelium.mention_candidates",
-    "mycelium.mention_worker",
-    "mycelium.mentions",
-    "mycelium.model_capacity",
-    "mycelium.model_credentials",
-    "mycelium.model_settings",
-    "mycelium.names_workspace",
-    "mycelium.oauth_server",
-    "mycelium.phrasing",
-    "mycelium.phrasing_cues",
-    "mycelium.plurals",
-    "mycelium.product_settings",
-    "mycelium.require",
-    "mycelium.server",
-    "mycelium.server.admission",
-    "mycelium.server.authoring",
-    "mycelium.server.batch_planning",
-    "mycelium.server.documentation",
-    "mycelium.server.draft_application",
-    "mycelium.server.draft_queue",
-    "mycelium.server.draft_review",
-    "mycelium.server.drafts",
-    "mycelium.server.entities",
-    "mycelium.server.gaps",
-    "mycelium.server.hydration",
-    "mycelium.server.indexes",
-    "mycelium.server.links",
-    "mycelium.server.lookups",
-    "mycelium.server.media",
-    "mycelium.server.model_loops",
-    "mycelium.server.names",
-    "mycelium.server.prompt_texts",
-    "mycelium.server.registry",
-    "mycelium.server.runtime",
-    "mycelium.server.search",
-    "mycelium.server.specs",
-    "mycelium.server.vocabulary",
-    "mycelium.server.write_checks",
-    "mycelium.statement_connections",
-    "mycelium.store",
-    "mycelium.store.connection_graph",
-    "mycelium.store.entities",
-    "mycelium.store.entity_links",
-    "mycelium.store.gaps",
-    "mycelium.store.kernel",
-    "mycelium.store.kind_link_matrix",
-    "mycelium.store.link_type_aliases",
-    "mycelium.store.links",
-    "mycelium.store.read_models",
-    "mycelium.store.statement_mentions",
-    "mycelium.store.statements",
-    "mycelium.survey",
-    "mycelium.timestamps",
-    "mycelium.tracing",
-    "mycelium.vector",
-    "mycelium.when_expression",
+    "mycelium.agentloop",
+    "mycelium.ask.loop",
+    "mycelium.ask.schema",
+    "mycelium.ask.substrate",
+    "mycelium.ask.tools",
+    "mycelium.ask.trace",
+    "mycelium.docgen.loop",
+    "mycelium.docgen.schema",
+    "mycelium.docgen.tools",
+    "mycelium.docgen.trace",
+    "mycelium.drafts_store",
+    "mycelium.ingest.loop",
+    "mycelium.ingest.schema",
+    "mycelium.ingest.tools",
+    "mycelium.ingest.trace",
 ]
-disallow_any_generics = true
-disallow_incomplete_defs = true
-disallow_subclassing_any = true
-disallow_untyped_calls = true
-disallow_untyped_decorators = true
-disallow_untyped_defs = true
-no_implicit_reexport = true
-warn_return_any = true
-
-# Ratchet: modules that fail one baseline check, each switched off only for
-# the codes it trips. Fix the blocker, delete the entry.
-
-# `return _unresolvable(ctx, reason)` records the reason on the run context and
-# returns None in one statement, which mypy reads as using a None result.
-# Unblocked by splitting each of the eight call sites into two statements.
-[[tool.mypy.overrides]]
-module = "mycelium.docgen.loop"
-disable_error_code = ["func-returns-value"]
+disallow_any_generics = false
 
 [tool.ruff]
 line-length = 88

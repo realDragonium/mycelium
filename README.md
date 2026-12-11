@@ -147,6 +147,7 @@ packaged as the `mycelium` plugin. Install it in Claude Code:
 | Skill | Use it to |
 |---|---|
 | `mycelium-knowledge-source` | Answer from the knowledge base, cite statements and report gaps |
+| `mycelium-research` | Research a question with the read tools and answer it with cited statements |
 | `mycelium-authoring` | Write descriptive knowledge: statements, kinds, links, concepts |
 | `mycelium-guide-authoring` | Write how-to and troubleshooting knowledge |
 | `mycelium-draft` | Research a domain in a codebase and propose it as a reviewed draft |
@@ -154,6 +155,7 @@ packaged as the `mycelium` plugin. Install it in Claude Code:
 | `mycelium-documentation` | Have the server write, revise and plan documents |
 | `mycelium-curation` | Knowledge health, the connect pass, duplicates and gaps |
 | `mycelium-code-curation` | Work the curation queue from a product's repository, with code evidence |
+| `mycelium-agent-tasks` | Do the work an action set to External agent queues |
 
 See [skills/README.md](skills/README.md). A checkout of this repository loads
 the same skills through `.claude/skills`.

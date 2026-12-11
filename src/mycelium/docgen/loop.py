@@ -230,7 +230,7 @@ def run_docgen(
     ]
 
     if config.trace_log_path:
-        from .trace import write_record
+        from ..agentloop import write_record
 
         write_record(config.trace_log_path, result.trace)
     return result
@@ -582,31 +582,35 @@ def _resolve(
     """
     trace: TraceBuilder = ctx.trace
     if not catalogue:
-        return _unresolvable(ctx, "no guideline sets are configured")
+        _unresolvable(ctx, "no guideline sets are configured")
+        return None
     if requested_set and requested_set not in catalogue:
-        return _unresolvable(
+        _unresolvable(
             ctx,
             f"the request named guideline set '{requested_set}', which is not "
             f"configured; configured: {sorted(catalogue)}",
         )
+        return None
     if requested_set and requested_type:
         if requested_type not in catalogue[requested_set]:
-            return _unresolvable(
+            _unresolvable(
                 ctx,
                 f"the request named document type '{requested_type}', which "
                 f"'{requested_set}' has no template for; it can write: "
                 f"{catalogue[requested_set]}",
             )
+            return None
         trace.resolution_reason = "named by the request"
         return requested_set, requested_type
 
     narrowed = _narrow(catalogue, requested_set, requested_type)
     if not narrowed:
-        return _unresolvable(
+        _unresolvable(
             ctx,
             f"no configured guideline set has a template for document type "
             f"'{requested_type}'; configured: {catalogue}",
         )
+        return None
     _progress(ctx, "Choosing the profile and template")
     tool = resolve_tool_def(narrowed, ctx.config.guideline_set)
     messages: list[dict[str, Any]] = [
@@ -644,9 +648,10 @@ def _resolve(
                 chosen_set, chosen_type, narrowed.get(chosen_set, [])
             ),
         )
-    return _unresolvable(
+    _unresolvable(
         ctx, "could not settle a guideline set and document type that exist together"
     )
+    return None
 
 
 def _narrow(
@@ -688,18 +693,21 @@ def _resolution_turn(
         with trace.span("model_turn:resolve"):
             resp = _model_turn(ctx, messages, force_tool=RESOLVE_TOOL, tools=[tool])
     except Exception as exc:  # noqa: BLE001 — terminal API error after backoff
-        return _unresolvable(ctx, f"guideline resolution failed: {exc}")
+        _unresolvable(ctx, f"guideline resolution failed: {exc}")
+        return None
     trace.add_usage(resp.usage, "resolve")
     messages.append({"role": "assistant", "content": resp.content})
 
     tool_use = _first_tool_use(resp)
     if tool_use is None or tool_use.name != RESOLVE_TOOL:
-        return _unresolvable(ctx, "the run did not choose a guideline set")
+        _unresolvable(ctx, "the run did not choose a guideline set")
+        return None
     data = dict(tool_use.input or {})
     chosen_set = str(data.get("guideline_set") or "").strip()
     chosen_type = str(data.get("document_type") or "").strip()
     if not chosen_set or not chosen_type:
-        return _unresolvable(ctx, "the run's guideline choice was incomplete")
+        _unresolvable(ctx, "the run's guideline choice was incomplete")
+        return None
     return tool_use.id, chosen_set, chosen_type, str(data.get("reason") or "").strip()
 
 
@@ -1540,7 +1548,6 @@ def _merged_gaps(ctx: _RunContext, declared: list[str]) -> list[str]:
 
 def _build_trace(ctx: _RunContext, outcome: str, *, cited: list[str]) -> dict:
     trace: TraceBuilder = ctx.trace
-    config: DocgenConfig = ctx.config
     latency_ms = (time.monotonic() - ctx.start) * 1000.0
     record = trace.build(
         outcome=outcome,
@@ -1556,9 +1563,7 @@ def _build_trace(ctx: _RunContext, outcome: str, *, cited: list[str]) -> dict:
     tracing.emit_trace(
         trace.spans,
         kind="docgen",
-        label=ctx.prompt[:40],
         record=record,
-        trace_dir=config.trace_dir,
     )
     return record
 

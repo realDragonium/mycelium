@@ -158,9 +158,6 @@ class SpanRecorder:
     def _now_ms(self) -> float:
         return (time.monotonic() - self._t0) * 1000.0
 
-    def total_ms(self) -> float:
-        return self._now_ms()
-
     @contextmanager
     def span(self, name: str) -> Iterator[None]:
         self.events.append(("O", name, self._now_ms()))
@@ -227,9 +224,7 @@ def emit_trace(
     spans: SpanRecorder,
     *,
     kind: str,
-    label: Any,
     record: dict[str, Any],
-    trace_dir: str | Path | None = None,  # unused; kept for caller compatibility
 ) -> None:
     """Log a one-line per-phase timing summary to stderr. The visual artifact
     (a pyinstrument HTML flamegraph) is written separately by `profile_to_html`;
