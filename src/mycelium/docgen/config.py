@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final, Literal, TypedDict
 
-from .. import model_settings, product_settings, tracing
+from .. import model_settings, product_settings
 from ..ai import Provider, ReasoningEffort
 from ..guidelines import SET_NAME
 
@@ -105,9 +105,6 @@ class DocgenConfig:
     doctrine_path: str = _DEFAULT_DOCTRINE_PATH
     #: JSONL sink for the trace. None disables it.
     trace_log_path: str | None = None
-    #: Directory for per-run speedscope timing files. Defaults under the data
-    #: dir (shared with ask/ingest); empty string disables writing.
-    trace_dir: str | None = None
 
     @classmethod
     def from_env(cls, *, provider: Provider | None = None) -> DocgenConfig:
@@ -135,8 +132,4 @@ class DocgenConfig:
                 or _DEFAULT_DOCTRINE_PATH
             ),
             trace_log_path=os.environ.get("MYCELIUM_DOCGEN_TRACE_LOG"),
-            trace_dir=(
-                os.environ.get("MYCELIUM_DOCGEN_TRACE_DIR")
-                or str(tracing.default_trace_dir())
-            ),
         )

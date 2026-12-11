@@ -458,11 +458,3 @@ def delete_entity_link_type_glossary(conn: sqlite3.Connection, link_type: str) -
         "DELETE FROM entity_link_type_glossary WHERE link_type = ?",
         (link_type,),
     )
-
-
-def count_statements_by_kind(conn: sqlite3.Connection, kind: str) -> int:
-    """Used by list_statement_kinds to compute `in_use`."""
-    row = conn.execute(
-        "SELECT COUNT(*) FROM statements WHERE kind = ?", (kind,)
-    ).fetchone()
-    return int(row[0]) if row else 0

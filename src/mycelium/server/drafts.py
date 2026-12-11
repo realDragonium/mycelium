@@ -167,14 +167,6 @@ def request_draft_review(draft_id: str, rerun: bool = False) -> dict[str, JsonVa
     return draft_review_runs.start(draft_id, rerun=rerun).model_dump(mode="json")
 
 
-@tool
-def get_draft_review_run(run_id: str) -> dict[str, JsonValue]:
-    """Inspect an internal review attempt, including failure and staleness."""
-    from .. import draft_review_store
-
-    return draft_review_store.get(_drafts_db(), run_id).model_dump(mode="json")
-
-
 @tool(role="drafter")
 def set_draft_review_evidence(
     draft_id: str, evidence: str, expected_revision: int

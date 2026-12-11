@@ -1548,7 +1548,6 @@ def _merged_gaps(ctx: _RunContext, declared: list[str]) -> list[str]:
 
 def _build_trace(ctx: _RunContext, outcome: str, *, cited: list[str]) -> dict:
     trace: TraceBuilder = ctx.trace
-    config: DocgenConfig = ctx.config
     latency_ms = (time.monotonic() - ctx.start) * 1000.0
     record = trace.build(
         outcome=outcome,
@@ -1564,9 +1563,7 @@ def _build_trace(ctx: _RunContext, outcome: str, *, cited: list[str]) -> dict:
     tracing.emit_trace(
         trace.spans,
         kind="docgen",
-        label=ctx.prompt[:40],
         record=record,
-        trace_dir=config.trace_dir,
     )
     return record
 

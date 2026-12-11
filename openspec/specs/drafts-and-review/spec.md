@@ -202,7 +202,7 @@ The system SHALL let only the creator attach pull request metadata (`repository`
 - **THEN** the call is refused with an error naming the draft that owns it
 
 ### Requirement: Stale assessments
-The system SHALL mark a review assessment `stale` whenever the draft's current revision differs from the revision the assessment was made against, in `get_draft`, `get_draft_review_run` and the `GET /api/drafts` summary.
+The system SHALL mark a review assessment `stale` whenever the draft's current revision differs from the revision the assessment was made against, in `get_draft` and the `GET /api/drafts` summary.
 
 #### Scenario: Evidence changed after review
 - **WHEN** the creator changes an operation's evidence after a review attempt completed
@@ -260,7 +260,7 @@ The system SHALL refuse a review request while the mode is `off`, when no model 
 - **THEN** the request is refused and no attempt is recorded on the draft
 
 ### Requirement: Review attempt record
-The system SHALL record each review attempt (id `drv_` plus 12 hex characters), retrievable through `get_draft_review_run(run_id)` and shown as the draft's latest `review_assessment`, with `status` (`running`, `completed`, `failed`, `paused`), `mode`, `draft_revision`, `stale`, `provider`, `model`, `reviewer_id`, settings revisions, `label`, `rationale`, `questions`, `corrections`, `contradictions`, `attempt`, `retries`, `answers`, `application`, `detail` and `review_id`.
+The system SHALL record each review attempt (id `drv_` plus 12 hex characters), shown as the draft's latest `review_assessment`, with `status` (`running`, `completed`, `failed`, `paused`), `mode`, `draft_revision`, `stale`, `provider`, `model`, `reviewer_id`, settings revisions, `label`, `rationale`, `questions`, `corrections`, `contradictions`, `attempt`, `retries`, `answers`, `application`, `detail` and `review_id`.
 
 #### Scenario: Completed advisory attempt
 - **WHEN** a `review-only` attempt finishes with a `good` label

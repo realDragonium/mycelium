@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
 
-from .. import model_settings, product_settings, tracing
+from .. import model_settings, product_settings
 from ..ai import Provider, ReasoningEffort
 
 #: The reasoning doctrine the inner model reads, shipped beside this package.
@@ -44,9 +44,6 @@ class IngestConfig:
     #: JSONL sink for the trace. None → resolved by the caller to a default
     #: under the data dir (see server wiring).
     trace_log_path: str | None = None
-    #: Directory for per-run speedscope timing files. Defaults under the data
-    #: dir (shared with ask/find); empty string disables file writing.
-    trace_dir: str | None = None
 
     @classmethod
     def from_env(cls) -> IngestConfig:
@@ -63,8 +60,4 @@ class IngestConfig:
                 or _DEFAULT_DOCTRINE_PATH
             ),
             trace_log_path=os.environ.get("MYCELIUM_INGEST_TRACE_LOG"),
-            trace_dir=(
-                os.environ.get("MYCELIUM_INGEST_TRACE_DIR")
-                or str(tracing.default_trace_dir())
-            ),
         )
