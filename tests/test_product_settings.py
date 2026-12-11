@@ -145,6 +145,24 @@ def test_archive_round_trip_and_corruption_fails_closed(db, tmp_path):
     other.close()
 
 
+def test_a_restore_switches_automatic_connect_off_and_keeps_the_other_steps(
+    db, tmp_path
+):
+    saved = save(
+        settings.ConnectSettings(connect_automatically=True, decide_duplicates=True)
+    )
+    archived = settings.archive(db)
+    other = prompt_store.connect(tmp_path / "other.db")
+    prompt_store.migrate(other)
+    with prompt_store._writing(other):
+        settings.restore(other, archived)
+
+    restored = settings.editable(settings.ConnectSettings(), other)
+    other.close()
+    assert restored.settings == settings.ConnectSettings(decide_duplicates=True)
+    assert restored.revision == saved.revision + 1
+
+
 def test_http_saves_typed_lists_and_rejects_invalid_input(running_app, monkeypatch):
     client, _ = running_app
     monkeypatch.setenv(

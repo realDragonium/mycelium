@@ -716,11 +716,13 @@ def restore(conn: sqlite3.Connection, archived: Archive) -> None:
             (name, binding.model_dump_json()),
         )
     for section in archived.sections:
+        settings, revision = section.settings, section.revision
+        if isinstance(settings, ConnectSettings) and settings.connect_automatically:
+            # A restored copy starts no connect pass, and so no draft the
+            # reviewer could apply, until an admin switches it on again.
+            settings = settings.model_copy(update={"connect_automatically": False})
+            revision += 1
         conn.execute(
             "INSERT INTO product_settings VALUES (?, ?, ?)",
-            (
-                section.settings.kind,
-                section.revision,
-                section.settings.model_dump_json(),
-            ),
+            (settings.kind, revision, settings.model_dump_json()),
         )

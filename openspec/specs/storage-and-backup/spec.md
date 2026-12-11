@@ -224,7 +224,7 @@ The system SHALL replace the auth, drafts, shipped-default and media tables only
 - **THEN** the media already in the data directory is kept
 
 ### Requirement: Restored settings come from the archive
-The system SHALL restore settings exactly as the archive holds them, and SHALL restore an archive without settings with no models chosen and draft review off; environment variables MUST NOT select or override either.
+The system SHALL restore settings as the archive holds them, except that it SHALL switch a saved `connect_automatically` off, and SHALL restore an archive without settings with no models chosen and draft review off; environment variables MUST NOT select or override either.
 
 #### Scenario: Archive without settings
 - **WHEN** an archive that carries no settings is imported and the restored instance is started
@@ -233,6 +233,10 @@ The system SHALL restore settings exactly as the archive holds them, and SHALL r
 #### Scenario: Saved limit at a former default
 - **WHEN** an archive whose saved `ingest` limits hold `max_tokens` 8000 is imported
 - **THEN** the restored `ingest` limits hold `max_tokens` 8000 at the archived revision
+
+#### Scenario: Automatic connect in the archive
+- **WHEN** an archive whose saved `connect` settings hold `connect_automatically` true is imported
+- **THEN** the restored `connect` settings hold `connect_automatically` false with a new revision, and no connect pass starts until an admin switches it on
 
 ### Requirement: Restored GitHub App connections are disabled
 The system SHALL restore GitHub App connections from an archive in a disabled state.

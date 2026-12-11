@@ -487,15 +487,15 @@ The system SHALL run a background curation pass on the Connecting statements mod
 - **WHEN** Connecting statements runs on an External agent
 - **THEN** the pass does nothing and the items wait in the queue for agents
 
-### Requirement: Automatic connect is switched off on upgrade
-An upgrade SHALL switch a saved `connect_automatically` off once, leaving the other steps as saved; an admin who switches it on afterwards keeps it on.
+### Requirement: Automatic connect is switched off on restore
+Restoring an archive SHALL switch a saved `connect_automatically` off, leaving the other steps as saved; an upgrade or a restart SHALL leave it as saved.
 
-#### Scenario: Upgrade with automatic connect on
-- **WHEN** an instance that saved `connect_automatically` on, with `decide_duplicates` on, is upgraded
+#### Scenario: Restore with automatic connect on
+- **WHEN** an archive that saved `connect_automatically` on, with `decide_duplicates` on, is imported
 - **THEN** `connect_automatically` is off, `decide_duplicates` stays on, and the statements wait in the curation lists
 
-#### Scenario: Switched back on after the upgrade
-- **WHEN** an admin switches `connect_automatically` on after that upgrade and the server restarts
+#### Scenario: Switched on and restarted
+- **WHEN** an admin switches `connect_automatically` on and the server restarts or is upgraded
 - **THEN** it stays on
 
 ### Requirement: AI curation pass decisions

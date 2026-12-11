@@ -769,7 +769,12 @@ until it is ready, then export again.
    data](#opening-a-copy-of-production-data)).
 
 GitHub App connections come back disabled; re-enable them under
-**Settings**. OAuth clients mid-authorization must start again.
+**Settings**. **Connect statements automatically** comes back switched off;
+switch it on again under **Settings → Limits → Connecting statements**. The
+draft review mode, automatic audience labelling and the other AI curation
+steps come back as they were saved, so check them before the restored
+instance gets model credentials. OAuth clients mid-authorization must start
+again.
 
 ---
 
