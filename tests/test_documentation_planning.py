@@ -80,7 +80,9 @@ def stores(tmp_path):
         drafts.close()
 
 
-def test_an_external_plan_sees_and_keeps_only_what_its_audience_may_see(stores):
+def test_an_external_plan_sees_and_keeps_only_what_its_audience_may_see(
+    stores, monkeypatch
+):
     substrate, drafts = stores
     public = store.create_statement(
         substrate, "capability", "workspace admins can export invoices as csv"
@@ -109,6 +111,7 @@ def test_an_external_plan_sees_and_keeps_only_what_its_audience_may_see(stores):
         _item(title="Queue tuning", anchor_entity_id=queue, statement_ids=[public]),
         _item(title="Worker retries", statement_ids=[private, "stm_invented"]),
     )
+    monkeypatch.setattr(documentation_planning, "_call", call)
     plan_id = doc_plans.create_plan(
         drafts,
         guideline_set="public",
@@ -123,7 +126,6 @@ def test_an_external_plan_sees_and_keeps_only_what_its_audience_may_see(stores):
         substrate,
         plan_id,
         documentation_planning.Target("public", EXTERNAL, (HOW_TO,)),
-        call=call,
     )
 
     sent = prompts[0]
