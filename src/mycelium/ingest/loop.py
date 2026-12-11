@@ -686,7 +686,7 @@ def _assemble_draft(
     ops, flipped = directions.without_flipped(ops, existing, ctx.task.edge_check)
     flagged.extend(f"edge dropped: {f}" for f in flipped)
 
-    valid_kinds = _safe_valid_kinds(emitter)
+    valid_kinds = emitter.valid_kinds()
     indexed: list[tuple[int, ProposedOp]] = []
     for idx, op in enumerate(ops):
         kept = _screen_and_validate(op, idx, valid_kinds, flagged, ctx, existing)
@@ -889,7 +889,7 @@ def _validate_op(
     op: dict, idx: int, valid_kinds: set[str], flagged: list[str], emitter: DraftEmitter
 ) -> ProposedOp | None:
     """Hard-validate one op. Returns a `ProposedOp` to queue, or None after
-    appending a reason to `flagged`. Never throws."""
+    appending a reason to `flagged`. A bad op is flagged, never raised."""
     kind = op.get("op")
     payload = op.get("payload")
     rationale = str(op.get("rationale") or "")
@@ -935,7 +935,7 @@ def _validate_op(
     # real tool's PRE-draft-splice signature, draft_id already excluded). An
     # empty set means "unknown — do not filter", so we never over-drop. Flag-
     # and-skip the WHOLE op rather than silently strip a half-understood payload.
-    allowed = _safe_allowed_keys(emitter, kind)
+    allowed = emitter.allowed_keys(kind)
     if allowed:
         extra = set(payload) - allowed
         if extra:
@@ -1363,24 +1363,6 @@ def _model_turn(
 
 def _discard_tool_delta(_id: str, _name: str, _delta: str) -> None:
     pass
-
-
-def _safe_valid_kinds(emitter: DraftEmitter) -> set[str]:
-    try:
-        return set(emitter.valid_kinds())
-    except Exception:  # noqa: BLE001 — a stub emitter may not implement it
-        return set()
-
-
-def _safe_allowed_keys(emitter: DraftEmitter, kind: str) -> set[str]:
-    """The kwarg names the real `kind` tool accepts, via the emitter seam. An
-    empty set means "unknown — do not filter" (so we never over-drop). A stub
-    emitter that doesn't implement allowed_keys degrades to that same empty
-    set rather than throwing."""
-    try:
-        return set(emitter.allowed_keys(kind))
-    except Exception:  # noqa: BLE001 — a stub emitter may not implement it
-        return set()
 
 
 def _draft_title(text: str) -> str:

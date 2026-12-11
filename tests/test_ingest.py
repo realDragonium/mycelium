@@ -486,6 +486,23 @@ def test_op_with_kind_not_in_valid_kinds_is_flagged():
     assert any("not a registered substrate tool" in f for f in result.trace["flagged"])
 
 
+def test_a_registry_failure_surfaces_instead_of_disabling_validation():
+    class BrokenRegistry(FakeEmitter):
+        def allowed_keys(self, kind: str) -> set[str]:
+            raise RuntimeError("tool registry unavailable")
+
+    emitter = BrokenRegistry()
+    emit = _emit_input(
+        ops=[_op("upsert_statement", {"kind": "event", "text": "an invite is sent"})],
+        ledger=[_ledger_row("invite", "new", matched=["stm_1"], considered=["stm_2"])],
+    )
+    responses = _reconcile_then_adjacency() + [_message([_tool_use(EMIT_TOOL, emit)])]
+
+    with pytest.raises(RuntimeError, match="tool registry unavailable"):
+        _run(responses, emitter=emitter)
+    assert emitter.queued == []
+
+
 def test_missing_required_key_is_flagged():
     emit = _emit_input(
         ops=[_op("replace_text", {"id": "stm_1"})],  # missing required "text"
