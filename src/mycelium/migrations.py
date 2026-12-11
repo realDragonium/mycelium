@@ -1296,6 +1296,25 @@ def _migration_v31_annotations_to_statements(conn: sqlite3.Connection) -> None:
         conn.execute(f"DROP TABLE IF EXISTS {table}")
 
 
+def _migration_v32_preferred_name_mentions(conn: sqlite3.Connection) -> None:
+    """A concept's preferred name is now a mention at any length."""
+    requeue_mentions(conn)
+
+
+def requeue_mentions(conn: sqlite3.Connection) -> None:
+    """Have every statement's mentions derived again in the background."""
+    from . import timestamps
+
+    if _has_table(conn, "statements") and _has_table(conn, "mention_recompute_queue"):
+        conn.execute(
+            "INSERT INTO mention_recompute_queue (statement_id, enqueued_at) "
+            "SELECT id, ? FROM statements WHERE id NOT IN (SELECT statement_id "
+            "FROM mention_recompute_queue WHERE statement_id IS NOT NULL "
+            "AND claimed_at IS NULL)",
+            (timestamps.now(),),
+        )
+
+
 # Ordered registry. Tuple format: (target_version, migration_fn).
 # Migrations are applied in this order; each one bumps `user_version`
 # to its target after committing.
@@ -1331,6 +1350,7 @@ MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (29, _migration_v29_more_automation_stops),
     (30, _migration_v30_statement_systems),
     (31, _migration_v31_annotations_to_statements),
+    (32, _migration_v32_preferred_name_mentions),
 ]
 
 CURRENT_VERSION: int = MIGRATIONS[-1][0]

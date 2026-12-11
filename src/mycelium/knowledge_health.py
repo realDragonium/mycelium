@@ -200,13 +200,17 @@ def pending_statement_ids(drafts: sqlite3.Connection) -> set[str]:
     return {str(v) for row in rows for v in row if isinstance(v, str)}
 
 
-#: An attempt still holds for `s`: it was not skipped, its text is
-#: unchanged, no statement the attempt weighed has changed or gone, and no
-#: statement naming one of the same concepts has been written since.
+#: An attempt still holds for `s`: it was not skipped and its text is
+#: unchanged. For a statement without links it also takes that no statement
+#: the attempt weighed has changed or gone, and no statement naming one of
+#: the same concepts has been written since: either may be the partner it
+#: lacks. A linked statement is listed only for naming no concept, which
+#: nothing around it can change.
 SETTLED = (
     "EXISTS (SELECT 1 FROM curation_attempts c WHERE c.item_id = s.id "
     "AND c.outcome <> 'skipped' AND c.text = s.text "
-    "AND NOT EXISTS (SELECT 1 FROM json_each(c.neighbours) j "
+    f"AND (NOT ({_UNLINKED}) OR ("
+    "NOT EXISTS (SELECT 1 FROM json_each(c.neighbours) j "
     "LEFT JOIN statements n ON n.id = j.value "
     "WHERE n.id IS NULL OR COALESCE(n.updated_at, n.created_at, '') > c.attempted_at) "
     "AND NOT EXISTS (SELECT 1 FROM statement_mentions m "
@@ -215,7 +219,7 @@ SETTLED = (
     "JOIN statement_mentions om ON om.name_id = theirs.id "
     "JOIN statements o ON o.id = om.statement_id "
     "WHERE m.statement_id = s.id AND o.id <> s.id "
-    "AND COALESCE(o.updated_at, o.created_at, '') > c.attempted_at))"
+    "AND COALESCE(o.updated_at, o.created_at, '') > c.attempted_at))))"
 )
 
 #: An outside agent holds `s` (see `curation`); bound to the current time.

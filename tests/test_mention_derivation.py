@@ -92,8 +92,66 @@ def test_editing_text_rederives(srv):
 # ─── suspect review queue ──────────────────────────────────────────────────
 
 
+def _short_alias(srv, alias: str = "flow", name: str = "workflow") -> str:
+    entity = srv.upsert_entity(name=name, description="a flow")["entity_id"]
+    srv.upsert_name(alias, entity)
+    return entity
+
+
+def test_short_preferred_name_is_a_mention(srv):
+    srv.upsert_entity(name="flow", description="a flow")
+    sid = srv.upsert_statement(kind="state", text="the flows halt", links=[])[
+        "statement_id"
+    ]
+    assert [
+        r["entity_id"] for r in store.get_mentions(store.substrate_connection(), sid)
+    ] == [store.get_name_by_text(store.substrate_connection(), "flow")["entity_id"]]
+
+
+def test_preferring_a_short_alias_makes_it_a_mention(srv):
+    entity = _short_alias(srv)
+    sid = srv.upsert_statement(kind="state", text="the flow halts", links=[])[
+        "statement_id"
+    ]
+    plural = srv.upsert_statement(kind="state", text="two flows halt", links=[])[
+        "statement_id"
+    ]
+    assert _mentions(sid) == _mentions(plural) == []
+    conn = store.substrate_connection()
+    with store.transaction(conn):
+        store.set_preferred_name(
+            conn, entity, store.get_name_by_text(conn, "flow")["id"]
+        )
+    mention_worker.drain(conn)
+    assert _mentions(sid) == ["flow"]
+    assert _mentions(plural) == ["flows"]
+    with store.transaction(conn):
+        store.set_preferred_name(
+            conn, entity, store.get_name_by_text(conn, "workflow")["id"]
+        )
+    mention_worker.drain(conn)
+    assert _mentions(sid) == _mentions(plural) == []
+
+
+def test_approval_survives_its_name_being_preferred_for_a_while(srv):
+    entity = _short_alias(srv)
+    sid = srv.upsert_statement(kind="state", text="the flow halts", links=[])[
+        "statement_id"
+    ]
+    _legacy_approve(sid, "flow")
+    conn = store.substrate_connection()
+    for name in ("flow", "workflow"):
+        with store.transaction(conn):
+            store.set_preferred_name(
+                conn, entity, store.get_name_by_text(conn, name)["id"]
+            )
+        mention_worker.drain(conn)
+        assert _mentions(sid) == ["flow"]
+    assert _pending("approved") == ["flow"]
+
+
 def test_suspect_name_is_a_candidate_without_a_review_task(srv):
-    entity = srv.upsert_entity(name="flow", description="a flow")["entity_id"]
+    entity = _short_alias(srv)
     sid = srv.upsert_statement(kind="state", text="the flow halts", links=[])[
         "statement_id"
     ]
@@ -122,7 +180,7 @@ def _legacy_approve(sid: str, name: str) -> None:
 def test_approved_mention_survives_unrelated_recompute(srv):
     # An approval is asserted truth: a recompute triggered by an UNRELATED
     # name change must not silently destroy it.
-    srv.upsert_entity(name="flow", description="a flow")  # suspect
+    _short_alias(srv)  # suspect
     srv.upsert_entity(name="dashboard", description="distinct")  # distinctive
     sid = srv.upsert_statement(
         kind="state", text="the flow drives the dashboard", links=[]
@@ -142,7 +200,7 @@ def test_approved_mention_survives_unrelated_recompute(srv):
 def test_approved_mention_dropped_when_text_no_longer_matches(srv):
     # If the statement is edited so the approved name no longer appears, the
     # mention correctly goes away (it reflects the text, not a frozen vote).
-    srv.upsert_entity(name="flow", description="a flow")
+    _short_alias(srv)
     sid = srv.upsert_statement(kind="state", text="the flow halts", links=[])[
         "statement_id"
     ]
@@ -238,7 +296,7 @@ def test_merge_entities_recomputes(srv):
 
 
 def test_delete_statement_clears_derived_rows(srv):
-    srv.upsert_entity(name="flow", description="x")  # historical approval fixture
+    _short_alias(srv)  # historical approval fixture
     srv.upsert_entity(name="dashboard", description="y")  # distinctive → mention
     sid = srv.upsert_statement(
         kind="state", text="the dashboard and the flow", links=[]

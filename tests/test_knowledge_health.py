@@ -208,6 +208,24 @@ def test_offers_a_looked_at_statement_again_once_it_or_its_neighbourhood_changes
     assert to_connect() == ["stm_c", "stm_d", "stm_f"]
 
 
+def test_a_look_at_a_linked_statement_holds_until_its_text_changes(conn, drafts):
+    def to_connect():
+        page = knowledge_health.to_connect(conn, drafts, "unmentioned", limit=50)
+        return [i.id for i in page.items]
+
+    assert to_connect() == ["stm_b", "stm_c", "stm_e"]
+    knowledge_health.record_attempts(
+        conn, {"stm_b": ["stm_a"], "stm_c": ["stm_a"], "stm_e": []}
+    )
+    conn.execute("UPDATE curation_attempts SET attempted_at = '2026-01-01'")
+
+    conn.execute("UPDATE statements SET updated_at = '2026-02-01' WHERE id = 'stm_a'")
+    assert to_connect() == ["stm_c"]
+
+    conn.execute("UPDATE statements SET text = 'the export waits' WHERE id = 'stm_b'")
+    assert to_connect() == ["stm_b", "stm_c"]
+
+
 def test_offers_statements_beside_connected_knowledge_first(conn, drafts):
     # stm_a is linked and names the invoice concept; stm_f names it too, so
     # it comes before the isolated statements that sit earlier in id order.

@@ -5,8 +5,10 @@ from __future__ import annotations
 import sqlite3
 import uuid
 
+from .. import mentions
 from . import kernel
 from .kernel import _now, _record, _row_dict
+from .statement_mentions import enqueue_recompute_scan
 
 # --- entities ---------------------------------------------------------------
 
@@ -64,6 +66,23 @@ def delete_entity(conn: sqlite3.Connection, entity_id: str) -> None:
         _record(conn, "delete", "entity", entity_id, before=before)
 
 
+def _rematch_preferred(
+    conn: sqlite3.Connection, old_name_id: str | None, new_name_id: str | None
+) -> None:
+    """Queue a mention recompute for the names whose matching a change of
+    preferred name alters: a short name, or the plural generated from it, is
+    a mention only while preferred."""
+    if old_name_id == new_name_id:
+        return
+    for row in conn.execute(
+        "SELECT text FROM names WHERE id IN (:old, :new) "
+        "OR generated_from_name_id IN (:old, :new)",
+        {"old": old_name_id, "new": new_name_id},
+    ).fetchall():
+        if mentions.is_suspect_name(row["text"]):
+            enqueue_recompute_scan(conn, row["text"])
+
+
 def set_preferred_name(conn: sqlite3.Connection, entity_id: str, name_id: str) -> None:
     row = conn.execute(
         "SELECT entity_id, generated_from_name_id FROM names WHERE id = ?", (name_id,)
@@ -75,6 +94,7 @@ def set_preferred_name(conn: sqlite3.Connection, entity_id: str, name_id: str) -
         "UPDATE entities SET preferred_name_id = ?, updated_at = ?, updated_by = ? WHERE id = ?",
         (name_id, _now(), kernel.get_actor(), entity_id),
     )
+    _rematch_preferred(conn, before["preferred_name_id"] if before else None, name_id)
     _record(
         conn,
         "update",
@@ -113,6 +133,7 @@ def ensure_preferred_name(
         "UPDATE entities SET preferred_name_id = ?, updated_at = ?, updated_by = ? WHERE id = ?",
         (selected, _now(), kernel.get_actor(), entity_id),
     )
+    _rematch_preferred(conn, entity["preferred_name_id"], selected)
     _record(
         conn,
         "update",

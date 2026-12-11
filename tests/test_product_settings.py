@@ -96,6 +96,22 @@ def test_an_outgrown_default_is_raised_once_from_the_old_value(db, model, field,
     assert getattr(settings.get(model), field) == old
 
 
+def test_a_saved_automatic_connect_pass_is_switched_off_once(db):
+    on = settings.ConnectSettings(connect_automatically=True, decide_duplicates=True)
+    db.execute(
+        "INSERT INTO product_settings VALUES ('connect', 1, ?)",
+        (on.model_dump_json(),),
+    )
+    with prompt_store._writing(db):
+        settings.switch_off_automatic_connect(db)
+    saved = settings.get(settings.ConnectSettings)
+    assert (saved.connect_automatically, saved.decide_duplicates) == (False, True)
+    save(on)
+    with prompt_store._writing(db):
+        settings.switch_off_automatic_connect(db)
+    assert settings.get(settings.ConnectSettings).connect_automatically
+
+
 @pytest.mark.parametrize(
     ("model", "saved", "field", "expected", "logged"),
     [

@@ -289,9 +289,10 @@ def test_v5_upgrade_enqueues_existing_statements_for_rederive():
 
     conn = store.connect(":memory:")
     store.migrate(conn)  # fresh → v5
-    # Simulate a pre-v5 corpus: an entity "result" (6 chars → suspect under the
+    # Simulate a pre-v5 corpus: an alias "result" (6 chars → suspect under the
     # new rules) and a statement hand-asserted to mention it.
     eid = store.create_entity(conn, None)
+    store.create_name(conn, "evaluation outcome", eid)
     nid = store.create_name(conn, "result", eid)
     sid = store.create_statement(conn, "state", "the result is cached")
     conn.execute(
