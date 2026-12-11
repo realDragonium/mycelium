@@ -174,8 +174,8 @@ sudo systemctl restart mycelium
    user with the `admin` role (because your email matches
    `MYCELIUM_BOOTSTRAP_ADMIN_EMAIL` and there are no other admins
    yet), and drops you on the UI logged in.
-5. Visit **Settings**. The "Members & invites" section should be
-   visible — admin only.
+5. Open **Settings → Members & invites**. It should show the
+   **Members** table; anyone but an admin sees a notice instead.
 
 ---
 

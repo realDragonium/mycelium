@@ -283,8 +283,8 @@ process exits with status 1, so systemd restarts it.
    You can also go straight to `https://mycelium.example.com/auth/login`.
 3. Log in with the **same email** you put in
    `MYCELIUM_BOOTSTRAP_ADMIN_EMAIL`.
-4. You're now the admin. Visit **Settings** in the top nav — you should
-   see the "Members & invites" admin section.
+4. You're now the admin. Open **Settings → Members & invites** — you should
+   see the **Members** table.
 
 If you see a 403 "this account is not authorized — request an invite"
 instead, double-check that:

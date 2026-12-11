@@ -305,7 +305,7 @@ The system SHALL import an archive that carries media bytes inside `media.jsonl`
 - **THEN** the import succeeds, 39 items have their bytes, and a warning names the other
 
 ### Requirement: Export refuses an archive that would miss media bytes
-The system MUST fail an export, asking to be run again, when an item is replaced or deleted while it runs, and MUST fail it when an item's bytes still wait in the media database for the move at startup.
+The system MUST fail an export, asking to be run again, when an item is replaced or deleted while it runs, and MUST fail it when bytes that match an item's content hash still wait in the media database for the move at startup.
 
 #### Scenario: Replaced during export
 - **WHEN** a screenshot is replaced while `mycelium export` runs, after its item was read

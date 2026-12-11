@@ -462,7 +462,7 @@ A `duplicate` item SHALL be a statement pair from the statement duplicate audit 
 - **THEN** the pair is not offered again
 
 ### Requirement: Concept items
-An `undescribed` item SHALL be a concept with a blank description, and an `unused` item a concept no statement mentions, each left out while an undecided draft names it. A release SHALL be remembered until the concept's names or description change, and for an `undescribed` item also until a statement naming it changes.
+An `undescribed` item SHALL be a concept with a blank description, and an `unused` item a concept no statement mentions or has as its system, each left out while an undecided draft names it. A release SHALL be remembered until the concept's names or description change, and for an `undescribed` item also until a statement naming it changes.
 
 #### Scenario: Concept described by a draft
 - **WHEN** an agent proposes a description for an undescribed concept in its draft and releases it `proposed`
