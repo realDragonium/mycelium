@@ -17,7 +17,7 @@ from typing import Any
 from pydantic import JsonValue
 
 from .. import agentloop, ai_prompts
-from ..agentloop import ToolCallRecord, write_record  # noqa: F401 — re-exported
+from ..agentloop import ToolCallRecord
 from ..ai import Provider
 from ..tracing import SpanRecorder
 

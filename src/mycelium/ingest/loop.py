@@ -188,7 +188,7 @@ def run(
     result.trace["prompts"] = [instructions.reference().model_dump(mode="json")]
 
     if config.trace_log_path:
-        from .trace import write_record
+        from ..agentloop import write_record
 
         write_record(config.trace_log_path, result.trace)
     return result

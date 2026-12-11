@@ -590,10 +590,11 @@ def list_tokens(conn: sqlite3.Connection, user_id: str) -> list[sqlite3.Row]:
 def get_token(conn: sqlite3.Connection, token_id: str) -> sqlite3.Row | None:
     """A single token row by id, or None. Used to read back a freshly minted
     token for serialization."""
-    return conn.execute(
+    row: sqlite3.Row | None = conn.execute(
         f"SELECT {_TOKEN_COLUMNS} FROM mcp_tokens WHERE id = ?",
         (token_id,),
     ).fetchone()
+    return row
 
 
 def _ensure_local_admin_row(conn: sqlite3.Connection) -> str:
@@ -674,9 +675,10 @@ def list_users(conn: sqlite3.Connection) -> list[sqlite3.Row]:
 
 def get_user(conn: sqlite3.Connection, user_id: str) -> sqlite3.Row | None:
     """A single user row by id, or None."""
-    return conn.execute(
+    row: sqlite3.Row | None = conn.execute(
         f"SELECT {_USER_COLUMNS} FROM users WHERE id = ?", (user_id,)
     ).fetchone()
+    return row
 
 
 def update_user(
@@ -744,7 +746,7 @@ def create_invite(
         "VALUES (?, ?, ?, ?, ?, ?)",
         (invite_id, email, role, token, invited_by, _now()),
     )
-    row = conn.execute(
+    row: sqlite3.Row | None = conn.execute(
         "SELECT id, email, role, token, created_at, expires_at FROM invites WHERE id = ?",
         (invite_id,),
     ).fetchone()
@@ -809,7 +811,8 @@ def _consume_invite(conn: sqlite3.Connection, email: str) -> str | None:
     ).fetchone()
     if row is None:
         return None
-    return row["role"]
+    role: str = row["role"]
+    return role
 
 
 def _accept_invite(conn: sqlite3.Connection, email: str, user_id: str) -> None:
@@ -893,7 +896,8 @@ def find_or_create_user(
             "UPDATE users SET last_login_at = ? WHERE id = ?",
             (_now(), row["id"]),
         )
-        return row["id"]
+        user_id: str = row["id"]
+        return user_id
 
     if not email or not email_verified:
         return None
@@ -915,7 +919,8 @@ def find_or_create_user(
             "WHERE id = ?",
             (issuer, subject, _now(), row["id"]),
         )
-        return row["id"]
+        user_id = row["id"]
+        return user_id
 
     invited_role = _consume_invite(conn, email)
     bootstrap_email = (

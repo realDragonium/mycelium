@@ -127,7 +127,7 @@ def _json_schema_for(func: Callable[..., Any]) -> dict:
     # pydantic's overloads can't tell **fields apart from its __config__-style
     # keywords, so no overload matches a plain field mapping.
     model = create_model(func.__name__ + "Args", **fields)  # type: ignore[call-overload]
-    schema = model.model_json_schema()
+    schema: dict[str, object] = model.model_json_schema()
     schema.pop("title", None)
     schema["type"] = "object"
     return schema
