@@ -86,7 +86,6 @@ module = [
     "mycelium.ask.substrate",
     "mycelium.docgen.schema",
     "mycelium.drafts_store",
-    "mycelium.ingest.loop",
     "mycelium.ingest.schema",
 ]
 disallow_any_generics = false
