@@ -260,7 +260,7 @@ The system SHALL refuse a review request while the mode is `off`, when no model 
 - **THEN** the request is refused and no attempt is recorded on the draft
 
 ### Requirement: Review attempt record
-The system SHALL record each review attempt (id `drv_` plus 12 hex characters), shown as the draft's latest `review_assessment`, with `status` (`running`, `completed`, `failed`), `mode`, `draft_revision`, `stale`, `provider`, `model`, `reviewer_id`, settings revisions, `label`, `rationale`, `questions`, `corrections`, `contradictions`, `attempt`, `retries`, `answers`, `application`, `detail` and `review_id`.
+The system SHALL record each review attempt (id `drv_` plus 12 hex characters), shown as the draft's latest `review_assessment`, with `status` (`running`, `completed`, `failed`), `mode`, `draft_revision`, `stale`, `provider`, `model`, `reviewer_id`, settings revisions, `label`, `rationale`, `questions`, `corrections`, `contradictions`, `retries`, `answers`, `application`, `detail` and `review_id`.
 
 #### Scenario: Completed advisory attempt
 - **WHEN** a `review-only` attempt finishes with a `good` label
@@ -416,7 +416,7 @@ The system SHALL, after automatically applying a draft whose assessment lists co
 - **THEN** an open knowledge gap references the draft and that statement
 
 ### Requirement: Retry sweep
-The system SHALL, every 60 seconds while the mode is not `off` and credentials are present, retry a submitted draft's latest attempt that failed without recording a review, once 5 minutes times 2 to the power of its retry count have passed since it finished, within the review failure limit, and only while that failure is under 160 minutes old or under twice that wait. Each retry SHALL be a first attempt. `MYCELIUM_DISABLE_REVIEW_SWEEP=1` SHALL disable the sweep.
+The system SHALL, every 60 seconds while the mode is not `off` and credentials are present, retry a submitted draft's latest attempt that failed without recording a review, once 5 minutes times 2 to the power of its retry count have passed since it finished, within the review failure limit, and only while that failure is under 160 minutes old or under twice that wait. Each retry SHALL pass the failure to the reviewer. `MYCELIUM_DISABLE_REVIEW_SWEEP=1` SHALL disable the sweep.
 
 #### Scenario: Failure older than the window
 - **WHEN** a draft's latest attempt failed more than 160 minutes ago, as in a restored copy of another instance
@@ -529,15 +529,15 @@ The system SHALL treat the review mode as `off` while the instance is quarantine
 - **WHEN** a draft is submitted while the instance is quarantined and review is saved as `review-and-apply`
 - **THEN** no review attempt starts
 
-### Requirement: Rerun and rejection after a failed attempt
-The system SHALL, in `review-and-apply` mode with the gate on, start one more attempt (`attempt: 2`) when an attempt fails without recording a review, passing the failure to the reviewer; when that second attempt also fails, the draft SHALL be rejected with an authoritative `rejected` review and a knowledge gap, unless the failure came from the model provider, which SHALL leave the draft `submitted`.
+### Requirement: Rejection after the last retry fails
+The system SHALL, in `review-and-apply` mode with the gate on, reject a draft with an authoritative `rejected` review and a knowledge gap when the last retry `failure_retries` allows fails without recording a review, unless that failure came from the model provider, which SHALL leave the draft `submitted`. A draft SHALL NOT be rejected for a failure while `failure_retries` is 0.
 
-#### Scenario: Invalid correction twice
-- **WHEN** both attempts on a draft fail because a correction leaves a phrasing finding
-- **THEN** the draft is rejected with a rationale saying automatic review failed twice
+#### Scenario: Invalid correction on every retry
+- **WHEN** a draft's first attempt and both default retries fail because a correction leaves a phrasing finding
+- **THEN** the draft is rejected with a rationale saying automatic review failed 3 times
 
 #### Scenario: Provider outage
-- **WHEN** both attempts fail with a model provider error
+- **WHEN** the first attempt and every retry fail with a model provider error
 - **THEN** the draft remains `submitted`
 
 ### Requirement: Part-wise review outcome
@@ -758,7 +758,7 @@ The system SHALL start another review after refreshed alias suggestions at most 
 - **THEN** no further review starts and the run notes why
 
 ### Requirement: Review failure limit
-The system SHALL count the immediate rerun of a failed review and every sweep retry toward one limit, `failure_retries` (draft review limits, default 2); a sweep retry gets the rerun only while the limit allows. Past the limit the draft's review SHALL be listed as a stopped automation, and nothing retries it until the draft changes or an admin retries it, which starts the count over.
+The system SHALL retry a failed review only through the sweep, at most `failure_retries` times in a row (draft review limits, default 2). Past the limit the draft's review SHALL, unless the draft was rejected for it, be listed as a stopped automation, and nothing retries it until the draft changes or an admin retries it, which starts the count over.
 
 #### Scenario: Past the limit
 - **WHEN** the provider keeps failing and a draft's review has been retried `failure_retries` times

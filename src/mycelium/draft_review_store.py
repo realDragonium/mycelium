@@ -7,7 +7,7 @@ import uuid
 from collections.abc import Callable, Sequence, Set
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 from typing_extensions import TypedDict
 
 from . import ai_prompts, timestamps
@@ -172,7 +172,7 @@ class ReviewRun(BaseModel):
     #: Each part's own assessment when the draft was reviewed in parts;
     #: empty when it was reviewed whole.
     parts: list[PartReview] = Field(default_factory=list)
-    attempt: int = 1
+    #: Reviews in a row the sweep started after a failed one.
     retries: int = 0
     #: Reviews in a row started automatically after refreshed alias suggestions.
     refreshes: int = 0
@@ -182,6 +182,16 @@ class ReviewRun(BaseModel):
     detail: str | None = None
     started_at: str = Field(default_factory=timestamps.now)
     finished_at: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _without_attempt(cls, data: object) -> object:
+        """Earlier releases stored `attempt`, numbering the immediate rerun of
+        a failed review. Delete when the upgrade floor passes the first
+        release that no longer writes it."""
+        if isinstance(data, dict):
+            return {key: value for key, value in data.items() if key != "attempt"}
+        return data
 
 
 def migrate(conn: sqlite3.Connection) -> None:

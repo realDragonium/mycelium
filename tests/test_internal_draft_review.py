@@ -5,7 +5,6 @@ import httpx
 import pytest
 
 from mycelium import (
-    ai,
     auth,
     draft_review_model,
     draft_review_runs,
@@ -337,8 +336,8 @@ def test_correction_leaving_a_phrasing_finding_fails_naming_it(
     _request(draft_id)
     result = _result(draft_id)
     assert result["status"] == "failed"
-    assert "still has operation findings" in result["previous_failure"]
-    assert "because" in result["previous_failure"]
+    assert "still has operation findings" in result["detail"]
+    assert "because" in result["detail"]
 
 
 def test_default_application_gate_and_bad_reviewer(running_app, monkeypatch):
@@ -474,7 +473,7 @@ def test_supporting_knowledge_change_blocks_automatic_action(running_app, monkey
     result = _result(draft_id)
     assert result["status"] == "failed", result
     assert "supporting knowledge changed" in result["detail"]
-    assert result["application"] == "rejected"
+    assert result["application"] == "unapplied"
     assert server.list_entities()["entities"] == []
 
 
@@ -547,13 +546,11 @@ def test_failed_correction_batch_rolls_back_all_edits(running_app, monkeypatch):
     _request(draft_id)
     result = _result(draft_id)
     assert result["status"] == "failed", result
-    assert result["application"] == "rejected"
+    assert result["application"] == "unapplied"
     after = server.get_draft(draft_id)
     assert before["ops"] == after["ops"]
     assert before["revision"] == after["revision"]
-    assert [
-        r["outcome"] for r in drafts_store.list_reviews(server._drafts_db(), draft_id)
-    ] == ["rejected"]
+    assert drafts_store.list_reviews(server._drafts_db(), draft_id) == []
 
 
 def test_source_attach_invalidates_completed_assessment(running_app, monkeypatch):
@@ -1000,12 +997,14 @@ def test_uninspected_glossary_cannot_be_automatically_overwritten(
     finally:
         auth.current_principal.reset(token)
     result = _result(draft_id)
-    assert result["application"] == "rejected", result
     if as_correction:
+        assert result["status"] == "failed", result
         assert "supported tool_name" in result["detail"]
+        assert server.get_draft(draft_id)["status"] == "submitted"
     else:
+        assert result["application"] == "rejected", result
         assert "upsert_link_type" in result["rationale"]
-    assert server.get_draft(draft_id)["status"] == "rejected"
+        assert server.get_draft(draft_id)["status"] == "rejected"
     assert "Original glossary meaning" in json.dumps(server.list_link_types())
     assert "Uninspected overwrite" not in json.dumps(server.list_link_types())
 
@@ -1062,43 +1061,18 @@ def test_rejected_draft_is_filed_as_gap(running_app, monkeypatch):
     assert row["draft_id"] == draft_id
 
 
-def test_draft_failure_is_retried_once_then_rejected(running_app, monkeypatch):
-    calls = []
-
-    def model(context):
-        calls.append(context)
-        raise ValueError("Fixture draft defect")
-
-    monkeypatch.setattr(draft_review_runs, "RUNNER", model)
-    _automatic()
-    draft_id = _draft()
-    result = _result(draft_id)
-    assert len(calls) == 2
-    assert "previous_attempt_failure" not in json.loads(calls[0])
-    assert json.loads(calls[1])["previous_attempt_failure"] == "Fixture draft defect"
-    assert result["attempt"] == 2
-    assert result["application"] == "rejected"
-    assert server.get_draft(draft_id)["status"] == "rejected"
-    [gap] = _gaps()
-    assert "Fixture draft defect" in gap
-
-
-def test_provider_failure_is_retried_once_and_never_rejects(running_app, monkeypatch):
-    calls = []
-
-    def model(context):
-        calls.append(context)
-        raise ai.ModelError("Fixture provider outage")
-
-    monkeypatch.setattr(draft_review_runs, "RUNNER", model)
-    _automatic()
-    draft_id = _draft()
-    result = _result(draft_id)
-    assert len(calls) == 2
-    assert result["status"] == "failed"
-    assert result["application"] == "unapplied"
-    assert server.get_draft(draft_id)["status"] == "submitted"
-    assert _gaps() == []
+def _stored_by_an_earlier_release(conn, run, body):
+    status = json.loads(body)["status"]
+    with store.transaction(conn):
+        conn.execute(
+            "INSERT INTO draft_review_runs(id, draft_id, status, body_json) "
+            "VALUES (?, ?, ?, ?)",
+            (run.run_id, run.draft_id, status, body),
+        )
+        conn.execute(
+            "UPDATE drafts SET review_assessment_json = ? WHERE id = ?",
+            (body, run.draft_id),
+        )
 
 
 def test_upgrade_fails_a_review_an_earlier_budget_paused(review_server):
@@ -1107,21 +1081,24 @@ def test_upgrade_fails_a_review_an_earlier_budget_paused(review_server):
     run = draft_review_store.new(draft_id, "review-and-apply", 1)
     run.finished_at = run.started_at
     body = run.model_dump_json().replace('"status":"running"', '"status":"paused"')
-    with store.transaction(conn):
-        conn.execute(
-            "INSERT INTO draft_review_runs(id, draft_id, status, body_json) "
-            "VALUES (?, ?, 'paused', ?)",
-            (run.run_id, draft_id, body),
-        )
-        conn.execute(
-            "UPDATE drafts SET review_assessment_json = ? WHERE id = ?",
-            (body, draft_id),
-        )
+    _stored_by_an_earlier_release(conn, run, body)
 
     drafts_store.migrate(conn)
 
     assert draft_review_store.get(conn, run.run_id).status == "failed"
     assert draft_review_store.latest(conn, draft_id).status == "failed"
+
+
+def test_a_review_stored_with_its_attempt_number_still_reads(review_server):
+    draft_id = _draft()
+    conn = server._drafts_db()
+    run = draft_review_store.new(draft_id, "review-and-apply", 1)
+    run.status, run.retries, run.finished_at = "failed", 1, run.started_at
+    body = run.model_dump_json().replace('"retries":1', '"attempt":2,"retries":1')
+    _stored_by_an_earlier_release(conn, run, body)
+
+    assert draft_review_store.get(conn, run.run_id).retries == 1
+    assert draft_review_store.latest(conn, draft_id).retries == 1
 
 
 def test_new_statement_context_includes_its_closest_live_statements(

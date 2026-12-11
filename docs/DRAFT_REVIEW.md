@@ -231,22 +231,19 @@ created. The reviewer corrects the live statement and lists the
 contradiction, or, when the live one is newer, drops, edits or strikes the
 draft's conflicting part. Failed knowledge reads, oversized
 context, API errors, refusals, and incomplete or invalid model output are
-explicit failed attempts and never authorize application. In
-`review-and-apply` with the application gate on, a failed attempt that recorded
-no review is run once more; if that fails too, the draft is rejected, unless
-the failure came from the model provider, which leaves the draft submitted. In
-`review-only` or with the gate off, a failed attempt is not rerun; only the
-sweep below retries it.
+explicit failed attempts and never authorize application.
 
-A sweep retries submitted drafts whose latest attempt failed without recording a
-review, such as provider failures, an unusable reviewer account, and attempts
-interrupted by a restart. It runs every minute while review is on and starts a
-retry 5 minutes after the failure, doubling the wait each time. The single
-rerun and every sweep retry count toward one limit, **Retries of a failed
-draft review** (**Settings → Limits → Draft review**, `failure_retries`,
-default 2): with the default a draft is reviewed at most three times after
-failures. A sweep retry gets the single rerun only while the limit allows it.
-Past the limit the draft stays submitted and is listed under [Stopped
+A sweep is the one thing that retries a failed review by itself. It retries
+submitted drafts whose latest attempt failed without recording a review, such
+as provider failures, an unusable reviewer account, and attempts interrupted
+by a restart. It runs every minute while review is on and starts a retry 5
+minutes after the failure, doubling the wait each time, and passes the failure
+to the reviewer. The retries are limited by **Retries of a failed draft
+review** (**Settings → Limits → Draft review**, `failure_retries`, default 2):
+with the default a draft is reviewed at most three times in a row. In
+`review-and-apply` with the application gate on, a draft whose last retry
+fails too is rejected, unless that failure came from the model provider. Any
+other draft past the limit stays submitted and is listed under [Stopped
 automations](KNOWLEDGE_HEALTH.md#stopped-automations) with the last failure;
 nothing retries it until the draft changes or an admin's **Retry** there,
 which starts the count over, as a curator's **Run again** or a backlog review
@@ -438,8 +435,8 @@ findings, at most twice before the attempt fails. A valid one is acted on
 exactly as the internal reviewer's assessment, with the agent's principal as
 the reviewer: the same exact-state checks, **Apply automatically** policy,
 application gate, review records and knowledge gaps. In `review-only` it is
-advisory and a person decides. A failed attempt is followed up, swept and
-retried as a model's is, each time as a new task.
+advisory and a person decides. A failed attempt is swept and retried as a
+model's is, each time as a new task.
 
 While an external agent reviews, drafts held with corrections are part of the
 backlog: **Review N waiting drafts** queues a task for each, so another
@@ -475,8 +472,7 @@ interfaces expose the latest `review_assessment`, including the items below.
 - Selected provider/model, reviewer ID, and control/model settings revisions. Historical attempts
   retain unknown metadata; a selected model does not imply a provider was called.
 - Label (`good`, `changes_suggested`, `reject`, `needs_context`), rationale,
-  questions, concrete suggested corrections, resolved contradictions, and the
-  attempt number (2 for the automatic rerun after a failure).
+  questions, concrete suggested corrections and resolved contradictions.
 - Application outcome (`unapplied`, `applied`, `rejected`, `needs_human`,
   `held`) and
   explanatory detail.

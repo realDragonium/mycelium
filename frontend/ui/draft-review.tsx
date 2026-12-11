@@ -30,7 +30,7 @@ interface Assessment {
   provider?: string | null; model?: string | null; reasoning_effort?: string | null; mode?: string | null; reviewer_id?: string | null;
   application?: 'unapplied' | 'applied' | 'rejected' | 'needs_human' | 'held' | null; draft_revision?: number;
   rationale?: string | null; detail?: string | null; questions: string[]; corrections: Correction[];
-  contradictions?: Contradiction[]; parts?: AssessmentPart[]; answers?: Answer[]; attempt?: number; previous_failure?: string | null;
+  contradictions?: Contradiction[]; parts?: AssessmentPart[]; answers?: Answer[]; retries?: number; previous_failure?: string | null;
 }
 // The reviewer stopped to ask a person rather than reject: the draft waits
 // until a curator answers, then the reviewer runs again with the answer.
@@ -133,7 +133,7 @@ function AssessmentPanel({ assessment }: { assessment: Assessment }) {
         <h3 className="section-label">Contradictions with existing knowledge</h3>
         <ul>{assessment.contradictions.map((c, i) => <li key={i}><Ref id={c.statement_id} />: {c.resolution}</li>)}</ul>
       </>}
-      {!!assessment.previous_failure && <p className="hint">Attempt {assessment.attempt}; the previous attempt failed: {assessment.previous_failure}</p>}
+      {!!assessment.previous_failure && <p className="hint">Retry {assessment.retries}; the previous review failed: {assessment.previous_failure}</p>}
       {assessment.corrections.length > 0 && <>
         <h3 className="section-label">Suggested corrections</h3>
         <ul>{assessment.corrections.map((c, i) => (

@@ -391,12 +391,19 @@ def _due(run):
     return _finished(run) + draft_review_runs.RETRY_BACKOFF * (1 << run.retries)
 
 
+def _retried_to_the_limit(draft_id):
+    for retry in (1, 2):
+        assert draft_review_runs.sweep(_due(_latest(draft_id))) == [draft_id]
+        assert _latest(draft_id).retries == retry
+    return _latest(draft_id)
+
+
 def test_sweep_retries_a_provider_failure_after_backoff(curated_app, monkeypatch):
     _automatic()
     _failing_provider(monkeypatch)
     draft_id = _draft()
     failed = _latest(draft_id)
-    assert (failed.status, failed.attempt, failed.retries) == ("failed", 2, 1)
+    assert (failed.status, failed.retries) == ("failed", 0)
     due = _due(failed)
     monkeypatch.setattr(draft_review_runs, "RUNNER", lambda context: _assessment())
 
@@ -404,7 +411,7 @@ def test_sweep_retries_a_provider_failure_after_backoff(curated_app, monkeypatch
     assert draft_review_runs.sweep(due) == [draft_id]
 
     retried = _latest(draft_id)
-    assert (retried.attempt, retried.retries) == (1, 2)
+    assert retried.retries == 1
     assert retried.previous_failure == "Fixture provider outage"
     assert retried.application == "applied"
     assert server.get_draft(draft_id)["status"] == "approved"
@@ -442,9 +449,7 @@ def test_a_review_past_its_failure_retries_stops_until_an_admin_retries_it(
     _automatic()
     _failing_provider(monkeypatch)
     draft_id = _draft()
-    assert draft_review_runs.sweep(_due(_latest(draft_id))) == [draft_id]
-    exhausted = _latest(draft_id)
-    assert (exhausted.attempt, exhausted.retries) == (1, 2)
+    exhausted = _retried_to_the_limit(draft_id)
 
     later = _finished(exhausted) + timedelta(days=30)
     assert draft_review_runs.sweep(later) == []
@@ -461,35 +466,67 @@ def test_a_review_past_its_failure_retries_stops_until_an_admin_retries_it(
         json={"kind": "draft_review", "item_id": draft_id},
     ).json() == {"retried": True}
     assert draft_review_runs.sweep(later) == [draft_id]
-    assert (_latest(draft_id).attempt, _latest(draft_id).retries) == (2, 1)
+    assert _latest(draft_id).retries == 0
     assert client.get("/api/knowledge-health").json()["stopped"] == []
 
 
-def test_sweep_recovers_restarts_and_configuration_failures(curated_app):
-    interrupted = _draft()
+def test_a_draft_whose_last_retry_fails_on_the_draft_is_rejected(
+    curated_app, monkeypatch
+):
+    contexts = []
+
+    def model(context):
+        contexts.append(json.loads(context))
+        raise ValueError("Fixture draft defect")
+
+    monkeypatch.setattr(draft_review_runs, "RUNNER", model)
+    _automatic()
+    draft_id = _draft()
+    assert _latest(draft_id).status == "failed"
+    assert server.get_draft(draft_id)["status"] == "submitted"
+
+    last = _retried_to_the_limit(draft_id)
+
+    assert last.application == "rejected"
+    assert server.get_draft(draft_id)["status"] == "rejected"
+    assert [c.get("previous_attempt_failure") for c in contexts] == [
+        None,
+        "Fixture draft defect",
+        "Fixture draft defect",
+    ]
+    [gap] = store.list_knowledge_gaps(server._db())
+    assert "failed 3 times: Fixture draft defect" in gap["text"]
+
+
+def test_sweep_recovers_a_review_a_restart_interrupted(curated_app):
+    draft_id = _draft()
     conn = server._drafts_db()
     with store.transaction(conn):
         run = draft_review_store.new(
-            interrupted, "review-and-apply", server.get_draft(interrupted)["revision"]
+            draft_id, "review-and-apply", server.get_draft(draft_id)["revision"]
         )
         draft_review_store.save(conn, run)
     draft_review_store.mark_orphaned(conn)
     _automatic()
+
+    assert draft_review_runs.sweep(_due(_latest(draft_id))) == [draft_id]
+
+    assert _latest(draft_id).retries == 1
+    assert server.get_draft(draft_id)["status"] == "approved"
+
+
+def test_sweep_recovers_a_review_that_could_not_start(curated_app):
+    _automatic()
     reviewer = draft_review_runs.draft_review_settings.load().reviewer_id
     set_review_controls(reviewer_id="local-admin")
-    misconfigured = _draft()
-    assert "active real writer" in _latest(misconfigured).detail
+    draft_id = _draft()
+    assert "active real writer" in _latest(draft_id).detail
     set_review_controls(reviewer_id=reviewer)
 
-    later = datetime.fromisoformat(_latest(misconfigured).finished_at) + timedelta(
-        hours=1
-    )
-    assert sorted(draft_review_runs.sweep(later)) == sorted(
-        [interrupted, misconfigured]
-    )
-    draft_review_runs.wait_all()
-    assert server.get_draft(interrupted)["status"] == "approved"
-    assert server.get_draft(misconfigured)["status"] == "approved"
+    assert draft_review_runs.sweep(_due(_latest(draft_id))) == [draft_id]
+
+    assert _latest(draft_id).application == "applied"
+    assert server.get_draft(draft_id)["status"] == "approved"
 
 
 def test_sweep_leaves_settled_and_unreviewed_drafts_alone(curated_app, monkeypatch):

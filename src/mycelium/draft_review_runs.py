@@ -147,7 +147,6 @@ def start(
     draft_id: str,
     *,
     rerun: bool = False,
-    attempt: int = 1,
     retries: int = 0,
     refreshes: int = 0,
     previous_failure: str | None = None,
@@ -202,7 +201,6 @@ def start(
         _set_runner(run, settings)
         run.settings_revision = settings.revision
         run.model_settings_revision = settings.model_revision
-        run.attempt = attempt
         run.retries = retries
         run.refreshes = refreshes
         run.previous_failure = previous_failure
@@ -277,9 +275,9 @@ def on_submitted(draft_id: str) -> None:
         logger.exception("could not start internal draft review for %s", draft_id)
 
 
-# A failed run is retried after RETRY_BACKOFF, doubling per retry, up to
-# ReviewSettings.failure_retries times in all, the immediate second attempt
-# included. A failure older than RETRY_WINDOW, or twice its backoff if that
+# The sweep is the one way a failed run is reviewed again unasked: after
+# RETRY_BACKOFF, doubling per retry, up to ReviewSettings.failure_retries
+# times. A failure older than RETRY_WINDOW, or twice its backoff if that
 # is longer, did not happen under this process's watch: a restored copy of
 # another instance, or a long outage of this one. Retrying it would review,
 # and possibly apply, old drafts unasked, so it is left for the backlog
@@ -317,37 +315,27 @@ def sweep(now: datetime | None = None) -> list[str]:
             continue
         if _exhausted(run, retries):
             if _stop_or_retried(substrate, run, now):
-                again = _start_retry(row["id"], run, now, attempt=1, retries=0)
-                if again:
+                if _start_retry(run, now, retries=0):
                     with store.transaction(substrate):
                         automation_stops.clear(substrate, "draft_review", [row["id"]])
                     started.append(row["id"])
             continue
         if not _retry_due(run, now, retries):
             continue
-        if _start_retry(
-            row["id"], run, now, attempt=1, retries=run.retries + 1, limit=retries
-        ):
+        if _start_retry(run, now, retries=run.retries + 1, limit=retries):
             started.append(row["id"])
     return started
 
 
 def _start_retry(
-    draft_id: str,
-    run: ReviewRun,
-    now: datetime,
-    *,
-    attempt: int,
-    retries: int,
-    limit: int | None = None,
+    run: ReviewRun, now: datetime, *, retries: int, limit: int | None = None
 ) -> bool:
     """`limit` None: an admin retried the run, so it starts whatever its
     timing."""
     try:
         start(
-            draft_id,
+            run.draft_id,
             rerun=True,
-            attempt=attempt,
             retries=retries,
             previous_failure=run.detail,
             admit=_still_due(run, now, limit),
@@ -355,7 +343,7 @@ def _start_retry(
     except NotAdmitted:
         return False
     except Exception:
-        logger.exception("could not retry review of %s", draft_id)
+        logger.exception("could not retry review of %s", run.draft_id)
         return False
     return True
 
@@ -604,7 +592,8 @@ def _next_backlog_draft() -> str | None:
 
 
 def _wait_for(draft_id: str) -> None:
-    """Until the draft's review, including its automatic rerun, is done."""
+    """Until the draft's review, including one it starts after refreshed
+    alias suggestions, is done."""
     conn = drafts_store.connection()
     while (run := draft_review_store.latest(conn, draft_id)) is not None:
         future = _futures.get(run.run_id)
@@ -1800,17 +1789,19 @@ def newer_knowledge(draft_id: str) -> str | None:
 def _follow_up(
     run: ReviewRun, settings: draft_review_settings.Snapshot, *, systemic: bool
 ) -> None:
-    # Nobody approves drafts by hand, so a failed automatic review must not
-    # leave its draft queued: run it once more, then reject it unless the
-    # failure was the model provider's rather than the draft's. A run that
-    # already recorded its review failed while applying, which
-    # apply_reviewed_draft recovers.
+    # Nobody approves drafts by hand, so a draft whose automatic review keeps
+    # failing must not stay queued: when its last retry fails too it is
+    # rejected, unless the failure was the model provider's rather than the
+    # draft's, which leaves it to be listed as stopped. A run that already
+    # recorded its review failed while applying, which apply_reviewed_draft
+    # recovers.
     from .server import (
         draft_application,
     )  # local import: loading it loads the server package
 
     if (
-        run.mode != "review-and-apply"
+        systemic
+        or run.mode != "review-and-apply"
         or mode() != "review-and-apply"
         or run.review_id is not None
         or run.application != "unapplied"
@@ -1819,15 +1810,7 @@ def _follow_up(
         return
     try:
         retries = product_settings.get(product_settings.ReviewSettings).failure_retries
-        if run.attempt == 1 and run.retries < retries:
-            start(
-                run.draft_id,
-                rerun=True,
-                attempt=2,
-                retries=run.retries + 1,
-                previous_failure=run.detail,
-            )
-        elif run.attempt > 1 and not systemic:
+        if 0 < retries <= run.retries:
             _reject(run, settings)
     except Exception:
         logger.exception("could not follow up failed review %s", run.run_id)
@@ -1836,7 +1819,7 @@ def _follow_up(
 def _reject(run: ReviewRun, settings: draft_review_settings.Snapshot) -> None:
     from . import server  # local import: server registers the review tools
 
-    reason = f"Automatic review failed twice: {run.detail}"
+    reason = f"Automatic review failed {run.retries + 1} times: {run.detail}"
     with store.write_lock():
         inspection = server.inspect_draft_review(run.draft_id)
         if inspection["draft"].get("status") != "submitted":
@@ -2403,8 +2386,8 @@ def _submit_agent_review(
         findings = [agent_tasks.Finding(check="review", problem=str(exc))]
         if left := agent_tasks.retries_left(task):
             return agent_tasks.refused(conn, task, findings, left)
-        # The agent stands as reviewer of the failed attempt, as a model
-        # does, so a second failure can reject the draft.
+        # The agent stands as reviewer of the failed run, as a model does,
+        # so the failure of its last retry can reject the draft.
         run.reviewer_id = claimant
         _fail_agent_run(
             run, settings, f"The agent's review was refused too often: {exc}"

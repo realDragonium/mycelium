@@ -151,9 +151,8 @@ class ReviewSettings(RequestLimits):
     #: Automatic reviews again after refreshed alias suggestions, before
     #: the draft waits for a person to start its review again.
     refresh_reviews: int = Field(default=2, ge=0)
-    #: Automatic reviews again after a failed review, the immediate second
-    #: attempt included, before the draft stops until it changes or an admin
-    #: retries it.
+    #: Automatic reviews again after a failed review, before the draft is
+    #: rejected or stops until it changes or an admin retries it.
     failure_retries: int = Field(default=2, ge=0)
 
 
