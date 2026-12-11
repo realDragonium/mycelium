@@ -51,6 +51,7 @@ from . import (
     product_settings,
     request_timing,
     store,
+    workers,
 )
 from .audiences import Audience
 from .doc_plans import Item
@@ -987,7 +988,7 @@ def plan(
         doc_plans.finish_plan(drafts, plan_id, error=f"{type(exc).__name__}: {exc}")
 
 
-_threads: dict[str, threading.Thread] = {}
+runs = workers.Runs("docplan")
 _start_lock = threading.Lock()
 WAITING_FOR_AGENT = "Waiting for an agent"
 
@@ -998,8 +999,6 @@ def start(
     """Admit a planning call for the profile and run it in the background,
     or queue it for an outside agent while planning is set to External
     agent. `automatic` marks a plan the server started by itself."""
-    import contextvars
-
     planned = target(guideline_set, documentation_profiles.capture())
     selected = model_settings.get("documentation_planning")
     if reason := model_settings.model_error("documentation_planning", selected):
@@ -1026,24 +1025,12 @@ def start(
                 state={"guideline_set": guideline_set},
             )
             return plan_id
-    context = contextvars.copy_context()
-
-    def run() -> None:
-        try:
-            plan(
-                drafts_store.connection(),
-                store.substrate_connection(),
-                plan_id,
-                planned,
-            )
-        finally:
-            _threads.pop(plan_id, None)
-
-    thread = threading.Thread(
-        target=lambda: context.run(run), daemon=True, name=f"docplan-{plan_id}"
+    runs.spawn(
+        plan_id,
+        lambda: plan(
+            drafts_store.connection(), store.substrate_connection(), plan_id, planned
+        ),
     )
-    _threads[plan_id] = thread
-    thread.start()
     return plan_id
 
 
@@ -1177,11 +1164,6 @@ AGENT_TASK = agent_tasks.Handler(
     submit=_submit_agent_task,
     give_up=_give_up_agent_task,
 )
-
-
-def wait_all(timeout: float = 10.0) -> None:
-    for thread in list(_threads.values()):
-        thread.join(timeout)
 
 
 # --- approving -----------------------------------------------------------------

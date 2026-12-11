@@ -274,10 +274,12 @@ class TimedConnection(sqlite3.Connection):
         return super().cursor(factory)
 
     def execute(self, sql: str, parameters: Any = (), /) -> TimedCursor:
-        return self.cursor().execute(sql, parameters)
+        cursor: TimedCursor = self.cursor()
+        return cursor.execute(sql, parameters)
 
     def executemany(self, sql: str, parameters: Any, /) -> TimedCursor:
-        return self.cursor().executemany(sql, parameters)
+        cursor: TimedCursor = self.cursor()
+        return cursor.executemany(sql, parameters)
 
     def executescript(self, sql_script: str, /) -> sqlite3.Cursor:
         return _charged(

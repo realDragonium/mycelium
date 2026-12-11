@@ -50,20 +50,19 @@ CI runs mypy as its own job. The pre-commit hook doesn't, to keep commits
 quick. mypy, not pyright: the backend gate stays pure Python and
 uv-installable, with no Node.
 
-Every module is held to one **baseline**: `check_untyped_defs`,
-`no_implicit_optional`, `warn_redundant_casts`, `warn_unused_ignores`,
-`warn_unreachable`, `strict_equality`, `extra_checks`, plus the
-`ignore-without-code`, `truthy-bool` and `deprecated` error codes. On top
-of that sit two lists in `pyproject.toml`:
+Every module is checked with `--strict` (`strict = true` in
+`pyproject.toml`), plus `warn_unreachable` and the `ignore-without-code`,
+`truthy-bool` and `deprecated` error codes. A new module is strict without
+being listed anywhere.
 
-- **Strict tier**: modules that pass `--strict` (untyped and incomplete
-  defs, bare generics, untyped calls and decorators, `Any` returns, implicit
-  re-exports). The list names modules explicitly, so add a new module to
-  it when you create one. A module that joins doesn't leave.
-- **Ratchet**: modules that fail one baseline check. Each entry switches off
-  only the error codes that module trips and has a comment saying what
-  unblocks it. Fix the blocker, delete the entry. Never add a wildcard or a
-  module-wide `ignore_errors`.
+The exception is the **not-yet-strict list** in `pyproject.toml`:
+modules that still pass JSON payloads as bare `dict`, with only
+`disallow_any_generics` switched off. Fix a module and take it off the
+list. Never add a module, a wildcard or a module-wide `ignore_errors`.
+
+One library limit is also configured there: `untyped_calls_exclude` names
+the single Authlib method whose stub is unannotated
+(`StarletteOAuth2App.authorize_access_token`).
 
 When mypy objects, fix the type: narrow with `isinstance`, bind to a typed
 local, annotate the variable. Don't reach for `Any` or `cast` to make it

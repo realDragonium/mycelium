@@ -366,12 +366,13 @@ def find_open_session_draft(
     travels in a header, and is not bound to the principal that obtained
     it, so a caller presenting someone else's session id gets their own
     draft rather than write access to that person's."""
-    return conn.execute(
+    row: sqlite3.Row | None = conn.execute(
         "SELECT * FROM drafts WHERE session_id = ? AND created_by = ? "
         "  AND submitted_at IS NULL AND decided_at IS NULL "
         "ORDER BY created_at DESC LIMIT 1",
         (session_id, created_by),
     ).fetchone()
+    return row
 
 
 def list_drafts_by_creator(
@@ -468,7 +469,10 @@ def count_ops_by_draft(conn: sqlite3.Connection) -> dict[str, int]:
 
 
 def get_draft(conn: sqlite3.Connection, draft_id: str) -> sqlite3.Row | None:
-    return conn.execute("SELECT * FROM drafts WHERE id = ?", (draft_id,)).fetchone()
+    row: sqlite3.Row | None = conn.execute(
+        "SELECT * FROM drafts WHERE id = ?", (draft_id,)
+    ).fetchone()
+    return row
 
 
 def current_revision(conn: sqlite3.Connection, draft_id: str) -> int:
@@ -497,7 +501,7 @@ def get_draft_snapshot(
 def find_draft_by_source(
     conn: sqlite3.Connection, creator: str, source: DraftSource
 ) -> sqlite3.Row | None:
-    return conn.execute(
+    row: sqlite3.Row | None = conn.execute(
         "SELECT * FROM drafts WHERE created_by = ? AND source_repository = ? "
         "AND source_pull_request = ? AND source_workflow_run_id = ? "
         "AND source_workflow_run_attempt = ? AND source_merged_commit = ?",
@@ -510,6 +514,7 @@ def find_draft_by_source(
             source["merged_commit"],
         ),
     ).fetchone()
+    return row
 
 
 def _check_revision(row: sqlite3.Row, expected_revision: int | None) -> None:
@@ -946,9 +951,10 @@ def create_review(
 
 
 def get_review(conn: sqlite3.Connection, review_id: str) -> sqlite3.Row | None:
-    return conn.execute(
+    row: sqlite3.Row | None = conn.execute(
         "SELECT * FROM draft_reviews WHERE id = ?", (review_id,)
     ).fetchone()
+    return row
 
 
 def list_reviews(conn: sqlite3.Connection, draft_id: str) -> list[sqlite3.Row]:
@@ -966,21 +972,23 @@ def list_applications(conn: sqlite3.Connection, draft_id: str) -> list[sqlite3.R
 
 
 def active_application(conn: sqlite3.Connection, draft_id: str) -> sqlite3.Row | None:
-    return conn.execute(
+    row: sqlite3.Row | None = conn.execute(
         "SELECT * FROM draft_applications WHERE draft_id = ? "
         "AND status IN ('claimed', 'committed') ORDER BY claimed_at DESC LIMIT 1",
         (draft_id,),
     ).fetchone()
+    return row
 
 
 def application_for_review(
     conn: sqlite3.Connection, draft_id: str, review_id: str
 ) -> sqlite3.Row | None:
-    return conn.execute(
+    row: sqlite3.Row | None = conn.execute(
         "SELECT * FROM draft_applications WHERE draft_id = ? AND review_id = ? "
         "ORDER BY claimed_at DESC LIMIT 1",
         (draft_id, review_id),
     ).fetchone()
+    return row
 
 
 def claim_application(

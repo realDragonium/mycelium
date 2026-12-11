@@ -17,7 +17,7 @@ The system SHALL answer `GET /api/knowledge-health` for any authenticated user w
 - **THEN** the request is refused
 
 ### Requirement: Health criteria
-The system SHALL count and list a statement as `isolated` when no statement link leads from or to it and no link's `when` condition names it, as `unmentioned` when its text mentions no concept name or alias, and as `unlabelled` when it has no audience label; and a concept as `undescribed` when its description is empty or whitespace, and as `unused` when no statement mentions any of its names.
+The system SHALL count and list a statement as `isolated` when no statement link leads from or to it and no link's `when` condition names it, as `unmentioned` when its text mentions no concept name or alias, and as `unlabelled` when it has no audience label; and a concept as `undescribed` when its description is empty or whitespace, and as `unused` when no statement mentions any of its names and no statement has it as its system.
 
 #### Scenario: Statement used only as a condition
 - **WHEN** a statement has no links of its own but is the `when` condition of another link
@@ -26,6 +26,10 @@ The system SHALL count and list a statement as `isolated` when no statement link
 #### Scenario: Concept with a blank description
 - **WHEN** a concept's description is three spaces
 - **THEN** it is counted as undescribed
+
+#### Scenario: Concept used only as a system
+- **WHEN** no statement mentions Paylark but two statements have it as their system
+- **THEN** Paylark is not counted as unused
 
 ### Requirement: Queue counts
 The system SHALL count `labelling_failed` as unlabelled statements whose last labelling attempt recorded an error, `open_gaps` as knowledge gaps neither resolved nor dismissed, `pending_drafts` as submitted drafts awaiting a decision, `open_drafts` as drafts still open with their authors, `out_of_date_documents` as generated documents whose freshness is out of date, and `old_media` as media flagged old (0 when no media store is configured).
@@ -345,11 +349,15 @@ The system MUST refuse to apply, reject or withdraw a draft while it holds a pen
 - **THEN** the draft is closed as approved
 
 ### Requirement: Statement duplicate audit
-The system SHALL provide `find_duplicates(threshold?, limit=50)` for readers, over HTTP only, returning near-duplicate statement pairs `{a_id, a_text, b_id, b_text, score}` at or above the threshold (default from the embedding model, 0.92 for `nomic-embed-text` and 0.88 for `text-embedding-3-small`), each pair once, by score descending.
+The system SHALL provide `find_duplicates(threshold?, limit=50)` for readers, over HTTP only, returning near-duplicate statement pairs `{a_id, a_text, b_id, b_text, score}` at or above the threshold (default from the embedding model, 0.92 for `nomic-embed-text` and 0.88 for `text-embedding-3-small`), each pair once, by score descending. Two statements with different systems MUST NOT be paired, and a statement side of a `duplicate` curation item SHALL carry its `system` when it has one.
 
 #### Scenario: Two wordings of one claim
 - **WHEN** two statements' vectors score 0.95 with the default threshold
 - **THEN** the pair is reported once
+
+#### Scenario: Same words in two systems
+- **WHEN** "A webhook delivery is retried" belongs to our product and the same text belongs to Paylark
+- **THEN** the pair is not reported and no `duplicate` item offers it
 
 ### Requirement: Concept duplicate audit
 The system SHALL provide `find_entity_duplicates(threshold?, limit=50, offset=0)` for readers, over HTTP only, comparing names of different concepts and returning `{candidates, total}`: one candidate per concept pair with each matching name pair and its `via`, word matches ranked above embedding-only ones, then by score.
@@ -410,7 +418,7 @@ A `resolved` release SHALL tie the gap to the named applied draft and resolve it
 - **THEN** the gap is open and its `closing_reason` is null
 
 ### Requirement: Answering a reviewer question by release
-An `answered` release SHALL take exactly one `question` item, a non-blank `answer` of at most 6,000 characters and one to five `evidence` items in the shape draft operation evidence takes, from an identified principal that did not create the draft. It SHALL record the answer on the asking review run as a curator's answer is recorded, with the agent as `answered_by` and its evidence, and start the next review attempt; the question's gap stays open until the draft is applied.
+An `answered` release SHALL take exactly one `question` item, a non-blank `answer` of at most 6,000 characters and one to five `evidence` items in the shape draft operation evidence takes, from an identified principal, the draft's creator included. It SHALL record the answer on the asking review run as a curator's answer is recorded, with the agent as `answered_by` and its evidence, and start the next review attempt; the question's gap stays open until the draft is applied.
 
 #### Scenario: Answer with evidence
 - **WHEN** a drafter agent releases a question item as `answered` with an answer and a code excerpt
@@ -421,8 +429,8 @@ An `answered` release SHALL take exactly one `question` item, a non-blank `answe
 - **THEN** the release is refused
 
 #### Scenario: The draft's creator answers
-- **WHEN** the principal that created the draft releases its question as `answered`
-- **THEN** the release is refused
+- **WHEN** the principal that created the draft releases its question as `answered` with an answer and evidence
+- **THEN** the answer is recorded and a fresh review of the draft starts
 
 ### Requirement: Question items
 A `question` item SHALL be the newest open gap about a submitted, undecided draft whose latest review has `application: needs_human` and that has not changed since, and SHALL carry `question`: the `draft_id`, the draft's title, the `run_id` of the review that asked, its `questions` and its rationale.
@@ -454,7 +462,7 @@ A `duplicate` item SHALL be a statement pair from the statement duplicate audit 
 - **THEN** the pair is not offered again
 
 ### Requirement: Concept items
-An `undescribed` item SHALL be a concept with a blank description, and an `unused` item a concept no statement mentions, each left out while an undecided draft names it. A release SHALL be remembered until the concept's names or description change, and for an `undescribed` item also until a statement naming it changes.
+An `undescribed` item SHALL be a concept with a blank description, and an `unused` item a concept no statement mentions or has as its system, each left out while an undecided draft names it. A release SHALL be remembered until the concept's names or description change, and for an `undescribed` item also until a statement naming it changes.
 
 #### Scenario: Concept described by a draft
 - **WHEN** an agent proposes a description for an undescribed concept in its draft and releases it `proposed`
@@ -564,3 +572,21 @@ The system SHALL advertise `list_knowledge_gaps(status)` to readers, with `statu
 #### Scenario: Agent resolves a gap
 - **WHEN** a writer agent resolves an open gap
 - **THEN** the gap is resolved by that agent and the Gaps page shows it so
+
+### Requirement: Statements per system
+`GET /api/knowledge-health` SHALL return `systems`: one entry `{entity_id, name, statements}` per entity that is a statement's system, plus `main_statements` counting statements without a system, computed from current data on every request.
+
+#### Scenario: Product with one integration
+- **WHEN** 120 statements have no system and 30 belong to Paylark
+- **THEN** `main_statements` is 120 and `systems` holds one entry for Paylark with `statements: 30`
+
+### Requirement: Curation claims by system
+`claim_curation_work` SHALL accept `system` (an entity id, an exact name, or `"main"`) for the statement-backed kinds `isolated`, `unnamed`, `rephrase` and `duplicate`, offering only items whose statements have that system; for `duplicate`, only statement pairs whose statements both have it, chosen before the claim's candidate bound applies so other systems' pairs cannot crowd them out. A `system` that does not resolve MUST fail the call. Passing `system` with any other kind MUST fail the call.
+
+#### Scenario: Agent in the integration's repository
+- **WHEN** a drafter calls `claim_curation_work("isolated", system: "Paylark")`
+- **THEN** only isolated statements belonging to Paylark are leased
+
+#### Scenario: Concept work
+- **WHEN** a drafter calls `claim_curation_work("undescribed", system: "Paylark")`
+- **THEN** the call fails saying `system` applies only to statement work

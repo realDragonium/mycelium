@@ -52,21 +52,23 @@ def get_generated_children(conn: sqlite3.Connection, name_id: str) -> list[sqlit
 
 
 def get_name_by_text(conn: sqlite3.Connection, text: str) -> sqlite3.Row | None:
-    return conn.execute(
+    row: sqlite3.Row | None = conn.execute(
         "SELECT id, text, entity_id, generated_from_name_id, "
         "created_at, updated_at, created_by, updated_by "
         "FROM names WHERE text = ?",
         (text,),
     ).fetchone()
+    return row
 
 
 def get_name_by_id(conn: sqlite3.Connection, name_id: str) -> sqlite3.Row | None:
-    return conn.execute(
+    row: sqlite3.Row | None = conn.execute(
         "SELECT id, text, entity_id, generated_from_name_id, "
         "created_at, updated_at, created_by, updated_by "
         "FROM names WHERE id = ?",
         (name_id,),
     ).fetchone()
+    return row
 
 
 def get_names_by_entity(conn: sqlite3.Connection, entity_id: str) -> list[sqlite3.Row]:
@@ -259,7 +261,7 @@ def count_entities(conn: sqlite3.Connection, prefix: str | None = None) -> int:
     """Entity count, under the same alias-aware prefix filter as
     `list_entities` so the pair drives pagination consistently."""
     if prefix:
-        return conn.execute(
+        count: int = conn.execute(
             """
             SELECT COUNT(*) AS n FROM entities e
             WHERE EXISTS (
@@ -269,7 +271,9 @@ def count_entities(conn: sqlite3.Connection, prefix: str | None = None) -> int:
             """,
             (prefix + "%",),
         ).fetchone()["n"]
-    return conn.execute("SELECT COUNT(*) AS n FROM entities").fetchone()["n"]
+        return count
+    count = conn.execute("SELECT COUNT(*) AS n FROM entities").fetchone()["n"]
+    return count
 
 
 def _grep_match(case_sensitive: bool) -> tuple[str, Callable[[str], str]]:

@@ -440,7 +440,7 @@ def _revise(conn, document_id, prompt) -> str:
         target_document_id=document_id,
         expected_revision=int(row["current_revision"]),
     )
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
     return run_id
 
 

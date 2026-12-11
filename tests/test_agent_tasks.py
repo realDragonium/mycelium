@@ -16,7 +16,6 @@ from mycelium import (
     agent_tasks,
     doc_runs,
     docs_store,
-    model_settings,
     prompt_store,
     store,
     timestamps,
@@ -654,11 +653,8 @@ def test_a_waiting_run_survives_a_restart(client, monkeypatch):  # noqa: F811
     assert current["status"] == "waiting_for_agent"
 
 
-def test_only_agent_capable_actions_take_an_external_agent(client):  # noqa: F811
+def test_only_documentation_takes_an_agent_review(client):  # noqa: F811
     admin = _bearer("admin")
-    current = client.get("/api/model-settings", headers=admin).json()
-    supported = {a["action"] for a in current["actions"] if a["agent_supported"]}
-    assert supported == set(model_settings.ACTIONS)
     with pytest.raises(AssertionError, match="Only documentation has an agent review"):
         _select_agent(client, admin, "audience_labelling", agent_review="agent")
 

@@ -660,6 +660,28 @@ def test_phrasing_violation_sets_allow_flag_not_dropped(monkeypatch):
     assert "phrasing" in result.ops[0].rationale.lower()
 
 
+def test_phrasing_check_failure_stops_the_run_before_a_draft(monkeypatch):
+    import mycelium.phrasing as phrasing
+
+    def broken_check(text, kind="event"):
+        raise RuntimeError("phrasing engine unavailable")
+
+    monkeypatch.setattr(phrasing, "check", broken_check)
+
+    emit = _emit_input(
+        ops=[_op("upsert_statement", {"kind": "event", "text": "the system sends"})],
+        ledger=[
+            _ledger_row(
+                "system sends invite", "new", matched=["stm_1"], considered=["stm_1"]
+            )
+        ],
+    )
+    responses = _reconcile_then_adjacency() + [_message([_tool_use(EMIT_TOOL, emit)])]
+
+    with pytest.raises(RuntimeError, match="phrasing engine unavailable"):
+        _run(responses)
+
+
 # --------------------------------------------------------------------------- #
 # Budget caps + degradation (never throws, never partial live-write)
 # --------------------------------------------------------------------------- #
@@ -1563,12 +1585,15 @@ def test_ingest_stamps_its_system_on_the_statements_it_creates():
             )
         ],
     )
+    client = FakeAnthropic(
+        _reconcile_then_adjacency() + [_message([_tool_use(EMIT_TOOL, emit)])]
+    )
     result = run_ingest(
         "An invite is submitted.",
-        client=FakeAnthropic(
-            _reconcile_then_adjacency() + [_message([_tool_use(EMIT_TOOL, emit)])]
+        client=client,
+        substrate=FakeSubstrate(
+            {"get_entity": {"id": "ent_paylark", "names": [{"text": "Paylark"}]}}
         ),
-        substrate=FakeSubstrate(),
         emitter=emitter,
         config=IngestConfig(
             model="claude-sonnet-4-6",
@@ -1581,6 +1606,8 @@ def test_ingest_stamps_its_system_on_the_statements_it_creates():
     assert isinstance(result, DraftCreated)
     [op] = drafts_store.list_ops(conn, result.draft_id)
     assert drafts_store.serialize_op(op)["payload"]["system"] == "ent_paylark"
+    [opening] = client.calls[0]["messages"][0]["content"]
+    assert "about Paylark" in opening.text
 
 
 # --------------------------------------------------------------------------- #

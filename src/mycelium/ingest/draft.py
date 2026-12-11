@@ -28,6 +28,8 @@ from __future__ import annotations
 import importlib
 from typing import Any, Protocol
 
+from pydantic import JsonValue
+
 from .. import drafts_store, store
 
 
@@ -44,12 +46,17 @@ class DraftEmitter(Protocol):
         *,
         title: str | None,
         kind: str,
-        payload: dict,
+        payload: dict[str, JsonValue],
         source_text: str | None = None,
     ) -> tuple[str, int]: ...
 
     def add_op(
-        self, draft_id: str, kind: str, payload: dict, *, source_text: str | None = None
+        self,
+        draft_id: str,
+        kind: str,
+        payload: dict[str, JsonValue],
+        *,
+        source_text: str | None = None,
     ) -> int: ...
 
     def submit_aliases(self, draft_id: str) -> None: ...
@@ -100,7 +107,7 @@ class InProcessDraftEmitter:
         *,
         title: str | None,
         kind: str,
-        payload: dict,
+        payload: dict[str, JsonValue],
         source_text: str | None = None,
     ) -> tuple[str, int]:
         """Open a draft holding its first op; returns the draft id and the
@@ -117,7 +124,12 @@ class InProcessDraftEmitter:
         return draft_id, seq
 
     def add_op(
-        self, draft_id: str, kind: str, payload: dict, *, source_text: str | None = None
+        self,
+        draft_id: str,
+        kind: str,
+        payload: dict[str, JsonValue],
+        *,
+        source_text: str | None = None,
     ) -> int:
         # A null `system` clears it, so it is kept; other nulls mean omitted.
         clean = {k: v for k, v in payload.items() if v is not None or k == "system"}

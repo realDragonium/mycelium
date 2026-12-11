@@ -20,7 +20,7 @@ serialises each payload and the deterministic code `json.loads` it.
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, get_args
 
 from ..agentloop import read_tool_defs
 from ..ask.substrate import ToolSpec
@@ -29,8 +29,8 @@ from .schema import OpKind
 EMIT_TOOL = "emit_draft"
 
 #: The OpKind literal values, surfaced as the `op` enum. Kept in lockstep with
-#: schema.OpKind via __args__ so the two never drift.
-_OP_KINDS: list[str] = list(OpKind.__args__)  # type: ignore[attr-defined]
+#: schema.OpKind via get_args so the two never drift.
+_OP_KINDS: list[str] = list(get_args(OpKind))
 
 #: The classifications the model may stamp on a ledger row at emit time.
 #: ("unprocessed" is harness-assigned on a budget cap, not a model choice.)

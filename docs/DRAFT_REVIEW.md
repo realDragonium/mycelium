@@ -469,7 +469,7 @@ current server configuration. After changing from `review-only` to
 `review-and-apply`, **Run again** can review and apply the draft; the old advisory
 result does not itself authorize application.
 
-`get_draft_review_run(run_id)` retrieves an attempt. `get_draft` and both browser
+`get_draft` and both browser
 interfaces expose the latest `review_assessment`, including the items below.
 `GET /api/drafts` and the `list_drafts` tool list only each assessment's
 `run_id`, status, label, application outcome and staleness, and filter on its
@@ -488,8 +488,8 @@ interfaces expose the latest `review_assessment`, including the items below.
 - The sweep retry count, and curators' recorded answers to earlier questions.
 - The authoritative `review_id`, when automatic mode records one.
 
-The HTTP tool mirrors are `POST /request-draft-review` and
-`POST /get-draft-review-run`, with the same named arguments as JSON fields.
+The HTTP tool mirror is `POST /request-draft-review`, with the same named
+arguments as JSON fields.
 Submission from `POST /api/drafts/{id}/submit` also starts review.
 The browser bridge uses authenticated `GET /api/draft-review/settings` for
 effective configuration, readiness, and caller permissions. Admin-only

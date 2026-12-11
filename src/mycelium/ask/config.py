@@ -12,7 +12,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field, replace
 
-from .. import model_settings, product_settings, tracing
+from .. import model_settings, product_settings
 from ..ai import Provider, ReasoningEffort
 
 #: The `quick` depth profile (see `for_depth`). A time-boxed caller — e.g.
@@ -42,10 +42,6 @@ class AskConfig:
     #: JSONL sink for the eval-harness trace. None → resolved by the caller to
     #: a default under the data dir (see server wiring).
     trace_log_path: str | None = None
-    #: Directory for per-ask speedscope timing files (one per run). Defaults
-    #: under the data dir so on Fargate it lands on the writable volume and the
-    #: `/api/traces` endpoint can serve it. Empty string disables file writing.
-    trace_dir: str | None = None
 
     @classmethod
     def from_env(cls) -> AskConfig:
@@ -58,10 +54,6 @@ class AskConfig:
             reasoning_effort=selected.reasoning_effort,
             limits=limits,
             trace_log_path=os.environ.get("MYCELIUM_ASK_TRACE_LOG"),
-            trace_dir=(
-                os.environ.get("MYCELIUM_ASK_TRACE_DIR")
-                or str(tracing.default_trace_dir())
-            ),
         )
 
 

@@ -47,8 +47,8 @@ def client(tmp_path, monkeypatch):
             client.run_prompts = prompts
             yield client
     finally:
-        documentation_planning.wait_all()
-        doc_runs.wait_all()
+        documentation_planning.runs.wait_all()
+        doc_runs.runs.wait_all()
         doc_runs.RUNNER = None
 
 
@@ -145,7 +145,7 @@ def test_uncovered_statements_are_listed_dismissed_and_placed(client, monkeypatc
         _item(statement_ids=[invoices]),
     )
     assert client.post("/api/documentation/plans/public").status_code == 200
-    documentation_planning.wait_all()
+    documentation_planning.runs.wait_all()
 
     sent = json.loads(prompts[0])
     assert {row["id"] for row in sent["uncovered_statements"]} == {sso, invoices}
@@ -159,7 +159,7 @@ def test_uncovered_statements_are_listed_dismissed_and_placed(client, monkeypatc
         json={"item_ids": [update["id"], create["id"]]},
     ).json()
     assert [entry["error"] for entry in approved] == [None, None]
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
     brief = approved[0]["run"]["prompt"]
     assert brief.startswith("Add to this document: Sign in")
     assert f"- {sso}: 'members can sign in with sso'" in brief
@@ -176,7 +176,7 @@ def test_a_plan_offers_statements_no_plan_was_offered_first(client, monkeypatch)
     offered = []
     for _ in range(2):
         assert client.post("/api/documentation/plans/public").status_code == 200
-        documentation_planning.wait_all()
+        documentation_planning.runs.wait_all()
         [row] = json.loads(prompts[-1])["uncovered_statements"]
         offered.append(row["id"])
 
@@ -185,7 +185,7 @@ def test_a_plan_offers_statements_no_plan_was_offered_first(client, monkeypatch)
 
 def _sweep() -> list[str]:
     started = document_maintenance.sweep()
-    documentation_planning.wait_all()
+    documentation_planning.runs.wait_all()
     return started
 
 
@@ -235,7 +235,7 @@ def test_automatic_planning_proposes_waits_and_writes(client, monkeypatch):
 
     _profile(planning="write")
     started = _sweep()
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
 
     assert len(started) == 2
     states = [
@@ -244,7 +244,7 @@ def test_automatic_planning_proposes_waits_and_writes(client, monkeypatch):
     ]
     assert states == ["approved", "approved", "proposed"]
     started = _sweep()
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
     assert len(started) == 1
     # Every statement was offered to a plan, so nothing triggers another.
     assert _sweep() == [] and len(_plans()) == 1

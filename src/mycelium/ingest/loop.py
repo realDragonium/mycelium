@@ -27,11 +27,11 @@ import re
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, get_args
 
 import httpx
 
-from .. import ai, ai_prompts, link_rules, store, tracing, when_expression
+from .. import ai, ai_prompts, link_rules, tracing, when_expression
 from ..agentloop import (
     append_tool_error as _append_tool_error,
 )
@@ -77,7 +77,7 @@ _VOCAB_CALLS = (
 )
 
 #: The valid OpKind set, for fast membership checks.
-_OP_KINDS: frozenset[str] = frozenset(OpKind.__args__)  # type: ignore[attr-defined]
+_OP_KINDS: frozenset[str] = frozenset(get_args(OpKind))
 
 #: Per-op required keys for the kinds with mandatory args. Missing one is a hard
 #: validation failure (the op is flagged, not queued) — never a throw.
@@ -142,8 +142,8 @@ def ingest_task(
     task = Task(
         text=guarded,
         system_prompt=prompts.build_system_prompt(instructions.text),
-        first_message=lambda vocab: prompts.initial_user_message(
-            guarded, vocab, system=_system_name(system)
+        first_message=lambda vocab, substrate: prompts.initial_user_message(
+            guarded, vocab, system=_system_name(substrate, system)
         ),
         title=_draft_title(guarded),
         notes=tuple(n for n in (instructions.note, input_note) if n),
@@ -152,12 +152,11 @@ def ingest_task(
     return task, instructions
 
 
-def _system_name(system: str | None) -> str | None:
+def _system_name(substrate: SubstrateReader, system: str | None) -> str | None:
     if system is None:
         return None
-    return store.entity_names(store.substrate_connection(), [system]).get(
-        system, system
-    )
+    names = substrate.call("get_entity", {"id": system}).get("names")
+    return names[0]["text"] if names else system
 
 
 def run(
@@ -188,7 +187,7 @@ def run(
     result.trace["prompts"] = [instructions.reference().model_dump(mode="json")]
 
     if config.trace_log_path:
-        from .trace import write_record
+        from ..agentloop import write_record
 
         write_record(config.trace_log_path, result.trace)
     return result
@@ -202,8 +201,8 @@ class Task:
     #: The text the run works from; alias evidence without a statement quotes it.
     text: str
     system_prompt: str
-    #: The opening message, given the live vocabulary.
-    first_message: Callable[[dict[str, Any]], str]
+    #: The opening message, given the live vocabulary and the substrate reader.
+    first_message: Callable[[dict[str, Any], SubstrateReader], str]
     title: str
     notes: tuple[str, ...] = ()
     #: Narrows one op to what this task may propose: the op, possibly with
@@ -286,7 +285,7 @@ def _open(
     vocab = _fetch_vocab(substrate, trace)
 
     messages: list[dict[str, Any]] = [
-        {"role": "user", "content": task.first_message(vocab)}
+        {"role": "user", "content": task.first_message(vocab, substrate)}
     ]
 
     reads_after_vocab: list[str] = []  # successful read names, for the floor
@@ -1110,10 +1109,7 @@ def _prevalidate_phrasing(
         text = payload.get("text")
         skind = payload.get("kind") or "event"
         if isinstance(text, str) and text:
-            try:
-                violations = phrasing.check(text, kind=str(skind))
-            except Exception:  # noqa: BLE001 — phrasing engine optional/unavailable
-                return payload, rationale
+            violations = phrasing.check(text, kind=str(skind))
             if violations:
                 cats = sorted({v.get("category", "?") for v in violations})
                 payload = {**payload, "allow_phrasing_violations": True}
@@ -1140,10 +1136,7 @@ def _prevalidate_phrasing(
                 text = s.get("text")
                 skind = s.get("kind") or "event"
                 if isinstance(text, str) and text:
-                    try:
-                        violations = phrasing.check(text, kind=str(skind))
-                    except Exception:  # noqa: BLE001
-                        violations = []
+                    violations = phrasing.check(text, kind=str(skind))
                     if violations:
                         cats = sorted({v.get("category", "?") for v in violations})
                         s = {**s, "allow_phrasing_violations": True}
@@ -1183,7 +1176,6 @@ def _degrade_no_draft(reason: str, ctx: _RunContext) -> NothingToIngest:
 
 
 def _build_trace(trace: TraceBuilder, outcome: str, ctx: _RunContext) -> dict:
-    config: IngestConfig = ctx.config
     latency_ms = (time.monotonic() - ctx.start) * 1000.0
     record = trace.build(
         outcome=outcome,
@@ -1193,9 +1185,7 @@ def _build_trace(trace: TraceBuilder, outcome: str, ctx: _RunContext) -> dict:
     tracing.emit_trace(
         trace.spans,
         kind="ingest",
-        label=f"{trace.input_chars} chars",
         record=record,
-        trace_dir=config.trace_dir,
     )
     return record
 
@@ -1336,12 +1326,14 @@ def _normalize_ledger_row(row: dict) -> dict:
     }
     if cls not in allowed:
         cls = "unprocessed"
-    return CandidateLedger(
-        candidate=str(row.get("candidate") or ""),
-        classification=cls,  # type: ignore[arg-type]
-        matched_against=row.get("matched_against") or [],
-        link_candidates_considered=row.get("link_candidates_considered") or [],
-        note=str(row.get("note") or ""),
+    return CandidateLedger.model_validate(
+        {
+            "candidate": str(row.get("candidate") or ""),
+            "classification": cls,
+            "matched_against": row.get("matched_against") or [],
+            "link_candidates_considered": row.get("link_candidates_considered") or [],
+            "note": str(row.get("note") or ""),
+        }
     ).model_dump()
 
 
