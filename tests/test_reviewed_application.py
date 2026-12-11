@@ -131,7 +131,7 @@ def test_rejected_review_finalizes_draft(tmp_path, monkeypatch):
         assert server.get_draft(draft_id)["status"] == "rejected"
 
 
-def test_review_rejects_stale_draft_and_unresolved_flag(tmp_path, monkeypatch):
+def test_review_rejects_stale_draft(tmp_path, monkeypatch):
     with _app(tmp_path, monkeypatch):
         draft_id = _submitted_entity_draft()
         token = _principal()
@@ -148,26 +148,6 @@ def test_review_rejects_stale_draft_and_unresolved_flag(tmp_path, monkeypatch):
                     draft_id,
                     "accepted",
                     "stale",
-                    evidence["draft_revision"],
-                    evidence["knowledge_preconditions"],
-                )
-
-            conn = server._drafts_db()
-            with store.transaction(conn):
-                drafts_store.add_op(
-                    conn,
-                    draft_id=draft_id,
-                    kind="flag",
-                    payload={"reason": "missing context"},
-                    created_by="drafter-1",
-                )
-            evidence = server.inspect_draft_review(draft_id)
-            assert evidence["operation_findings"][0]["finding"] == "unresolved_flag"
-            with pytest.raises(ValueError, match="unresolved"):
-                server.record_draft_review(
-                    draft_id,
-                    "accepted",
-                    "cannot accept",
                     evidence["draft_revision"],
                     evidence["knowledge_preconditions"],
                 )

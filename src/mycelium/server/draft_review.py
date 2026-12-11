@@ -410,10 +410,6 @@ def _draft_operation_findings(ops: list[sqlite3.Row]) -> list[DraftOperationFind
                 if suggestion.status == "pending"
                 else []
             )
-        elif kind == "flag":
-            messages = ["unresolved_flag"]
-        elif kind in drafts_store.NON_REPLAYING_OP_KINDS:
-            messages = []
         elif kind not in tools_by_name or kind not in _ORIG_SIGNATURES:
             messages = ["obsolete_tool"]
         else:

@@ -116,14 +116,14 @@ The system SHALL submit the draft produced by `ingest` or `connect_statements` i
 - **THEN** the draft stays `open` for curation and the response carries `submitted_for_review: false`
 
 ### Requirement: Correcting operations
-The system SHALL let a real writer or admin replace an operation's payload or remove an operation on an `open` or `submitted` draft, by reference through `revise_draft_operation` and `strike_draft_operation` (returning `{draft_id, operation_ref, revision}`), or by `seq` through `PATCH /api/drafts/{id}/ops/{seq}` with `{payload, expected_revision}` and `DELETE /api/drafts/{id}/ops/{seq}` (returning `{ok: true, revision}`, 404 for an unknown `seq`).
+The system SHALL let a real writer or admin replace an operation's payload or remove an operation on an `open` or `submitted` draft, named by its `operation_ref`: through `revise_draft_operation` and `strike_draft_operation` (returning `{draft_id, operation_ref, revision}`), or through `PATCH /api/drafts/{id}/ops/{operation_ref}` with `{payload, expected_revision}` and `DELETE /api/drafts/{id}/ops/{operation_ref}` (returning `{ok: true, revision}`, 400 for a reference the draft does not hold).
 
 #### Scenario: Drafter tries to revise an operation
 - **WHEN** a drafter calls `revise_draft_operation`
 - **THEN** the call is refused because it requires the real writer role
 
 #### Scenario: Editing an approved draft
-- **WHEN** a curator sends `PATCH /api/drafts/{id}/ops/2` for an approved draft
+- **WHEN** a curator sends `PATCH /api/drafts/{id}/ops/{operation_ref}` for an approved draft
 - **THEN** the response is 400 and the operation is unchanged
 
 ### Requirement: Correction refusals
@@ -134,10 +134,10 @@ The system SHALL refuse revising or striking an operation that does not exist on
 - **THEN** the call is refused saying the operation was not found in the draft
 
 ### Requirement: Discarding an operation from an open draft
-The system SHALL let the creator or a real writer remove an operation from an `open` draft by `seq` through `discard_draft_op(draft_id, seq, expected_revision)`, returning `{draft_id, seq, removed: true, revision}`. Remaining operations SHALL keep their `seq` numbers, and a newly queued operation SHALL take one more than the highest `seq` still on the draft.
+The system SHALL let the creator or a real writer remove an operation from an `open` draft through `discard_draft_op(draft_id, operation_ref, expected_revision)`, returning `{draft_id, operation_ref, revision}`. Remaining operations SHALL keep their `seq` numbers, and a newly queued operation SHALL take one more than the highest `seq` still on the draft.
 
 #### Scenario: Discarding the middle operation
-- **WHEN** a drafter discards `seq` 2 of operations 1, 2 and 3 and then queues another write
+- **WHEN** a drafter discards the second of operations 1, 2 and 3 and then queues another write
 - **THEN** the remaining operations are numbered 1 and 3 and the new one is numbered 4
 
 ### Requirement: Withdrawing and rejecting a draft
@@ -260,7 +260,7 @@ The system SHALL refuse a review request while the mode is `off`, when no model 
 - **THEN** the request is refused and no attempt is recorded on the draft
 
 ### Requirement: Review attempt record
-The system SHALL record each review attempt (id `drv_` plus 12 hex characters), shown as the draft's latest `review_assessment`, with `status` (`running`, `completed`, `failed`, `paused`), `mode`, `draft_revision`, `stale`, `provider`, `model`, `reviewer_id`, settings revisions, `label`, `rationale`, `questions`, `corrections`, `contradictions`, `attempt`, `retries`, `answers`, `application`, `detail` and `review_id`.
+The system SHALL record each review attempt (id `drv_` plus 12 hex characters), shown as the draft's latest `review_assessment`, with `status` (`running`, `completed`, `failed`), `mode`, `draft_revision`, `stale`, `provider`, `model`, `reviewer_id`, settings revisions, `label`, `rationale`, `questions`, `corrections`, `contradictions`, `attempt`, `retries`, `answers`, `application`, `detail` and `review_id`.
 
 #### Scenario: Completed advisory attempt
 - **WHEN** a `review-only` attempt finishes with a `good` label
@@ -441,7 +441,7 @@ The system SHALL let an admin list through `GET /api/draft-review/backlog` the s
 - **THEN** the job reviews those three drafts one at a time, oldest first, and finishes with `reviewed: 3`
 
 ### Requirement: Backlog membership
-The system SHALL count a submitted draft as backlog when its latest attempt is missing, failed without a recorded review, a stale or other-mode advisory assessment, any unapplied assessment without a recorded review in `review-and-apply`, a question whose draft changed since, or held corrections whose draft changed since or, while an external agent reviews, at all. Running and paused attempts SHALL NOT count. With an external agent the backlog job queues a task per draft.
+The system SHALL count a submitted draft as backlog when its latest attempt is missing, failed without a recorded review, a stale or other-mode advisory assessment, any unapplied assessment without a recorded review in `review-and-apply`, a question whose draft changed since, or held corrections whose draft changed since or, while an external agent reviews, at all. Running attempts SHALL NOT count. With an external agent the backlog job queues a task per draft.
 
 #### Scenario: Advisory assessment after switching mode
 - **WHEN** the mode changes from `review-only` to `review-and-apply`
@@ -649,11 +649,15 @@ The system SHALL run a started backlog review in one background job, held in the
 - **THEN** the job finishes with `reviewed: 3` and `used_tokens: 3000`
 
 ### Requirement: Attempts an earlier budget paused
-The system SHALL resume, in the retry sweep, an attempt an earlier version's monthly AI budget left `paused`, keeping its attempt and retry counts and its previous failure. A paused attempt SHALL NOT count as backlog.
+The system SHALL, at startup and when restoring an archive, record an attempt an earlier version's monthly AI budget left `paused` as `failed`, after which it SHALL be treated as any other failed attempt.
 
 #### Scenario: Upgrading with a paused review
 - **WHEN** an instance upgrades with a submitted draft whose latest attempt is `paused`
-- **THEN** the next sweep reviews the draft again with the same attempt and retry counts
+- **THEN** the attempt is `failed`
+
+#### Scenario: Restoring an archive with a paused review
+- **WHEN** an archive whose drafts hold a `paused` attempt is restored
+- **THEN** the restored attempt reads as `failed` without a restart
 
 ### Requirement: Reviewer alias decisions
 While `alias_decisions` is on and review is not `off`, the system SHALL review drafts of only alias suggestions on submission. Each assessment SHALL carry `alias_decisions`: one per pending `alias_suggestion` operation of its part unless the label is `needs_context`, each `accept` or `reject` with a `quote` found in the suggestion's source text and a `reason`. Breaking these rules SHALL fail a model attempt or refuse an agent's submission with findings.

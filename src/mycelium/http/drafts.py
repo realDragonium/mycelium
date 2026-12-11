@@ -15,7 +15,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from .. import server, store
+from .. import server
 from ..draft_review_store import Application, Label
 from ..request_timing import TimedRoute
 from ..server import draft_decisions
@@ -91,70 +91,28 @@ class DraftOpEditBody(BaseModel):
     expected_revision: int | None = None
 
 
-@router.patch("/api/drafts/{draft_id}/ops/{seq}")
+@router.patch("/api/drafts/{draft_id}/ops/{operation_ref}")
 def edit_draft_op(
-    draft_id: str, seq: int, body: DraftOpEditBody, request: Request
+    draft_id: str, operation_ref: str, body: DraftOpEditBody, request: Request
 ) -> dict[str, Any]:
     """Replace an op's payload on an open or submitted draft."""
     _enforce_curator(request, action="editing a draft operation")
-    from .. import drafts_store
-
-    conn = server._drafts_db()
-    row = drafts_store.get_draft(conn, draft_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail="draft not found")
-    with store.transaction(conn):
-        row = drafts_store.get_draft(conn, draft_id)
-        if row is None:
-            raise HTTPException(status_code=404, detail="draft not found")
-        status = drafts_store.status_for(row)
-        if status not in ("open", "submitted"):
-            raise HTTPException(
-                status_code=400,
-                detail=f"cannot edit ops on a {status} draft",
-            )
-        revision = drafts_store.update_op_payload(
-            conn,
-            draft_id,
-            seq,
-            body.payload,
-            expected_revision=body.expected_revision,
-        )
-    if revision is None:
-        raise HTTPException(status_code=404, detail="op seq not found")
-    return {"ok": True, "revision": revision}
+    receipt = server.revise_draft_operation(
+        draft_id, operation_ref, body.payload, body.expected_revision
+    )
+    return {"ok": True, "revision": receipt["revision"]}
 
 
-@router.delete("/api/drafts/{draft_id}/ops/{seq}")
+@router.delete("/api/drafts/{draft_id}/ops/{operation_ref}")
 def remove_draft_op_http(
     draft_id: str,
-    seq: int,
+    operation_ref: str,
     request: Request,
     expected_revision: int | None = None,
 ) -> dict[str, Any]:
     _enforce_curator(request, action="removing a draft operation")
-    from .. import drafts_store
-
-    conn = server._drafts_db()
-    row = drafts_store.get_draft(conn, draft_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail="draft not found")
-    with store.transaction(conn):
-        row = drafts_store.get_draft(conn, draft_id)
-        if row is None:
-            raise HTTPException(status_code=404, detail="draft not found")
-        status = drafts_store.status_for(row)
-        if status not in ("open", "submitted"):
-            raise HTTPException(
-                status_code=400,
-                detail=f"cannot remove ops from a {status} draft",
-            )
-        revision = drafts_store.remove_op(
-            conn, draft_id, seq, expected_revision=expected_revision
-        )
-    if revision is None:
-        raise HTTPException(status_code=404, detail="op seq not found")
-    return {"ok": True, "revision": revision}
+    receipt = server.strike_draft_operation(draft_id, operation_ref, expected_revision)
+    return {"ok": True, "revision": receipt["revision"]}
 
 
 @router.post("/api/drafts/{draft_id}/submit")
