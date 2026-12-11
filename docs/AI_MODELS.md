@@ -128,7 +128,6 @@ with no model chosen and an empty catalog. Each action’s provider and both mod
 entirely from saved settings; no environment variable selects or overrides them.
 Instances that predate saved settings imported their environment once; see
 [Upgrading from pre-settings versions](#upgrading-from-pre-settings-versions).
-The administrator controls **Allow applying accepted reviews** in **Settings → Draft review**. This separate permission covers manual curator application and automatic application.
 
 ## Persistence and API
 

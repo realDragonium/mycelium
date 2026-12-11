@@ -68,7 +68,7 @@ def curated_app(tmp_path, monkeypatch):
 
 
 def _automatic():
-    set_review_controls(mode="review-and-apply", application_enabled=True)
+    set_review_controls(mode="review-and-apply")
 
 
 def _stub_ingest_model(monkeypatch, entity_id):

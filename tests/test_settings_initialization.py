@@ -24,14 +24,12 @@ def test_upgrade_import_is_once_and_missing_rows_do_not_revive_environment(
     monkeypatch.setenv("MYCELIUM_ASK_OPENAI_MODEL", "legacy-gpt")
     monkeypatch.setenv("MYCELIUM_DRAFT_REVIEW_MODE", "review-and-apply")
     monkeypatch.setenv("MYCELIUM_DRAFT_REVIEW_USER_ID", "legacy-reviewer")
-    monkeypatch.setenv("MYCELIUM_REVIEWED_APPLY", "on")
     prompt_store.initialize_settings(settings_db)
     assert model_settings.get("ask", conn=settings_db).model == "legacy-gpt"
     assert model_settings.get("docgen", conn=settings_db).model == "legacy-claude"
     controls = draft_review_settings.load_controls(settings_db)
-    assert controls.mode == "review-and-apply"
+    assert controls.mode == "review-only"
     assert controls.reviewer_id == "legacy-reviewer"
-    assert controls.application_enabled
     monkeypatch.setenv("MYCELIUM_ASK_OPENAI_MODEL", "changed")
     monkeypatch.setenv("MYCELIUM_DRAFT_REVIEW_MODE", "off")
     prompt_store.initialize_settings(settings_db)
@@ -45,12 +43,9 @@ def test_upgrade_import_is_once_and_missing_rows_do_not_revive_environment(
         == model_settings.defaults("ask").claude_model
     )
     assert draft_review_settings.load_controls(settings_db).mode == "off"
-    assert not draft_review_settings.load_controls(settings_db).application_enabled
 
 
-def test_upgrade_preserves_saved_values_and_only_adds_missing_gate(
-    settings_db, monkeypatch
-):
+def test_upgrade_preserves_saved_values(settings_db, monkeypatch):
     settings_db.execute(
         "INSERT INTO model_settings VALUES ('ask', 7, ?)",
         (
@@ -65,15 +60,69 @@ def test_upgrade_preserves_saved_values_and_only_adds_missing_gate(
     )
     monkeypatch.setenv("MYCELIUM_ASK_MODEL", "ignored")
     monkeypatch.setenv("MYCELIUM_DRAFT_REVIEW_MODE", "review-and-apply")
-    monkeypatch.setenv("MYCELIUM_REVIEWED_APPLY", "on")
     prompt_store.initialize_settings(settings_db)
     assert model_settings.get("ask", conn=settings_db).model == "saved"
     assert model_settings.get("ask", conn=settings_db).revision == 7
     controls = draft_review_settings.load_controls(settings_db)
     assert controls.mode == "review-only"
     assert controls.reviewer_id == "saved-reviewer"
-    assert controls.application_enabled
-    assert controls.revision == 5
+    assert controls.revision == 4
+
+
+@pytest.mark.parametrize(
+    ("mode", "switch", "expected"),
+    [
+        ("review-and-apply", True, "review-and-apply"),
+        ("review-and-apply", False, "review-only"),
+        ("review-and-apply", None, "review-only"),
+        ("review-and-apply", "on", "review-only"),
+        ("review-only", True, "review-only"),
+        ("off", True, "off"),
+    ],
+)
+def test_former_application_switch_folds_into_the_mode(
+    settings_db, mode, switch, expected
+):
+    settings_db.execute(
+        "INSERT INTO draft_review_settings VALUES (1, 4, ?)",
+        (
+            json.dumps(
+                {"mode": mode, "reviewer_id": "saved", "application_enabled": switch}
+            ),
+        ),
+    )
+    prompt_store.initialize_settings(settings_db, import_environment=False)
+    assert draft_review_settings.load_controls(settings_db).mode == expected
+    stored = json.loads(
+        settings_db.execute("SELECT body_json FROM draft_review_settings").fetchone()[0]
+    )
+    assert stored["mode"] == expected
+    assert "application_enabled" not in stored
+
+
+@pytest.mark.parametrize(
+    ("switch", "expected"), [(True, "review-and-apply"), (False, "review-only")]
+)
+def test_archive_with_the_former_application_switch_restores_folded(
+    tmp_path, switch, expected
+):
+    from mycelium import backup
+
+    (tmp_path / "draft-review-settings.json").write_text(
+        json.dumps(
+            {
+                "mode": "review-and-apply",
+                "reviewer_id": "saved",
+                "application_enabled": switch,
+                "revision": 4,
+                "source": "saved",
+            }
+        ),
+        encoding="utf-8",
+    )
+    archived = backup._archived_review_settings(tmp_path, required=True)
+    assert archived is not None
+    assert archived.mode == expected
 
 
 @pytest.mark.parametrize("corrupt", [False, True])
@@ -103,13 +152,11 @@ def test_invalid_import_or_saved_data_remains_fail_closed_and_editable(
 def test_fresh_and_restored_settings_disable_future_environment_import(
     settings_db, monkeypatch
 ):
-    monkeypatch.setenv("MYCELIUM_REVIEWED_APPLY", "on")
     monkeypatch.setenv("MYCELIUM_DRAFT_REVIEW_MODE", "review-and-apply")
     monkeypatch.setenv("MYCELIUM_ASK_MODEL", "ambient-model")
     prompt_store.initialize_settings(settings_db, import_environment=False)
     prompt_store.initialize_settings(settings_db)
     assert draft_review_settings.load_controls(settings_db).mode == "off"
-    assert not draft_review_settings.load_controls(settings_db).application_enabled
     assert (
         model_settings.get("ask", conn=settings_db).model
         == model_settings.defaults("ask").claude_model
@@ -122,12 +169,10 @@ def test_fresh_and_restored_settings_disable_future_environment_import(
 def test_fresh_server_ignores_legacy_environment_in_existing_empty_directory(
     tmp_path, monkeypatch
 ):
-    monkeypatch.setenv("MYCELIUM_REVIEWED_APPLY", "on")
     monkeypatch.setenv("MYCELIUM_DRAFT_REVIEW_MODE", "review-and-apply")
     monkeypatch.setenv("MYCELIUM_ASK_MODEL", "ambient-model")
     with _app(tmp_path, monkeypatch):
         assert draft_review_settings.load().mode == "off"
-        assert not draft_review_settings.load().application_enabled
         assert (
             model_settings.get("ask").model
             == model_settings.defaults("ask").claude_model
@@ -156,7 +201,6 @@ def test_interrupted_fresh_startup_cannot_become_environment_upgrade(
 ):
     monkeypatch.setenv("MYCELIUM_ASK_MODEL", "ambient-model")
     monkeypatch.setenv("MYCELIUM_DRAFT_REVIEW_MODE", "review-and-apply")
-    monkeypatch.setenv("MYCELIUM_REVIEWED_APPLY", "on")
     original = getattr(prompt_store, failure_point)
 
     def fail(*args, **kwargs):
@@ -173,7 +217,6 @@ def test_interrupted_fresh_startup_cannot_become_environment_upgrade(
             == model_settings.defaults("ask").claude_model
         )
         assert draft_review_settings.load().mode == "off"
-        assert not draft_review_settings.load().application_enabled
 
 
 def test_interrupted_restore_never_imports_target_environment(tmp_path, monkeypatch):
@@ -188,7 +231,6 @@ def test_interrupted_restore_never_imports_target_environment(tmp_path, monkeypa
     target = tmp_path / "target"
     monkeypatch.setenv("MYCELIUM_ASK_MODEL", "ambient-model")
     monkeypatch.setenv("MYCELIUM_DRAFT_REVIEW_MODE", "review-and-apply")
-    monkeypatch.setenv("MYCELIUM_REVIEWED_APPLY", "on")
 
     def fail(*args, **kwargs):
         raise RuntimeError("Interrupted restore")
@@ -202,4 +244,3 @@ def test_interrupted_restore_never_imports_target_environment(tmp_path, monkeypa
             == model_settings.defaults("ask").claude_model
         )
         assert draft_review_settings.load().mode == "off"
-        assert not draft_review_settings.load().application_enabled

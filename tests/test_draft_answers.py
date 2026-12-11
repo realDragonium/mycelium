@@ -46,7 +46,6 @@ def answer_server(tmp_path, monkeypatch):
         )
     set_review_controls(
         mode="review-and-apply",
-        application_enabled=True,
         answer_questions=True,
         reviewer_id=reviewer,
         auto_apply="with_corrections",

@@ -32,7 +32,6 @@ class Controls(BaseModel):
     )
     mode: Mode = "off"
     reviewer_id: str = Field(default="", max_length=200)
-    application_enabled: bool = False
     alias_decisions: bool = False
     #: After the internal reviewer asks a person, the draft-review model
     #: tries to answer from the knowledge base and the draft's evidence.
@@ -43,6 +42,24 @@ class Controls(BaseModel):
     #: What review-and-apply applies unattended: only drafts the reviewer
     #: approves without corrections, or also those it corrects.
     auto_apply: AutoApply = "clean"
+
+    @model_validator(mode="before")
+    @classmethod
+    def fold_application_switch(cls, data: object) -> object:
+        """Read a body written while `application_enabled` was a separate
+        switch: review-and-apply applied only while it was on.
+
+        Deletable, with `store_current_shape`, once the upgrade floor passes
+        the first release without the switch."""
+        if not isinstance(data, dict) or "application_enabled" not in data:
+            return data
+        body = {k: v for k, v in data.items() if k != "application_enabled"}
+        if (
+            body.get("mode") == "review-and-apply"
+            and data["application_enabled"] is not True
+        ):
+            body["mode"] = "review-only"
+        return body
 
 
 class ControlSnapshot(Controls):
@@ -87,7 +104,6 @@ class SettingsView(Snapshot):
     model_warning: str | None = None
     can_review: bool
     can_configure: bool
-    application_enabled: bool
     ready: bool
     issues: list[str]
     providers: list[ProviderAvailability]
@@ -114,6 +130,22 @@ def load_controls(conn: sqlite3.Connection) -> ControlSnapshot:
         raise Unavailable(
             "Saved draft review settings cannot be read; review is disabled."
         ) from None
+
+
+def store_current_shape(conn: sqlite3.Connection) -> None:
+    """Rewrite the saved controls as this version writes them."""
+    try:
+        controls = load_controls(conn)
+    except Unavailable:
+        return
+    conn.execute(
+        "UPDATE draft_review_settings SET body_json = ?",
+        (
+            Controls(
+                **controls.model_dump(exclude={"revision", "source"})
+            ).model_dump_json(),
+        ),
+    )
 
 
 def editable_controls(conn: sqlite3.Connection) -> tuple[ControlSnapshot, str | None]:
@@ -228,7 +260,6 @@ def save(request: SaveSettings, principal: auth.Principal) -> Snapshot:
     desired = Controls(
         mode=request.mode,
         reviewer_id=request.reviewer_id,
-        application_enabled=request.application_enabled,
         alias_decisions=request.alias_decisions,
         answer_questions=request.answer_questions,
         reject_refused=request.reject_refused,

@@ -554,9 +554,7 @@ def test_auto_review_remains_advisory_even_if_model_proposes_acceptance(
             reviewer_id = auth.create_user(
                 runtime._auth_db(), name="Alias reviewer", role="writer", type="service"
             )
-        set_review_controls(
-            mode="review-and-apply", application_enabled=True, reviewer_id=reviewer_id
-        )
+        set_review_controls(mode="review-and-apply", reviewer_id=reviewer_id)
         save_model("draft_review", provider="openai", openai_model="fixture")
         monkeypatch.setenv("OPENAI_API_KEY", "fixture")
         monkeypatch.setattr(
@@ -642,7 +640,6 @@ def test_reviewer_accepts_and_rejects_aliases_and_closes_alias_draft(
             )
         set_review_controls(
             mode="review-and-apply",
-            application_enabled=True,
             alias_decisions=True,
             reviewer_id=reviewer_id,
         )
@@ -713,7 +710,6 @@ def test_reviewer_decides_alias_before_applying_mixed_draft(tmp_path, monkeypatc
             )
         set_review_controls(
             mode="review-and-apply",
-            application_enabled=True,
             alias_decisions=True,
             reviewer_id=reviewer_id,
         )
@@ -767,7 +763,6 @@ def test_reviewer_rejects_alias_when_its_source_changed(tmp_path, monkeypatch):
             )
         set_review_controls(
             mode="review-and-apply",
-            application_enabled=True,
             alias_decisions=True,
             reviewer_id=reviewer_id,
         )
@@ -825,7 +820,6 @@ def test_reviewer_refreshes_stale_names_and_reviews_the_draft_again(
             )
         set_review_controls(
             mode="review-and-apply",
-            application_enabled=True,
             alias_decisions=True,
             reviewer_id=reviewer_id,
         )
@@ -884,7 +878,6 @@ def test_reviewer_stops_after_the_refreshed_review_limit(tmp_path, monkeypatch):
             )
         set_review_controls(
             mode="review-and-apply",
-            application_enabled=True,
             alias_decisions=True,
             reviewer_id=reviewer_id,
         )
@@ -944,7 +937,6 @@ def test_invalid_alias_quote_fails_validation_or_review_only_stays_advisory(
             )
         set_review_controls(
             mode=mode,
-            application_enabled=True,
             alias_decisions=True,
             reviewer_id=reviewer_id,
         )

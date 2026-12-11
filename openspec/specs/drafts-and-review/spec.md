@@ -209,11 +209,11 @@ The system SHALL mark a review assessment `stale` whenever the draft's current r
 - **THEN** the draft's `review_assessment.stale` is `true`
 
 ### Requirement: Review settings
-The system SHALL keep the review mode (`off`, `review-only`, `review-and-apply`), the automatic-application policy (`auto_apply`: `clean` or `with_corrections`), reviewer account, application gate (`application_enabled`), provider (`claude` or `openai`), model ID and reasoning effort in saved instance settings, defaulting to mode `off`, `auto_apply` `clean` and the gate off, and SHALL disable review rather than fall back to environment values when saved settings are unreadable.
+The system SHALL keep the review mode (`off`, `review-only`, `review-and-apply`), the automatic-application policy (`auto_apply`: `clean` or `with_corrections`), reviewer account, provider (`claude` or `openai`), model ID and reasoning effort in saved instance settings, defaulting to mode `off` and `auto_apply` `clean`, and SHALL disable review rather than fall back to environment values when saved settings are unreadable.
 
 #### Scenario: Fresh instance
 - **WHEN** an admin opens the draft review settings on a new instance
-- **THEN** the mode is `off`, `auto_apply` is `clean`, `application_enabled` is `false` and saving `off` with no model or reviewer is allowed
+- **THEN** the mode is `off`, `auto_apply` is `clean` and saving `off` with no model or reviewer is allowed
 
 ### Requirement: Reading review settings
 The system SHALL return through `GET /api/draft-review/settings`, to any authenticated caller, the effective settings, readiness (`ready`, `issues`), provider availability, `can_review` and `can_configure`, and to admins also the active writers and admins eligible as reviewer.
@@ -350,15 +350,19 @@ The system SHALL, in `review-only` mode, publish the assessment without editing 
 - **WHEN** a `review-only` attempt returns label `reject`
 - **THEN** the draft remains `submitted` and awaits a curator
 
-### Requirement: Application gate
-The system SHALL make no automatic edit, question, rejection or application in `review-and-apply` mode while the saved `application_enabled` gate is off; the attempt SHALL complete as an assessment with `application: unapplied` and a detail saying the gate is disabled. Drafts containing alias suggestions SHALL likewise receive only an advisory assessment.
+### Requirement: Controls saved with the former application switch
+The system SHALL read review controls that carry `application_enabled`, whether saved by an earlier version or held in a backup archive, as mode `review-only` when their mode is `review-and-apply` and `application_enabled` is not `true`, and SHALL otherwise keep their mode; startup SHALL store the controls without the switch.
 
-#### Scenario: Gate off
-- **WHEN** a `review-and-apply` attempt labels a draft `good` while `application_enabled` is `false`
-- **THEN** the draft stays `submitted` and the attempt's detail says the reviewed application gate is disabled
+#### Scenario: Review-and-apply saved with the switch off
+- **WHEN** an instance whose saved controls are `review-and-apply` with `application_enabled: false` starts on this version
+- **THEN** its mode is `review-only` and no draft is applied unattended
+
+#### Scenario: Archive written with the switch off
+- **WHEN** a backup whose review controls are `review-and-apply` with `application_enabled: false` is restored
+- **THEN** the restored mode is `review-only`
 
 ### Requirement: Review-and-apply outcomes
-The system SHALL, in `review-and-apply` mode with the gate on, record an authoritative review and act on it: a `reject` SHALL finalize the draft as `rejected` with `application: rejected`; a `good` draft SHALL be recorded `accepted` and applied through reviewed application with `application: applied`. A `changes_suggested` assessment SHALL, under `auto_apply` `clean`, end `held`, making no correction and recording no review.
+The system SHALL, in `review-and-apply` mode, record an authoritative review and act on it: a `reject` SHALL finalize the draft as `rejected` with `application: rejected`; a `good` draft SHALL be recorded `accepted` and applied through reviewed application with `application: applied`. A `changes_suggested` assessment SHALL, under `auto_apply` `clean`, end `held`, making no correction and recording no review.
 
 #### Scenario: Changes suggested under the clean policy
 - **WHEN** the reviewer returns `changes_suggested` with `auto_apply` `clean`
@@ -387,7 +391,7 @@ The system SHALL, before any automatic action, verify that the draft is still `s
 - **THEN** the attempt fails saying supporting knowledge changed during review and nothing is applied
 
 ### Requirement: Questions for a person
-The system SHALL, when a `review-and-apply` attempt with the gate on returns `needs_context`, record an authoritative `needs_context` review carrying the questions, set `application: needs_human`, file a knowledge gap naming the draft and the questions, and leave the draft `submitted`.
+The system SHALL, when a `review-and-apply` attempt returns `needs_context`, record an authoritative `needs_context` review carrying the questions, set `application: needs_human`, file a knowledge gap naming the draft and the questions, and leave the draft `submitted`.
 
 #### Scenario: Reviewer asks whether two concepts are the same
 - **WHEN** the reviewer cannot tell whether a new concept "Billing workspace" is the live concept "Workspace"
@@ -463,7 +467,7 @@ The system SHALL offer real writers and admins, over HTTP only, `record_draft_re
 - **THEN** the call is refused saying accepted reviews cannot contain unresolved findings
 
 ### Requirement: Applying a recorded review
-The system SHALL offer real writers and admins, over HTTP only, `apply_reviewed_draft(draft_id, review_id)`, which requires the application gate on, a `submitted` draft, and an `accepted` or `refined` review without unresolved questions at the draft's current revision whose knowledge preconditions still hold, and which returns an already committed receipt with `recovered: true` instead of applying twice.
+The system SHALL offer real writers and admins, over HTTP only, `apply_reviewed_draft(draft_id, review_id)`, which requires `review-and-apply` mode, a `submitted` draft, and an `accepted` or `refined` review without unresolved questions at the draft's current revision whose knowledge preconditions still hold, and which returns an already committed receipt with `recovered: true` instead of applying twice.
 
 #### Scenario: Knowledge changed after the review
 - **WHEN** `apply_reviewed_draft` is called after an entity the review fingerprinted was edited
@@ -474,7 +478,7 @@ The system SHALL offer real writers and admins, over HTTP only, `apply_reviewed_
 - **THEN** the stored receipt is returned with `recovered: true` and nothing is replayed
 
 ### Requirement: Manual approval
-The system SHALL let a real writer or admin approve an `open` or `submitted` draft through `POST /api/drafts/{id}/approve`, independently of review mode and the application gate, by recording an `accepted` review by that curator ("Approved by hand.") and claiming the application in one transaction before replaying, and SHALL return `{ok: true, applied, skipped, results}`. Approval SHALL answer 409 while a reviewer's application of the draft is active.
+The system SHALL let a real writer or admin approve an `open` or `submitted` draft through `POST /api/drafts/{id}/approve`, independently of review mode, by recording an `accepted` review by that curator ("Approved by hand.") and claiming the application in one transaction before replaying, and SHALL return `{ok: true, applied, skipped, results}`. Approval SHALL answer 409 while a reviewer's application of the draft is active.
 
 #### Scenario: Drafter approves their own draft
 - **WHEN** a drafter calls the approve route for their own draft
@@ -530,7 +534,7 @@ The system SHALL treat the review mode as `off` while the instance is quarantine
 - **THEN** no review attempt starts
 
 ### Requirement: Rerun and rejection after a failed attempt
-The system SHALL, in `review-and-apply` mode with the gate on, start one more attempt (`attempt: 2`) when an attempt fails without recording a review, passing the failure to the reviewer; when that second attempt also fails, the draft SHALL be rejected with an authoritative `rejected` review and a knowledge gap, unless the failure came from the model provider, which SHALL leave the draft `submitted`.
+The system SHALL, in `review-and-apply` mode, start one more attempt (`attempt: 2`) when an attempt fails without recording a review, passing the failure to the reviewer; when that second attempt also fails, the draft SHALL be rejected with an authoritative `rejected` review and a knowledge gap, unless the failure came from the model provider, which SHALL leave the draft `submitted`.
 
 #### Scenario: Invalid correction twice
 - **WHEN** both attempts on a draft fail because a correction leaves a phrasing finding
@@ -671,7 +675,7 @@ While `alias_decisions` is on and review is not `off`, the system SHALL review d
 - **THEN** no review starts and each suggestion waits for a person
 
 ### Requirement: Applying reviewer alias decisions
-In `review-and-apply` with the application gate on, the system SHALL make each reviewer alias decision through the suggestion's accept or reject path as the reviewer, recording the quote and reason, and SHALL settle a suggestion that changed since as Stale alias suggestions under review describes. In `review-only` the decisions SHALL stay advisory.
+In `review-and-apply` the system SHALL make each reviewer alias decision through the suggestion's accept or reject path as the reviewer, recording the quote and reason, and SHALL settle a suggestion that changed since as Stale alias suggestions under review describes. In `review-only` the decisions SHALL stay advisory.
 
 #### Scenario: Reviewer accepts an alias
 - **WHEN** review is `review-and-apply`, `alias_decisions` is on and the reviewer accepts a suggestion quoting its source
@@ -711,7 +715,7 @@ An AI answer SHALL be recorded only when the model says the sources settle every
 - **THEN** no answer is recorded, the run notes why, and the question stays open
 
 ### Requirement: Final refusals under an external reviewer
-While `reject_refused` is on (saved with the review controls, default off, read as off from controls saved without it), draft review runs on an external agent in `review-and-apply` and the application gate is on, the system SHALL reject a draft it refuses before review (unsupported operations, newer knowledge, too large) as the agent that claimed its task, with the refusal as the rationale and a rejection gap, instead of leaving an advisory rejection for a person.
+While `reject_refused` is on (saved with the review controls, default off, read as off from controls saved without it) and draft review runs on an external agent in `review-and-apply`, the system SHALL reject a draft it refuses before review (unsupported operations, newer knowledge, too large) as the agent that claimed its task, with the refusal as the rationale and a rejection gap, instead of leaving an advisory rejection for a person.
 
 #### Scenario: Draft too large for review
 - **WHEN** an agent claims the review of a draft with more parts than review allows

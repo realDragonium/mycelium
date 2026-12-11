@@ -90,8 +90,9 @@ def _research_doctrine(row: dict) -> bool:
 # Rows a store deliberately drops or rewrites, picked out by predicate. Every
 # other row of these tables must still survive. The prompts store removes what
 # the research feature left behind: its doctrine, model selection, settings
-# sections and concurrency limit, and raises an ingest or documentation output
-# budget still at its old default.
+# sections and concurrency limit, raises an ingest or documentation output
+# budget still at its old default, and folds the former `application_enabled`
+# switch of the review controls into their mode.
 DROPPED_ROWS: dict[tuple[str, str], Callable[[dict], bool]] = {
     ("mycelium-prompts.db", "prompt_texts"): _research_doctrine,
     ("mycelium-prompts.db", "shipped_prompt_texts"): _research_doctrine,
@@ -101,6 +102,9 @@ DROPPED_ROWS: dict[tuple[str, str], Callable[[dict], bool]] = {
         or "research_runs" in row["body_json"]
         or (row["section"], json.loads(row["body_json"]).get("max_tokens"))
         in (("ingest", 8000), ("docgen", 12000))
+    ),
+    ("mycelium-prompts.db", "draft_review_settings"): lambda row: (
+        "application_enabled" in row["body_json"]
     ),
 }
 

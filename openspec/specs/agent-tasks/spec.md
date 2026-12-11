@@ -237,7 +237,7 @@ The system SHALL offer a `document_review`, `plan_review`, `draft_review` or `au
 - **THEN** the approved items start their runs and each decision names A as the reviewer
 
 #### Scenario: The creator's account reviews its draft
-- **WHEN** draft review runs on an external agent in `review-and-apply` with the application gate on, writer A submitted a draft, and A claims its `draft_review` and approves it
+- **WHEN** draft review runs on an external agent in `review-and-apply`, writer A submitted a draft, and A claims its `draft_review` and approves it
 - **THEN** the draft is approved and applied with A as the reviewer
 
 #### Scenario: The labeller's account reviews its grants

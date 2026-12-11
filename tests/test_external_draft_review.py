@@ -44,9 +44,7 @@ def agent(tmp_path, monkeypatch):
         ),
         auth.LOCAL_ADMIN,
     )
-    set_review_controls(
-        mode="review-and-apply", application_enabled=True, auto_apply="with_corrections"
-    )
+    set_review_controls(mode="review-and-apply", auto_apply="with_corrections")
     with store.transaction(runtime._auth_db()):
         agent_id = auth.create_user(
             runtime._auth_db(), name="Agent", role="writer", type="service"

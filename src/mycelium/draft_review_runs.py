@@ -1527,7 +1527,6 @@ def _finish(
     reads: list[Read],
 ) -> bool:
     from . import server  # local import: server registers the review tools
-    from .server import draft_application
 
     with store.write_lock():
         from . import alias_suggestions
@@ -1544,9 +1543,6 @@ def _finish(
             run.detail = "Advisory assessment only; automatic action disabled by mode or changed settings."
             return False
         principal = _mutation_authority(run, inspection, settings)
-        if not draft_application._reviewed_apply_enabled():
-            run.detail = "Reviewed application gate is disabled; no automatic changes."
-            return False
         if run.label == "needs_context":
             _ask_person(run, inspection, reads)
             return False
@@ -1795,16 +1791,11 @@ def _follow_up(
     # failure was the model provider's rather than the draft's. A run that
     # already recorded its review failed while applying, which
     # apply_reviewed_draft recovers.
-    from .server import (
-        draft_application,
-    )  # local import: loading it loads the server package
-
     if (
         run.mode != "review-and-apply"
         or mode() != "review-and-apply"
         or run.review_id is not None
         or run.application != "unapplied"
-        or not draft_application._reviewed_apply_enabled()
     ):
         return
     try:
@@ -2222,13 +2213,11 @@ def _prepare_agent_review(
         agent_tasks.finish(conn, task.id, "failed", error=str(exc))
         return None
     if reason is not None:
-        from .server import draft_application
-
         refusal_reason = reason
         if (
             settings.reject_refused
             and run.mode == "review-and-apply"
-            and draft_application._reviewed_apply_enabled()
+            and mode() == "review-and-apply"
         ):
             run.reviewer_id = claimant
 

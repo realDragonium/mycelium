@@ -70,7 +70,6 @@ def _body(client, **changes):
         **{
             key: current[key]
             for key in (
-                "application_enabled",
                 "alias_decisions",
                 "auto_apply",
                 "mode",
@@ -88,7 +87,7 @@ def _body(client, **changes):
 def test_alias_decisions_default_off_for_saved_json_without_field():
     assert (
         settings.Controls.model_validate_json(
-            '{"mode":"off","reviewer_id":"","application_enabled":false,"auto_apply":"clean"}'
+            '{"mode":"off","reviewer_id":"","auto_apply":"clean"}'
         ).alias_decisions
         is False
     )
@@ -126,7 +125,6 @@ def test_save_persists_and_environment_cannot_override(configured_app, monkeypat
     assert initial["revision"] == 2
     assert initial["reviewer_id"] == reviewer
     assert initial["ready"] is True
-    assert initial["application_enabled"] is False
     body = _body(client, mode="review-only", provider="claude", model="claude-fixture")
     response = client.patch("/api/draft-review/settings", json=body)
     assert response.status_code == 200, response.text
@@ -218,14 +216,13 @@ def test_corruption_fails_closed_and_is_not_environment_fallback(
 
 
 @pytest.mark.parametrize(
-    "change", ["off-on", "gate-off-on", "model", "provider", "reviewer", "review-only"]
+    "change", ["off-on", "model", "provider", "reviewer", "review-only"]
 )
 def test_any_settings_generation_change_prevents_old_automatic_action(
     configured_app, monkeypatch, change
 ):
     client, _ = configured_app
     draft_id = _draft()
-    _set_review_controls(application_enabled=True)
     assert (
         client.patch(
             "/api/draft-review/settings", json=_body(client, mode="review-and-apply")
@@ -244,17 +241,6 @@ def test_any_settings_generation_change_prevents_old_automatic_action(
                 auth.LOCAL_ADMIN,
             )
             changes = {"mode": "review-and-apply"}
-        elif change == "gate-off-on":
-            settings.save(
-                settings.SaveSettings(
-                    **{
-                        **current.model_dump(exclude={"source"}),
-                        "application_enabled": False,
-                    }
-                ),
-                auth.LOCAL_ADMIN,
-            )
-            changes = {"application_enabled": True}
         elif change == "model":
             changes = {"model": "gpt-new"}
         elif change == "provider":
@@ -278,7 +264,7 @@ def test_any_settings_generation_change_prevents_old_automatic_action(
     result = _result(draft_id)
     assert result["status"] == "completed", result
     assert result["application"] == "unapplied"
-    assert result["settings_revision"] == 4
+    assert result["settings_revision"] == 3
     assert drafts_store.list_reviews(server._drafts_db(), draft_id) == []
     assert server.get_draft(draft_id)["status"] == "submitted"
 
@@ -316,7 +302,6 @@ def test_queued_runs_keep_admitted_provider_model_and_reviewer(
         ).status_code
         == 200
     )
-    _set_review_controls(application_enabled=True)
     try:
         first = _draft()
         assert entered.wait(5)
@@ -380,7 +365,6 @@ def test_fresh_rerun_uses_current_settings(configured_app, monkeypatch):
         ).status_code
         == 200
     )
-    _set_review_controls(application_enabled=True)
     _request(draft_id, rerun=True)
     after = _result(draft_id)
     assert before["application"] == "unapplied"
@@ -511,9 +495,7 @@ def test_settings_backup_restore_and_legacy_archive(tmp_path, monkeypatch):
     _seed_substrate(src)
     conn = prompt_store.connect(src / backup.PROMPTS_DB_NAME)
     prompt_store.migrate(conn)
-    saved = settings.Controls(
-        mode="review-only", reviewer_id="reviewer", application_enabled=True
-    )
+    saved = settings.Controls(mode="review-only", reviewer_id="reviewer")
     conn.execute(
         "INSERT INTO draft_review_settings VALUES (1, 8, ?)", (saved.model_dump_json(),)
     )
@@ -535,14 +517,12 @@ def test_settings_backup_restore_and_legacy_archive(tmp_path, monkeypatch):
     old = tmp_path / "old.tar.gz"
     backup.export_substrate(legacy, old)
     monkeypatch.setenv("MYCELIUM_DRAFT_REVIEW_MODE", "review-and-apply")
-    monkeypatch.setenv("MYCELIUM_REVIEWED_APPLY", "on")
     monkeypatch.setenv("MYCELIUM_ASK_MODEL", "ambient-model")
     backup.import_substrate(old, tmp_path / "old-restored")
     restored = prompt_store.connect(tmp_path / "old-restored" / backup.PROMPTS_DB_NAME)
     try:
         prompt_store.initialize_settings(restored)
         assert settings.load_controls(restored).mode == "off"
-        assert not settings.load_controls(restored).application_enabled
         assert (
             model_settings.get("ask", conn=restored).model
             == model_settings.defaults("ask").claude_model
@@ -757,7 +737,6 @@ def test_model_setting_change_alone_invalidates_automatic_review(
         ).status_code
         == 200
     )
-    _set_review_controls(application_enabled=True)
 
     def model(context):
         current = model_settings.get("draft_review")
@@ -778,7 +757,7 @@ def test_model_setting_change_alone_invalidates_automatic_review(
     result = _result(draft_id)
     assert result["status"] == "completed"
     assert result["application"] == "unapplied"
-    assert result["settings_revision"] == 4
+    assert result["settings_revision"] == 3
     assert result["model_settings_revision"] == 2
     assert server.get_draft(draft_id)["status"] == "submitted"
 
@@ -1028,34 +1007,6 @@ def test_off_save_repairs_review_setup_without_credentials(
     assert settings.load().mode == "off"
 
 
-def test_manual_application_permission_is_independent_of_automatic_review_setup(
-    configured_app,
-):
-    from test_reviewed_application import _accepted_review, _principal
-
-    client, _ = configured_app
-    draft_id = _draft()
-    assert (
-        client.patch(
-            "/api/draft-review/settings",
-            json=_body(
-                client, mode="off", application_enabled=True, model="", reviewer_id=""
-            ),
-        ).status_code
-        == 200
-    )
-    prompt_store.connection().execute(
-        "UPDATE model_settings SET body_json = '{bad' WHERE action = 'draft_review'"
-    )
-    token = _principal()
-    try:
-        review = _accepted_review(draft_id)
-        result = server.apply_reviewed_draft(draft_id, review["review_id"])
-    finally:
-        auth.current_principal.reset(token)
-    assert result["applied"] == 1
-
-
 def test_manual_application_checks_permission_after_waiting_for_write_lock(
     configured_app, monkeypatch
 ):
@@ -1065,7 +1016,7 @@ def test_manual_application_checks_permission_after_waiting_for_write_lock(
     draft_id = _draft()
     assert (
         client.patch(
-            "/api/draft-review/settings", json=_body(client, application_enabled=True)
+            "/api/draft-review/settings", json=_body(client, mode="review-and-apply")
         ).status_code
         == 200
     )
@@ -1099,12 +1050,12 @@ def test_manual_application_checks_permission_after_waiting_for_write_lock(
                 settings.SaveSettings(
                     **{
                         **current.model_dump(exclude={"source"}),
-                        "application_enabled": False,
+                        "mode": "review-only",
                     }
                 ),
                 auth.LOCAL_ADMIN,
             )
-        with pytest.raises(ValueError, match="disabled"):
+        with pytest.raises(ValueError, match="needs review-and-apply mode"):
             result.result(timeout=5)
     assert server.get_draft(draft_id)["status"] == "submitted"
 
