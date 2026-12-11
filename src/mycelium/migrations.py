@@ -334,8 +334,7 @@ def _migration_v5_derived_mentions(conn: sqlite3.Connection) -> None:
     # first boot (each recompute DELETE-then-reinserts that statement's rows,
     # so stale links are replaced and suspects queued). Fresh DBs never reach
     # this function (they fast-forward past it), so this only fires on a real
-    # upgrade. scripts/backfill_derived_mentions.py does the same eagerly for
-    # operators who want it finished before serving traffic.
+    # upgrade.
     if _has_table(conn, "statements"):
         from datetime import datetime
 

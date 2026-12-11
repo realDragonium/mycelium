@@ -1,18 +1,18 @@
 """Every route the web app serves gives agents the same action over MCP, or
-says why it does not (`mycelium.http.mcp_parity`)."""
+says why it does not (`tests/mcp_parity.py`)."""
 
 from __future__ import annotations
 
 from starlette.routing import Mount
 
-from mycelium import server
-from mycelium.http import _routes
-from mycelium.http.mcp_parity import (
+from mcp_parity import (
     ROUTES,
     NotAnAction,
     ServerOperation,
     Tool,
 )
+from mycelium import server
+from mycelium.http import _routes
 from mycelium.http.tool_routes import _path_for
 
 

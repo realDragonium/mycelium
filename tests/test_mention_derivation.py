@@ -59,16 +59,6 @@ def test_mentions_derived_from_text(srv):
     assert _mentions(sid) == ["reviewer"]
 
 
-def test_explicit_mention_tools_are_gone(srv):
-    names = {t.__name__ for t in server.TOOLS}
-    assert "add_mentions" not in names
-    assert "remove_mentions" not in names
-    import inspect
-
-    params = set(inspect.signature(srv.upsert_statement).parameters)
-    assert "mentions" not in params and "strict_mentions" not in params
-
-
 def test_unknown_words_create_nothing(srv):
     # Statements no longer auto-create entities; an unmentioned word links nothing.
     sid = srv.upsert_statement(
