@@ -1,8 +1,9 @@
 import json
+from contextlib import closing
 
 import pytest
 
-from mycelium import draft_review_settings, model_settings, prompt_store
+from mycelium import draft_review_settings, model_settings, prompt_store, store
 from test_reviewed_application import _app
 
 
@@ -137,6 +138,8 @@ def test_fresh_server_ignores_legacy_environment_in_existing_empty_directory(
 def test_server_upgrade_imports_environment_for_preexisting_prompts_database(
     tmp_path, monkeypatch
 ):
+    with closing(store.connect(tmp_path / "mycelium.db")) as substrate:
+        store.migrate(substrate)
     conn = prompt_store.connect(tmp_path / "mycelium-prompts.db")
     prompt_store.migrate(conn)
     conn.close()

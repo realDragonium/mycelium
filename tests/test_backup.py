@@ -31,6 +31,7 @@ from mycelium import (
     drafts_store,
     media_bytes,
     media_store,
+    migrations,
     prompt_store,
     store,
     vector,
@@ -378,6 +379,35 @@ def test_media_bytes_that_do_not_match_their_hash_refuse_the_restore(tmp_path):
     assert not (tmp_path / "dst" / "mycelium.db").exists()
 
 
+def test_a_refused_forced_restore_leaves_the_target_media_database_as_it_was(
+    tmp_path,
+):
+    src = tmp_path / "src"
+    src.mkdir()
+    _seed_substrate(src)
+    key = _seed_media(src)
+    archive = tmp_path / "snap.tar.gz"
+    backup.export_substrate(src, archive)
+    _rewrite_archive(
+        archive,
+        lambda staging: (staging / "media" / key.media_id / key.sha256).write_bytes(
+            b"other bytes"
+        ),
+    )
+    dst = tmp_path / "dst"
+    dst.mkdir()
+    _seed_substrate(dst)
+    _seed_media(dst)
+    for name in ("mycelium.db", media_store.DB_NAME):
+        _leave_wal_mode(dst / name)
+    before = {path.name: path.read_bytes() for path in dst.glob("*.db*")}
+
+    with pytest.raises(ValueError, match="do not match"):
+        backup.import_substrate(archive, dst, force=True)
+
+    assert {path.name: path.read_bytes() for path in dst.glob("*.db*")} == before
+
+
 def test_bytes_that_no_longer_match_their_hash_are_left_out_of_the_archive(
     tmp_path, caplog
 ):
@@ -614,133 +644,6 @@ def test_round_trip_restores_emptied_config_table(tmp_path):
     assert _row_count(dst, "entity_link_type_glossary") == 0
 
 
-def test_import_discards_a_pre_v15_alias_embedding(tmp_path):
-    src = tmp_path / "src"
-    src.mkdir()
-    conn = store.connect(src / "mycelium.db")
-    store.migrate(conn)
-    conn.close()
-    archive = tmp_path / "snap.tar.gz"
-    backup.export_substrate(src, archive)
-
-    def _embedded_aliases(work: Path) -> None:
-        path = work / "data.jsonl"
-        rows = [json.loads(line) for line in path.read_text().splitlines()]
-        for row in rows:
-            if row["_kind"] == "link_type_alias":
-                row["embedding"] = {"$b64": "AAH+"}
-        path.write_text("\n".join(json.dumps(row) for row in rows) + "\n")
-
-    legacy = _repack(
-        archive, tmp_path / "work", tmp_path / "legacy.tar.gz", _embedded_aliases
-    )
-    dst = tmp_path / "dst"
-    backup.import_substrate(legacy, dst)
-
-    assert _row_count(dst, "link_type_aliases") == _row_count(src, "link_type_aliases")
-
-
-def test_import_legacy_archive_without_config_tables_keeps_seeds(tmp_path):
-    src = tmp_path / "src"
-    src.mkdir()
-    _seed_substrate(src)
-
-    archive = tmp_path / "snap.tar.gz"
-    backup.export_substrate(src, archive)
-    config_tables = (
-        "statement_kind_glossary",
-        "statement_link_type_glossary",
-        "entity_link_type_glossary",
-        "link_type_aliases",
-    )
-    config_kinds = {
-        "statement_kind_glossary_entry",
-        "statement_link_type_glossary_entry",
-        "entity_link_type_glossary_entry",
-        "link_type_alias",
-    }
-
-    def _remove_config(work: Path) -> None:
-        data_path = work / "data.jsonl"
-        kept_lines = [
-            line
-            for line in data_path.read_text(encoding="utf-8").splitlines()
-            if json.loads(line)["_kind"] not in config_kinds
-        ]
-        data_path.write_text("\n".join(kept_lines) + "\n", encoding="utf-8")
-
-        manifest_path = work / "manifest.json"
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        for table in config_tables:
-            del manifest["row_counts"][table]
-        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
-
-    legacy_archive = _repack(
-        archive, tmp_path / "work", tmp_path / "legacy.tar.gz", _remove_config
-    )
-    dst = tmp_path / "dst"
-    backup.import_substrate(legacy_archive, dst)
-
-    for table in config_tables:
-        assert _row_count(dst, table) > 0, table
-
-
-def test_import_accepts_older_schema_version_archive(tmp_path):
-    src = tmp_path / "src"
-    src.mkdir()
-    _seed_substrate(src)
-
-    archive = tmp_path / "snap.tar.gz"
-    backup.export_substrate(src, archive)
-    config_tables = (
-        "statement_kind_glossary",
-        "statement_link_type_glossary",
-        "entity_link_type_glossary",
-        "link_type_aliases",
-    )
-    config_kinds = {
-        "statement_kind_glossary_entry",
-        "statement_link_type_glossary_entry",
-        "entity_link_type_glossary_entry",
-        "link_type_alias",
-    }
-
-    def _make_older(work: Path) -> None:
-        data_path = work / "data.jsonl"
-        kept_lines = [
-            line
-            for line in data_path.read_text(encoding="utf-8").splitlines()
-            if json.loads(line)["_kind"] not in config_kinds
-        ]
-        data_path.write_text("\n".join(kept_lines) + "\n", encoding="utf-8")
-
-        manifest_path = work / "manifest.json"
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        for table in config_tables:
-            del manifest["row_counts"][table]
-        manifest["schema_version"] = backup.SCHEMA_VERSION - 1
-        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
-
-    older_archive = _repack(
-        archive, tmp_path / "work", tmp_path / "older.tar.gz", _make_older
-    )
-    dst = tmp_path / "dst"
-    backup.import_substrate(older_archive, dst)
-
-    assert _row_count(dst, "statements") == _row_count(src, "statements")
-    for table in config_tables:
-        assert _row_count(dst, table) > 0, table
-    # Mentions an older build derived are derived again under today's rules.
-    conn = store.connect(dst / "mycelium.db")
-    try:
-        (queued,) = conn.execute(
-            "SELECT COUNT(DISTINCT statement_id) FROM mention_recompute_queue"
-        ).fetchone()
-    finally:
-        conn.close()
-    assert queued == _row_count(dst, "statements") > 0
-
-
 def test_import_survives_manifest_stripped_of_config_row_counts(tmp_path):
     src = tmp_path / "src"
     src.mkdir()
@@ -952,80 +855,6 @@ def test_import_rejects_invalid_schema_version(tmp_path, invalid_schema_version)
         backup.import_substrate(tampered, tmp_path / "dst")
 
 
-def test_import_skips_records_of_removed_tables(tmp_path, caplog):
-    """Archives exported before the annotation subsystem and the kind-link
-    matrix were removed still carry their records. Import must skip them
-    (one info log), not error, and restore everything else."""
-    import logging
-    import shutil
-
-    src = tmp_path / "src"
-    src.mkdir()
-    _seed_substrate(src)
-
-    archive = tmp_path / "snap.tar.gz"
-    backup.export_substrate(src, archive)
-
-    # Rebuild the archive with legacy annotation lines spliced into
-    # data.jsonl, mimicking a pre-removal export.
-    work = tmp_path / "work"
-    work.mkdir()
-    with tarfile.open(archive, "r:gz") as tar:
-        tar.extractall(work, filter="data")
-    legacy_lines = [
-        {"_kind": "annotation", "id": "ann_1", "kind": "note", "text": "legacy"},
-        {
-            "_kind": "statement_annotation",
-            "statement_id": "stm_x",
-            "annotation_id": "ann_1",
-        },
-        {"_kind": "entity_annotation", "entity_id": "ent_x", "annotation_id": "ann_1"},
-        {"_kind": "annotation_mention", "annotation_id": "ann_1", "name_id": "nam_x"},
-        {"_kind": "annotation_vector_id", "annotation_id": "ann_1", "vector_id": 0},
-        {
-            "_kind": "kind_link_matrix_entry",
-            "from_kind": "event",
-            "to_kind": "state",
-            "link_type": "establishes",
-        },
-    ]
-    with (work / "data.jsonl").open("a", encoding="utf-8") as fp:
-        for line in legacy_lines:
-            fp.write(json.dumps(line) + "\n")
-    legacy_archive = tmp_path / "legacy.tar.gz"
-    with tarfile.open(legacy_archive, "w:gz") as tar:
-        for item in sorted(work.rglob("*")):
-            if item.is_file():
-                tar.add(item, arcname=str(item.relative_to(work)))
-    shutil.rmtree(work)
-
-    dst = tmp_path / "dst"
-    with caplog.at_level(logging.INFO, logger="mycelium.backup"):
-        backup.import_substrate(legacy_archive, dst)
-
-    skip_logs = [r for r in caplog.records if "legacy archive" in r.getMessage()]
-    assert len(skip_logs) == 1
-    assert "6" in skip_logs[0].getMessage()
-    # Everything else restored.
-    assert _row_count(dst, "statements") == _row_count(src, "statements")
-    assert _row_count(dst, "entities") == _row_count(src, "entities")
-
-    # An unknown kind that is NOT a removed table's kind still errors.
-    work2 = tmp_path / "work2"
-    work2.mkdir()
-    with tarfile.open(archive, "r:gz") as tar:
-        tar.extractall(work2, filter="data")
-    with (work2 / "data.jsonl").open("a", encoding="utf-8") as fp:
-        fp.write(json.dumps({"_kind": "mystery", "id": "x"}) + "\n")
-    bad_archive = tmp_path / "bad.tar.gz"
-    with tarfile.open(bad_archive, "w:gz") as tar:
-        for item in sorted(work2.rglob("*")):
-            if item.is_file():
-                tar.add(item, arcname=str(item.relative_to(work2)))
-    with pytest.raises(ValueError, match="unknown record kind"):
-        backup.import_substrate(bad_archive, tmp_path / "dst2")
-
-
 # --- tampered archives ------------------------------------------------------
 
 # A record's column names reach the INSERT as statement text, where a bound
@@ -1102,8 +931,8 @@ def test_import_refuses_substrate_columns_the_table_does_not_have(
     tmp_path, row, offender
 ):
     """A restore treats the archive as data: a record naming a column
-    `entities` does not have is refused before the statement is built, and
-    the restore's transaction rolls back rather than landing part of it."""
+    `entities` does not have is refused before the statement is built and
+    before the restore creates anything in the target."""
     src = tmp_path / "src"
     src.mkdir()
     _seed_substrate(src)
@@ -1117,17 +946,14 @@ def test_import_refuses_substrate_columns_the_table_does_not_have(
     assert "entities" in message  # names the destination table
     assert offender in message  # and the column it would not accept
 
-    # Nothing written: not the smuggled row, not the archive's own rows.
-    assert _row_count(dst, "entities") == 0
-    assert _row_count(dst, "statements") == 0
+    assert not dst.exists()
 
 
 @pytest.mark.parametrize("row,offender", _HOSTILE_HISTORY_ROWS)
 def test_import_refuses_history_columns_the_table_does_not_have(
     tmp_path, row, offender
 ):
-    """Same posture on the audit log, which restores in the same
-    transaction as the substrate — so its refusal takes that back too."""
+    """Same posture on the audit log, which is checked with the substrate."""
     src = tmp_path / "src"
     src.mkdir()
     _seed_substrate(src)
@@ -1141,33 +967,7 @@ def test_import_refuses_history_columns_the_table_does_not_have(
     assert "history_events" in message
     assert offender in message
 
-    assert _row_count(dst, "history_events", history=True) == 0
-    assert _row_count(dst, "entities") == 0
-
-
-def test_import_restores_an_asker_as_a_reader(tmp_path, caplog):
-    """`asker` was retired into `reader`; archives made before still name it."""
-    src = tmp_path / "src"
-    src.mkdir()
-    _seed_substrate(src)
-    asker = {
-        "id": "u-asker",
-        "type": "service",
-        "name": "Support bot",
-        "role": "asker",
-        "status": "active",
-        "created_at": "2026-01-01T00:00:00Z",
-    }
-    tampered = _tampered_archive(tmp_path, src, "users", "auth.jsonl", asker)
-
-    dst = tmp_path / "dst"
-    with caplog.at_level("WARNING", logger=backup.logger.name):
-        backup.import_substrate(tampered, dst)
-
-    with closing(sqlite3.connect(dst / "mycelium-auth.db")) as conn:
-        role = conn.execute("SELECT role FROM users WHERE id = 'u-asker'").fetchone()
-    assert role == ("reader",)
-    assert "deprecated asker role" in caplog.text
+    assert not dst.exists()
 
 
 # --- prompt texts -----------------------------------------------------------
@@ -1480,108 +1280,127 @@ def test_historical_mention_approval_survives_archive_and_recompute(tmp_path):
         conn.close()
 
 
-def test_import_v12_statement_conditions_preserves_tree(tmp_path):
-    src = tmp_path / "src"
-    src.mkdir()
-    ids = _seed_substrate(src)
-    conn = store.connect(src / "mycelium.db")
-    a, b = ids["statements"]
-    when = {"op": "not", "of": [{"statement_id": a}]}
-    with store.transaction(conn):
-        store.insert_links(conn, [(a, b, "triggers", when)])
-    conn.close()
-    archive = tmp_path / "snapshot.tar.gz"
-    backup.export_substrate(src, archive)
-
-    def legacy_conditions(work: Path) -> None:
-        path = work / "data.jsonl"
-        rows = [json.loads(line) for line in path.read_text().splitlines()]
-        for row in rows:
-            if row["_kind"] == "when_node":
-                row["link_kind"] = "statement"
-        path.write_text("\n".join(json.dumps(row) for row in rows) + "\n")
-        path = work / "manifest.json"
-        manifest = json.loads(path.read_text())
-        manifest["schema_version"] = 12
-        path.write_text(json.dumps(manifest))
-
-    archive = _repack(
-        archive, tmp_path / "work", tmp_path / "legacy.tar.gz", legacy_conditions
-    )
-    dst = tmp_path / "restored"
-    backup.import_substrate(archive, dst)
-    conn = store.connect(dst / "mycelium.db")
-    assert (b, "triggers", when) in store.get_links(conn, a)
-    assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
-    conn.close()
-
-
-@pytest.mark.parametrize("legacy_shape", ["link", "condition", "manifest"])
-def test_import_refuses_unrescued_legacy_knowledge_before_force_restore(
-    tmp_path, legacy_shape
-):
+def test_import_refuses_an_archive_below_the_floor_before_a_forced_restore(tmp_path):
     src = tmp_path / "src"
     src.mkdir()
     _seed_substrate(src)
     archive = tmp_path / "snapshot.tar.gz"
     backup.export_substrate(src, archive)
 
-    def add_legacy_knowledge(work: Path) -> None:
-        if legacy_shape == "manifest":
-            path = work / "manifest.json"
-            manifest = json.loads(path.read_text())
-            manifest["row_counts"]["entity_statement_links"] = 1
-            path.write_text(json.dumps(manifest))
-        else:
-            row = (
-                {"_kind": "entity_statement_link", "link_id": 1}
-                if legacy_shape == "link"
-                else {
-                    "_kind": "when_node",
-                    "link_id": 1,
-                    "link_kind": "entity_statement",
-                }
-            )
-            with (work / "data.jsonl").open("a") as output:
-                output.write(json.dumps(row) + "\n")
+    def predate_the_floor(work: Path) -> None:
+        path = work / "manifest.json"
+        manifest = json.loads(path.read_text())
+        manifest["schema_version"] = migrations.FLOOR_VERSION - 1
+        path.write_text(json.dumps(manifest))
 
     archive = _repack(
-        archive, tmp_path / "work", tmp_path / "legacy.tar.gz", add_legacy_knowledge
+        archive, tmp_path / "work", tmp_path / "old.tar.gz", predate_the_floor
     )
     dst = tmp_path / "existing"
     dst.mkdir()
     _seed_substrate(dst)
     before = {path.name: path.read_bytes() for path in dst.iterdir() if path.is_file()}
-    with pytest.raises(ValueError, match="complete the knowledge rescue"):
+
+    with pytest.raises(migrations.BelowUpgradeFloor) as refusal:
         backup.import_substrate(archive, dst, force=True)
+
+    assert f"Restore it on {migrations.FLOOR_RELEASE}, export it again" in str(
+        refusal.value
+    )
     after = {path.name: path.read_bytes() for path in dst.iterdir() if path.is_file()}
     assert after == before
     assert not list(tmp_path.glob("existing.before-restore.*"))
 
 
-def test_export_refuses_to_omit_unrescued_legacy_links(tmp_path):
-    from mycelium import migrations
-
+def test_export_refuses_a_substrate_below_the_floor(tmp_path):
     src = tmp_path / "src"
     src.mkdir()
-    ids = _seed_substrate(src)
-    conn = store.connect(src / "mycelium.db")
-    migrations._migration_v3_entity_statement_links(conn)
-    conn.execute(
-        "INSERT INTO entity_statement_links "
-        "(entity_id, statement_id, direction, link_type, when_hash) "
-        "VALUES (?, ?, 'es', 'performs', 'NONE')",
-        (ids["entities"][0], ids["statements"][0]),
-    )
-    conn.execute("PRAGMA user_version = 12")
-    conn.commit()
-    before = list(conn.iterdump())
+    _seed_substrate(src)
+    with closing(sqlite3.connect(src / "mycelium.db")) as conn:
+        conn.execute("PRAGMA journal_mode = DELETE")
+        conn.execute(f"PRAGMA user_version = {migrations.FLOOR_VERSION - 1}")
+    before = {path.name: path.read_bytes() for path in src.iterdir()}
     archive = tmp_path / "snapshot.tar.gz"
-    with pytest.raises(RuntimeError, match="completed knowledge rescue"):
+
+    with pytest.raises(migrations.BelowUpgradeFloor):
         backup.export_substrate(src, archive)
-    assert list(conn.iterdump()) == before
+
     assert not archive.exists()
-    conn.close()
+    assert {path.name: path.read_bytes() for path in src.iterdir()} == before
+
+
+def _leave_wal_mode(path: Path) -> None:
+    """So that reading the database leaves no file beside it."""
+    with closing(sqlite3.connect(path)) as conn:
+        conn.execute("PRAGMA journal_mode = DELETE")
+
+
+def _hand_built_archive(path: Path, records: list[object]) -> Path:
+    work = path.parent / f"{path.name}.work"
+    work.mkdir()
+    (work / "manifest.json").write_text(
+        json.dumps({"schema_version": migrations.FLOOR_VERSION, "row_counts": {}})
+    )
+    (work / "data.jsonl").write_text(
+        "".join(json.dumps(record) + "\n" for record in records)
+    )
+    with tarfile.open(path, "w:gz") as tar:
+        for item in sorted(work.iterdir()):
+            tar.add(item, arcname=item.name)
+    return path
+
+
+_STATEMENT = {"_kind": "statement", "id": "stm_a", "kind": "event", "text": "A."}
+
+
+@pytest.mark.parametrize(
+    "records",
+    [
+        # A column v14 removed, as an instance that never finished a start on
+        # the floor release still exports it.
+        [
+            _STATEMENT,
+            {
+                "_kind": "when_node",
+                "node_id": 1,
+                "link_id": 1,
+                "op": "and",
+                "child_index": 0,
+                "link_kind": "statement",
+            },
+        ],
+        [{"_kind": "statement", "id": "stm_a", "text": "No kind."}],
+        [_STATEMENT, []],
+        [_STATEMENT | {"_kind": ["statement"]}],
+    ],
+    ids=[
+        "unexpected_column",
+        "missing_required_value",
+        "not_an_object",
+        "kind_not_a_name",
+    ],
+)
+@pytest.mark.parametrize("force", [False, True])
+def test_import_refuses_substrate_data_it_cannot_load_before_touching_the_target(
+    tmp_path, records, force
+):
+    archive = _hand_built_archive(tmp_path / "old-shape.tar.gz", records)
+    dst = tmp_path / "existing"
+    dst.mkdir()
+    if force:
+        _seed_substrate(dst)
+        _leave_wal_mode(dst / "mycelium.db")
+    before = {path.name: path.read_bytes() for path in dst.iterdir()}
+
+    with pytest.raises(backup.ArchiveRefused) as refusal:
+        backup.import_substrate(archive, dst, force=force)
+
+    assert (
+        f"Start that instance once on {migrations.FLOOR_RELEASE} until it is "
+        "ready, export it again" in str(refusal.value)
+    )
+    assert {path.name: path.read_bytes() for path in dst.iterdir()} == before
+    assert not list(tmp_path.glob("existing.before-restore.*"))
 
 
 def test_restore_fails_a_review_an_earlier_budget_paused(tmp_path):

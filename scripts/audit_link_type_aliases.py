@@ -25,7 +25,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from mycelium import store
+from mycelium import databases, store
 
 _AUTOMATIC_PROVENANCE = ("auto", "auto:low-confidence")
 # A leading one of these makes a spreadsheet evaluate the cell as a formula.
@@ -99,6 +99,7 @@ def main() -> int:
         print(f"database not found: {db_path}", file=sys.stderr)
         return 1
 
+    databases.require_openable(args.data_dir)
     conn = store.connect(db_path)
     total, automatic, low_confidence, rows = _audit(
         conn,

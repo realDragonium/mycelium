@@ -33,6 +33,7 @@ from pathlib import Path
 
 import pytest
 
+from mycelium import migrations
 from mycelium.docgen.config import DocgenConfig
 from mycelium.ingest.config import IngestConfig
 
@@ -86,6 +87,7 @@ def test_layout_module_runs_from_wheel_outside_checkout(wheel, tmp_path):
         INSERT INTO names VALUES ('login', 'Login'), ('sso', 'SSO');
         INSERT INTO entity_links VALUES ('login', 'sso');
     """)
+    conn.execute(f"PRAGMA user_version = {migrations.CURRENT_VERSION}")
     conn.close()
     output_path = tmp_path / "entity-positions.json"
     result = subprocess.run(

@@ -1,9 +1,10 @@
-"""Every schema and archive this repository has shipped carries forward.
+"""Every schema and archive shipped since the upgrade floor carries forward.
 
 Each directory in `migration_fixtures/` is a populated instance captured from
-a historical build by `scripts/capture_migration_fixture.py`, plus an archive
-that build exported. The current build starts on a copy of the instance
-exactly as a deploy would (`server.init`), and the result must:
+a build at or above `migrations.FLOOR_VERSION` by
+`scripts/capture_migration_fixture.py`, plus an archive that build exported.
+The current build starts on a copy of the instance exactly as a deploy would
+(`server.init`), and the result must:
 
 - reach the current substrate version with every database's schema equal to
   a fresh instance's, so a column added to a schema without a migration fails;
@@ -13,8 +14,7 @@ exactly as a deploy would (`server.init`), and the result must:
 
 The archive is restored into a fresh data directory — the path for a change
 too awkward to migrate in place — and must keep every row the old build
-archived and serve the same statements. Dropping a column breaks this for
-older archives until the importer learns to discard it.
+archived and serve the same statements.
 
 `test_newest_fixture_has_the_current_schema` keeps the set complete: change
 any schema and it fails until a fixture of the new shape is captured, so the
@@ -23,10 +23,11 @@ shape the next migration starts from is always on hand.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import shutil
 import sqlite3
 from collections import Counter
-from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
 
@@ -52,75 +53,9 @@ FIXTURES = sorted(
 # (database, table) whose rows a migration deliberately rewrites or drops,
 # with the reason. Rows elsewhere must survive the upgrade unchanged.
 REWRITES: dict[tuple[str, str], str] = {
-    ("mycelium.db", "entity_statement_links"): (
-        "v14 drops the table once its rows are rescued; startup refuses otherwise"
-    ),
-    ("mycelium.db", "link_type_alias_embed_queue"): (
-        "v15 drops the queue; nothing has drained it since the connect pipeline"
-    ),
-    ("mycelium.db", "statement_kind_glossary"): (
-        "v17 rewrites the untouched seeded `rule` definition"
-    ),
-    ("mycelium.db", "entity_link_type_glossary"): (
-        "v19 rewrites the untouched seeded `sub-type` definition"
-    ),
-    ("mycelium.db", "kind_link_matrix"): (
-        "v18 drops the matrix; nothing has read it since the connect pipeline"
-    ),
-    ("mycelium.db", "connect_attempts"): (
-        "v24 moves its rows into curation_attempts as the connect pass's looks"
-    ),
-    ("mycelium-prompts.db", "product_settings"): (
-        "startup lifts a saved ingest wall clock still at the old 120 s default "
-        "and drops the removed AI budget section"
-    ),
     ("mycelium-media.db", "media_blobs"): (
-        "an archive's media bytes are restored into the byte store, not this table"
-    ),
-    ("mycelium-drafts.db", "research_runs"): (
-        "the drafts store drops the removed research feature's run history"
-    ),
-}
-
-
-def _research_doctrine(row: dict) -> bool:
-    return (row["type"], row["name"]) == ("doctrine", "research")
-
-
-# Rows a store deliberately drops or rewrites, picked out by predicate. Every
-# other row of these tables must still survive. The prompts store removes what
-# the research feature left behind: its doctrine, model selection, settings
-# sections and concurrency limit, and raises an ingest or documentation output
-# budget still at its old default.
-DROPPED_ROWS: dict[tuple[str, str], Callable[[dict], bool]] = {
-    ("mycelium-prompts.db", "prompt_texts"): _research_doctrine,
-    ("mycelium-prompts.db", "shipped_prompt_texts"): _research_doctrine,
-    ("mycelium-prompts.db", "model_settings"): lambda row: row["action"] == "research",
-    ("mycelium-prompts.db", "product_settings"): lambda row: (
-        row["section"] in ("research", "sources")
-        or "research_runs" in row["body_json"]
-        or (row["section"], json.loads(row["body_json"]).get("max_tokens"))
-        in (("ingest", 8000), ("docgen", 12000))
-    ),
-}
-
-# Columns a migration deliberately removes, with the reason. Any other
-# column a fixture had must still be there afterwards.
-DROPPED_COLUMNS: dict[tuple[str, str, str], str] = {
-    ("mycelium.db", "when_nodes", "link_kind"): (
-        "v14 removes the discriminator once only statement conditions remain"
-    ),
-    ("mycelium.db", "link_type_aliases", "embedding"): (
-        "v15 removes alias embeddings; only the connect pipeline read them"
-    ),
-    ("mycelium-auth.db", "users", "audience_id"): (
-        "audiences no longer scope principals; the auth store drops the column"
-    ),
-    ("mycelium-auth.db", "mcp_tokens", "audience_id"): (
-        "audiences no longer scope principals; the auth store drops the column"
-    ),
-    ("mycelium-auth.db", "oauth_codes", "audience_id"): (
-        "audiences no longer scope principals; the auth store drops the column"
+        "startup moves media bytes to the byte store, and an archive's bytes "
+        "are restored there"
     ),
 }
 
@@ -130,6 +65,8 @@ def _load(fixture: Path, data_dir: Path) -> None:
     for dump in fixture.glob("*.sql"):
         with closing(sqlite3.connect(data_dir / f"{dump.stem}.db")) as conn:
             conn.executescript(dump.read_text(encoding="utf-8"))
+    if (fixture / "media").is_dir():
+        shutil.copytree(fixture / "media", data_dir / "media")
 
 
 def _start(data_dir: Path) -> None:
@@ -297,21 +234,13 @@ def _assert_rows_kept(before: dict[str, dict[str, list[dict]]], data_dir: Path) 
         for table, rows in tables.items():
             if (db_name, table) in REWRITES:
                 continue
-            dropped_row = DROPPED_ROWS.get((db_name, table))
-            if dropped_row is not None:
-                rows = [row for row in rows if not dropped_row(row)]
             assert table in after, f"{db_name}:{table} was dropped"
             with closing(sqlite3.connect(data_dir / db_name)) as conn:
                 kept = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
             columns = set(rows[0]) if rows else set()
-            dropped = {
-                c for c in columns - kept if (db_name, table, c) not in DROPPED_COLUMNS
-            }
-            assert not dropped, (
-                f"{db_name}:{table} lost columns {sorted(dropped)}; if a migration "
-                "removes them on purpose, declare them in DROPPED_COLUMNS"
+            assert columns <= kept, (
+                f"{db_name}:{table} lost columns {sorted(columns - kept)}"
             )
-            columns &= kept
             missing = _projected(rows, columns) - _projected(after[table], columns)
             assert not missing, (
                 f"{db_name}:{table} lost rows; if a migration rewrites them on "
@@ -322,12 +251,11 @@ def _assert_rows_kept(before: dict[str, dict[str, list[dict]]], data_dir: Path) 
 def _assert_media_bytes_kept(
     before: dict[str, dict[str, list[dict]]], data_dir: Path
 ) -> None:
-    """Bytes a build kept in the media database are in the byte store."""
-    tables = before.get("mycelium-media.db", {})
-    hashes = {row["id"]: row["sha256"] for row in tables.get("media_items", [])}
-    for row in tables.get("media_blobs", []):
-        stored = data_dir / "media" / row["media_id"] / hashes[row["media_id"]]
-        assert stored.read_bytes() == row["data"]
+    """Every media item's bytes are in the byte store, wherever the captured
+    build kept them."""
+    for row in before.get("mycelium-media.db", {}).get("media_items", []):
+        stored = data_dir / "media" / row["id"] / row["sha256"]
+        assert hashlib.sha256(stored.read_bytes()).hexdigest() == row["sha256"]
 
 
 def _assert_serves(statements: list[dict]) -> None:
@@ -346,9 +274,26 @@ def _assert_serves(statements: list[dict]) -> None:
         assert [hit["id"] for hit in hits] == [statement_id]
 
 
-def test_fixtures_cover_every_version_up_to_the_current_one():
+def test_an_instance_below_the_floor_is_refused_with_every_database_untouched(
+    tmp_path,
+):
+    data_dir = tmp_path / "data"
+    _load(FIXTURES[0], data_dir)
+    with closing(sqlite3.connect(data_dir / "mycelium.db")) as conn:
+        conn.execute(f"PRAGMA user_version = {migrations.FLOOR_VERSION - 1}")
+    before = {path.name: path.read_bytes() for path in data_dir.iterdir()}
+
+    with pytest.raises(migrations.BelowUpgradeFloor):
+        _start(data_dir)
+
+    assert {path.name: path.read_bytes() for path in data_dir.iterdir()} == before
+
+
+def test_fixtures_cover_every_version_from_the_floor_to_the_current_one():
     versions = {_captured(f)[0] for f in FIXTURES}
-    assert versions == set(range(min(versions), migrations.CURRENT_VERSION + 1)), (
+    assert versions == set(
+        range(migrations.FLOOR_VERSION, migrations.CURRENT_VERSION + 1)
+    ), (
         "capture a fixture of the current build: "
         "uv run python scripts/capture_migration_fixture.py"
     )
@@ -364,58 +309,3 @@ def test_newest_fixture_has_the_current_schema(tmp_path, fresh_schema):
         "migration is written, capture the new shape with "
         "`uv run python scripts/capture_migration_fixture.py`"
     )
-
-
-def test_upgrade_keeps_every_action_on_its_model_and_seeds_the_catalog(
-    tmp_path, caplog
-):
-    """This build has no built-in models. An instance captured before the
-    later actions existed ran them on the old defaults; the upgrade saves
-    those explicitly, and the catalog offers every saved model."""
-    from mycelium import model_settings
-
-    fixture = next(f for f in FIXTURES if f.name == "v20-docgen-run-summary")
-    data_dir = tmp_path / "data"
-    _load(fixture, data_dir)
-
-    with caplog.at_level("WARNING", logger="mycelium.model_settings"):
-        _start(data_dir)
-
-    assert {
-        action: model_settings.get(action).model for action in model_settings.ACTIONS
-    } == {
-        "ask": "claude-haiku-4-5",
-        "ingest": "claude-sonnet-4-6",
-        "docgen": "claude-sonnet-4-6",
-        "draft_review": "",
-        "alias_discovery": "claude-sonnet-4-6",
-        "audience_labelling": "claude-haiku-5-5",
-        "documentation_planning": "claude-sonnet-4-6",
-        "connect": "claude-sonnet-4-6",
-    }
-    assert all(
-        model_settings.get(action).source == "saved"
-        for action in model_settings.ACTIONS
-    )
-    assert model_settings.catalog() == {
-        "claude": ("claude-sonnet-4-6", "claude-haiku-4-5", "claude-haiku-5-5"),
-        "openai": (),
-    }
-    assert (
-        "Audience labelling" in caplog.text and "Connecting statements" in caplog.text
-    )
-
-
-def test_runs_finished_before_the_upgrade_are_not_retried_or_published(tmp_path):
-    """Turning on automatic recovery or delivery acts only on runs that
-    finish afterwards."""
-    fixture = next(f for f in FIXTURES if f.name == "v27-gap-outcomes")
-    data_dir = tmp_path / "data"
-    _load(fixture, data_dir)
-
-    _start(data_dir)
-
-    with closing(sqlite3.connect(data_dir / "mycelium-drafts.db")) as conn:
-        assert conn.execute(
-            "SELECT DISTINCT recovery, delivery, attempt FROM documentation_runs"
-        ).fetchall() == [("none", "none", 0)]

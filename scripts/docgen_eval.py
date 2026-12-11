@@ -41,6 +41,8 @@ from typing import TypedDict
 
 import httpx
 
+from mycelium import databases
+
 POLL_S = 5.0
 STARTUP_TIMEOUT_S = 900.0
 RUN_TIMEOUT_S = 1800.0
@@ -205,6 +207,7 @@ def main() -> None:
     source = os.environ.get("MYCELIUM_DATA_DIR")
     if not source:
         raise SystemExit("set MYCELIUM_DATA_DIR to the data directory to evaluate")
+    databases.require_openable(Path(source))
     cases: list[Case] = json.loads(args.cases.read_text())
     out: Path = args.out
     if out.exists():

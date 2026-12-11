@@ -123,14 +123,33 @@ def _init(data_dir: Path) -> None:
 
     data_dir.mkdir(parents=True, exist_ok=True)
     _report("migrating", "Bringing the databases up to date")
+    # Before any database is created or upgraded: a refused instance is left
+    # exactly as it was found.
+    databases.require_openable(data_dir)
     # Before anything below recreates a missing database empty.
     partial_restore = databases.check_restore(data_dir)
+    store.configure_substrate(
+        data_dir / "mycelium.db",
+        history_path=data_dir / "mycelium-history.db",
+    )
+    baker = LayoutBaker(
+        data_dir / "mycelium.db",
+        enabled=os.environ.get("MYCELIUM_DISABLE_LAYOUT_BAKE") != "1",
+    )
+    # The substrate exists whole before any other database is written, so a
+    # retry of an interrupted first start is admitted and never mistaken for
+    # a data directory restored without it.
+    store.migrate(_db())
     prompt_store.configure(data_dir / "mycelium-prompts.db")
     prompts = _prompts_db()
-    existing_settings_instance = (data_dir / "mycelium.db").exists() or prompts.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' "
-        "AND name IN ('prompt_texts', 'model_settings', 'draft_review_settings')"
-    ).fetchone() is not None
+    existing_settings_instance = (
+        "mycelium-prompts.db" in partial_restore
+        or prompts.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' "
+            "AND name IN ('prompt_texts', 'model_settings', 'draft_review_settings')"
+        ).fetchone()
+        is not None
+    )
     # Persist fresh-instance provenance before other databases can make a
     # retry after interrupted startup look like a legacy upgrade.
     prompt_store.prepare_settings(
@@ -141,15 +160,6 @@ def _init(data_dir: Path) -> None:
         prompts, import_environment=existing_settings_instance
     )
 
-    store.configure_substrate(
-        data_dir / "mycelium.db",
-        history_path=data_dir / "mycelium-history.db",
-    )
-    baker = LayoutBaker(
-        data_dir / "mycelium.db",
-        enabled=os.environ.get("MYCELIUM_DISABLE_LAYOUT_BAKE") != "1",
-    )
-    store.migrate(_db())
     baker.ensure_initial()
 
     # Point each provider at its file and run the one-time migration on this

@@ -237,8 +237,7 @@ CREATE TABLE IF NOT EXISTS entities (
 -- applied by the write path, not here.
 --
 -- `system_entity_id` names the app or platform the statement belongs to; NULL
--- is the knowledge base's own product. Its index is `STATEMENT_SYSTEM_INDEX`:
--- this script also runs on stores that predate the column.
+-- is the knowledge base's own product.
 CREATE TABLE IF NOT EXISTS statements (
     id         TEXT PRIMARY KEY,
     kind       TEXT NOT NULL,
@@ -249,6 +248,7 @@ CREATE TABLE IF NOT EXISTS statements (
     created_by TEXT,
     updated_by TEXT
 );
+CREATE INDEX IF NOT EXISTS statements_system ON statements (system_entity_id);
 
 -- Idempotency marker for reviewed draft replay. It commits in the same
 -- transaction as substrate mutations; the separate drafts database can then
@@ -414,7 +414,7 @@ CREATE TABLE IF NOT EXISTS link_type_aliases (
 -- a contradiction, an unclear claim. Body is free-form text.
 -- `draft_id` / `statement_id` / `document_id` name what the report came
 -- from when the reporter knows it; applying a draft resolves the open
--- reports that name it. Rows from before v16 leave them NULL.
+-- reports that name it.
 --
 -- No status column: a row is "open" while both resolved_at and
 -- dismissed_at are NULL; "resolved" once resolved_at is set;
@@ -703,21 +703,14 @@ CREATE INDEX IF NOT EXISTS history.history_actor
 """
 
 
-#: Created after the migration runner rather than in `SCHEMA`, which runs
-#: before the column exists on an older store.
-STATEMENT_SYSTEM_INDEX = (
-    "CREATE INDEX IF NOT EXISTS statements_system ON statements (system_entity_id)"
-)
-
-
 def migrate(conn: sqlite3.Connection) -> None:
     """Bring the substrate's schema up to the latest version.
 
-    First create and seed missing glossary tables atomically, then apply
-    `SCHEMA` (CREATE TABLE IF NOT EXISTS, which fully creates a fresh DB but is
-    a no-op on existing tables). Finally, run the versioned migration runner,
-    which catches up legacy DBs and fast-forwards fresh ones. See
-    `mycelium.migrations` for details."""
+    First refuse a database this build cannot upgrade, before anything is
+    written to it. Then create and seed missing glossary tables atomically,
+    stamping a new database's version in that same transaction, apply `SCHEMA` (CREATE TABLE IF NOT EXISTS, which fully creates a new
+    database but is a no-op on existing tables) and run the pending versioned
+    migrations. See `mycelium.migrations` for details."""
     from .. import migrations
     from . import glossary, link_type_aliases
 
@@ -732,17 +725,17 @@ def migrate(conn: sqlite3.Connection) -> None:
             is None
         )
 
-    migrations.require_rescued_entity_statement_links(conn)
-    new_glossary_tables = absent_glossary_tables()
-    if new_glossary_tables:
+    if not migrations.require_supported(conn) or absent_glossary_tables():
         # Close any pending implicit transaction, as executescript did here.
         conn.commit()
         # sqlite3's legacy mode autocommits bare DDL, so BEGIN IMMEDIATE makes
         # create + seed atomic and serializes concurrent first starts.
         conn.execute("BEGIN IMMEDIATE")
         try:
-            # This recheck makes the gate authoritative: a racer that lost the
-            # create race must not re-seed tables that now exist.
+            # These rechecks make the gate authoritative: a racer that lost
+            # the create race must not re-seed tables that now exist.
+            if not migrations.require_supported(conn):
+                migrations.stamp_new(conn)
             new_glossary_tables = absent_glossary_tables()
             if new_glossary_tables:
                 for table in new_glossary_tables:
@@ -754,7 +747,6 @@ def migrate(conn: sqlite3.Connection) -> None:
             raise
     conn.executescript(SCHEMA)
     migrations.apply_migrations(conn)
-    conn.execute(STATEMENT_SYSTEM_INDEX)
     if has_history(conn):
         conn.executescript(HISTORY_SCHEMA)
     link_type_aliases.seed_link_type_aliases(conn)

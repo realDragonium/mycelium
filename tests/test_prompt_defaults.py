@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 import instance_scenario
-from mycelium import ai_prompts, embed, prompt_store, server
+from mycelium import ai_prompts, embed, prompt_store, server, store
 from mycelium.prompt_defaults import Plan, Version, digest, plan
 from mycelium.server import runtime
 
@@ -100,6 +100,8 @@ def test_upgrade_updates_untouched_doctrines_and_reports_edited_ones(
 ):
     monkeypatch.setattr(embed, "embed", instance_scenario.embed)
     monkeypatch.setenv("MYCELIUM_AUTH", "off")
+    with closing(store.connect(tmp_path / "mycelium.db")) as substrate:
+        store.migrate(substrate)
     with closing(prompt_store.connect(tmp_path / "mycelium-prompts.db")) as conn:
         prompt_store.migrate(conn)
         for name in ("ingest", "docgen"):
@@ -140,6 +142,8 @@ def test_an_instance_that_served_a_retired_default_keeps_it(tmp_path, monkeypatc
     monkeypatch.setenv("MYCELIUM_AUTH", "off")
     fresh, served = tmp_path / "fresh", tmp_path / "served"
     served.mkdir()
+    with closing(store.connect(served / "mycelium.db")) as substrate:
+        store.migrate(substrate)
     with closing(prompt_store.connect(served / "mycelium-prompts.db")) as conn:
         prompt_store.migrate(conn)
         conn.execute(

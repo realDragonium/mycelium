@@ -2,9 +2,7 @@
 
 Shared by the backup round-trip tests and the migration-fixture capture
 script (`scripts/capture_migration_fixture.py`), so the data a migration
-fixture freezes is the data a backup must carry. The capture script also
-runs this against historical builds, so every step that touches a later
-table or API checks that it exists first rather than assuming today's code.
+fixture freezes is the data a backup must carry.
 
 Substrate writes go through the server's tools so derived rows (mentions,
 plurals, vector ids, history, condition trees) appear the way production
@@ -15,7 +13,6 @@ stores directly.
 
 from __future__ import annotations
 
-import inspect
 import json
 import sqlite3
 import zlib
@@ -88,17 +85,15 @@ def _substrate(server) -> dict[str, str]:
         ]
     )
     server.report_knowledge_gap(text="How long does a locked account stay locked?")
-    db = _connection(server)
+    db = server._db()
     from mycelium import store
 
-    file_gap = getattr(store, "create_knowledge_gap", None)
-    if file_gap is not None and "draft_id" in inspect.signature(file_gap).parameters:
-        file_gap(
-            db,
-            "Draft drf_fixture contradicted the session expiry rule.",
-            draft_id="drf_fixture",
-            statement_id=ids["expiry"],
-        )
+    store.create_knowledge_gap(
+        db,
+        "Draft drf_fixture contradicted the session expiry rule.",
+        draft_id="drf_fixture",
+        statement_id=ids["expiry"],
+    )
     name = db.execute("SELECT id FROM names WHERE text = 'Sign-in'").fetchone()
     db.execute(
         "INSERT INTO pending_mentions (statement_id, name_id, created_at, "
@@ -106,121 +101,94 @@ def _substrate(server) -> dict[str, str]:
         "'curator')",
         (ids["submit"], name["id"]),
     )
-    if _has_table(db, "mention_recompute_queue"):
-        db.execute(
-            "INSERT INTO mention_recompute_queue (scan_text, enqueued_at) "
-            "VALUES ('sign-in', '2026-08-01T00:00:00Z')"
-        )
-    if _has_table(db, "entity_duplicate_dismissals"):
-        db.execute(
-            "INSERT INTO entity_duplicate_dismissals VALUES (?, ?, '2026-08-01', NULL)",
-            sorted((login, session)),
-        )
-    if _has_table(db, "statement_audience_labels"):
-        db.execute(
-            "INSERT INTO statement_audience_labels (statement_id, audiences, source, "
-            "reason, model, cost_usd, labelled_at, labelled_by) "
-            "VALUES (?, '[\"external-technical\"]', "
-            "'curator', 'Integrators configure this.', NULL, NULL, "
-            "'2026-08-01T00:00:00Z', 'curator')",
-            (ids["expiry"],),
-        )
-        labels = {
-            row[1] for row in db.execute("PRAGMA table_info(statement_audience_labels)")
-        }
-        if "text_changed_at" in labels:
-            db.execute(
-                "UPDATE statement_audience_labels SET text_changed_at = "
-                "'2026-08-02T00:00:00Z' WHERE statement_id = ?",
-                (ids["expiry"],),
-            )
-        if "pending" in labels:
-            db.execute(
-                "INSERT INTO statement_audience_labels (statement_id, audiences, "
-                "source, reason, model, cost_usd, labelled_at, labelled_by, pending, "
-                'decisions) VALUES (?, \'["internal-technical", '
-                "\"external-technical\"]', 'ai', 'Users see this.', 'scenario-model', "
-                "0.0001, '2026-08-01T00:00:00Z', NULL, "
-                '\'["external-non-technical"]\', \'{"external-technical": '
-                '{"at": "2026-08-02T00:00:00Z", "by": "curator", '
-                '"decision": "confirmed"}}\')',
-                (ids["submit"],),
-            )
-        if "narrowed" in labels:
-            db.execute(
-                "UPDATE statement_audience_labels SET narrowed = ? "
-                "WHERE statement_id = ?",
-                (
-                    '{"previous": ["external-non-technical"], '
-                    '"lost": ["external-non-technical"], '
-                    '"reason": "The new text names an internal service."}',
-                    ids["submit"],
-                ),
-            )
-        if "kept_on_edit" in labels:
-            db.execute(
-                "UPDATE statement_audience_labels SET kept_on_edit = ? "
-                "WHERE statement_id = ?",
-                (
-                    '{"audiences": ["external-technical"], '
-                    '"old_text": "A user submits the sign-in form.", '
-                    '"at": "2026-08-03T00:00:00Z"}',
-                    ids["submit"],
-                ),
-            )
-        queue = {
-            row[1] for row in db.execute("PRAGMA table_info(audience_label_queue)")
-        }
-        if "previous" in queue:
-            db.execute(
-                "INSERT INTO audience_label_queue (statement_id, enqueued_at, "
-                "previous) VALUES (?, '2026-08-03T00:00:00Z', ?) "
-                "ON CONFLICT (statement_id) DO UPDATE SET previous = excluded.previous",
-                (
-                    ids["locked"],
-                    '{"text": "The account is disabled.", '
-                    '"audiences": ["external-non-technical"], '
-                    '"reason": "Users see this.", '
-                    '"confirmed": {"external-non-technical": {"decision": '
-                    '"confirmed", "by": "curator", "at": "2026-08-02T00:00:00Z"}}, '
-                    '"confirmed_text": "The account is disabled."}',
-                ),
-            )
-    if _has_table(db, "curation_attempts"):
-        db.execute(
-            "INSERT INTO curation_attempts SELECT id, text, ?, "
-            "'2026-08-01T00:00:00Z', 'scenario-agent', 'no_link', "
-            "'Nothing in the code relates it.', NULL FROM statements WHERE id = ?",
-            (f'["{ids["expiry"]}"]', ids["submit"]),
-        )
-    elif _has_table(db, "connect_attempts"):
-        db.execute(
-            "INSERT INTO connect_attempts SELECT id, text, ?, '2026-08-01T00:00:00Z' "
-            "FROM statements WHERE id = ?",
-            (f'["{ids["expiry"]}"]', ids["submit"]),
-        )
-    if _has_table(db, "automation_stops"):
-        db.execute(
-            "INSERT INTO automation_stops VALUES "
-            "('connect', ?, 'A user submits the Login form.', 3, 1, "
-            "'The connect run did not inspect the statement.', "
-            "'2026-08-03T00:00:00Z')",
-            (ids["submit"],),
-        )
-    if _has_table(db, "reviewed_draft_applications"):
-        db.execute(
-            "INSERT INTO reviewed_draft_applications VALUES "
-            "('app_scenario', 'drf_scenario', 'rev_scenario', "
-            "'2026-08-01T00:00:00Z', '{}')"
-        )
+    db.execute(
+        "INSERT INTO mention_recompute_queue (scan_text, enqueued_at) "
+        "VALUES ('sign-in', '2026-08-01T00:00:00Z')"
+    )
+    db.execute(
+        "INSERT INTO entity_duplicate_dismissals VALUES (?, ?, '2026-08-01', NULL)",
+        sorted((login, session)),
+    )
+    db.execute(
+        "INSERT INTO statement_audience_labels (statement_id, audiences, source, "
+        "reason, model, cost_usd, labelled_at, labelled_by) "
+        "VALUES (?, '[\"external-technical\"]', "
+        "'curator', 'Integrators configure this.', NULL, NULL, "
+        "'2026-08-01T00:00:00Z', 'curator')",
+        (ids["expiry"],),
+    )
+    db.execute(
+        "UPDATE statement_audience_labels SET text_changed_at = "
+        "'2026-08-02T00:00:00Z' WHERE statement_id = ?",
+        (ids["expiry"],),
+    )
+    db.execute(
+        "INSERT INTO statement_audience_labels (statement_id, audiences, "
+        "source, reason, model, cost_usd, labelled_at, labelled_by, pending, "
+        'decisions) VALUES (?, \'["internal-technical", '
+        "\"external-technical\"]', 'ai', 'Users see this.', 'scenario-model', "
+        "0.0001, '2026-08-01T00:00:00Z', NULL, "
+        '\'["external-non-technical"]\', \'{"external-technical": '
+        '{"at": "2026-08-02T00:00:00Z", "by": "curator", '
+        '"decision": "confirmed"}}\')',
+        (ids["submit"],),
+    )
+    db.execute(
+        "UPDATE statement_audience_labels SET narrowed = ? WHERE statement_id = ?",
+        (
+            '{"previous": ["external-non-technical"], '
+            '"lost": ["external-non-technical"], '
+            '"reason": "The new text names an internal service."}',
+            ids["submit"],
+        ),
+    )
+    db.execute(
+        "UPDATE statement_audience_labels SET kept_on_edit = ? WHERE statement_id = ?",
+        (
+            '{"audiences": ["external-technical"], '
+            '"old_text": "A user submits the sign-in form.", '
+            '"at": "2026-08-03T00:00:00Z"}',
+            ids["submit"],
+        ),
+    )
+    db.execute(
+        "INSERT INTO audience_label_queue (statement_id, enqueued_at, "
+        "previous) VALUES (?, '2026-08-03T00:00:00Z', ?) "
+        "ON CONFLICT (statement_id) DO UPDATE SET previous = excluded.previous",
+        (
+            ids["locked"],
+            '{"text": "The account is disabled.", '
+            '"audiences": ["external-non-technical"], '
+            '"reason": "Users see this.", '
+            '"confirmed": {"external-non-technical": {"decision": '
+            '"confirmed", "by": "curator", "at": "2026-08-02T00:00:00Z"}}, '
+            '"confirmed_text": "The account is disabled."}',
+        ),
+    )
+    db.execute(
+        "INSERT INTO curation_attempts SELECT id, text, ?, "
+        "'2026-08-01T00:00:00Z', 'scenario-agent', 'no_link', "
+        "'Nothing in the code relates it.', NULL FROM statements WHERE id = ?",
+        (f'["{ids["expiry"]}"]', ids["submit"]),
+    )
+    db.execute(
+        "INSERT INTO automation_stops VALUES "
+        "('connect', ?, 'A user submits the Login form.', 3, 1, "
+        "'The connect run did not inspect the statement.', "
+        "'2026-08-03T00:00:00Z')",
+        (ids["submit"],),
+    )
+    db.execute(
+        "INSERT INTO reviewed_draft_applications VALUES "
+        "('app_scenario', 'drf_scenario', 'rev_scenario', "
+        "'2026-08-01T00:00:00Z', '{}')"
+    )
     db.commit()
     return ids
 
 
 def _systems(server, ids: dict[str, str]) -> None:
-    """A step in another platform, on builds where statements have systems."""
-    if "system" not in inspect.signature(server.upsert_statement).parameters:
-        return
+    """A step in another platform."""
     ids["paylark"] = server.upsert_entity(
         name="Paylark", description="A payment platform."
     )["entity_id"]
@@ -233,8 +201,7 @@ def _systems(server, ids: dict[str, str]) -> None:
 
 
 def _vocabulary(server) -> None:
-    if hasattr(server, "upsert_link_type_alias"):
-        server.upsert_link_type_alias(link_type="triggers", alias="sets off")
+    server.upsert_link_type_alias(link_type="triggers", alias="sets off")
 
 
 def _auth(data_dir: Path) -> str:
@@ -253,30 +220,20 @@ def _auth(data_dir: Path) -> str:
             "created_at) VALUES ('client-1', 'Claude', '[\"http://localhost/cb\"]', "
             "'2026-08-01T00:00:00Z')"
         )
-        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master")}
-        if "oauth_refresh_tokens" in tables:
-            _, grant = auth.issue_token(
-                conn, user_id=admin, name="OAuth: Claude", scope="admin"
-            )
-            conn.execute(
-                "UPDATE mcp_tokens SET client_id = 'client-1', "
-                "expires_at = '2026-08-01T01:00:00+00:00' WHERE id = ?",
-                (grant,),
-            )
-            conn.execute(
-                "INSERT INTO oauth_refresh_tokens (hash, token_id, created_at, "
-                "expires_at) VALUES (?, ?, '2026-08-01T00:00:00+00:00', "
-                "'2026-08-31T00:00:00+00:00')",
-                (auth.hash_token("mycr_scenario"), grant),
-            )
-        if "audience_id" in {r[1] for r in conn.execute("PRAGMA table_info(users)")}:
-            _, scoped = auth.issue_token(
-                conn, user_id=admin, name="external", scope="reader"
-            )
-            conn.execute(
-                "UPDATE mcp_tokens SET audience_id = 'external-technical' WHERE id = ?",
-                (scoped,),
-            )
+        _, grant = auth.issue_token(
+            conn, user_id=admin, name="OAuth: Claude", scope="admin"
+        )
+        conn.execute(
+            "UPDATE mcp_tokens SET client_id = 'client-1', "
+            "expires_at = '2026-08-01T01:00:00+00:00' WHERE id = ?",
+            (grant,),
+        )
+        conn.execute(
+            "INSERT INTO oauth_refresh_tokens (hash, token_id, created_at, "
+            "expires_at) VALUES (?, ?, '2026-08-01T00:00:00+00:00', "
+            "'2026-08-31T00:00:00+00:00')",
+            (auth.hash_token("mycr_scenario"), grant),
+        )
         conn.commit()
     return token
 
@@ -295,40 +252,36 @@ def _drafts(data_dir: Path, ids: dict[str, str]) -> None:
             payload={"kind": "state", "text": "The account is unlocked.", "links": []},
             created_by="local-admin",
         )
-        if hasattr(drafts_store, "create_review"):
-            review = drafts_store.create_review(
-                conn,
-                draft_id=draft,
-                outcome="accepted",
-                rationale="Consistent with existing knowledge.",
-                draft_revision=1,
-                preconditions=[],
-                unresolved_questions=[],
-                reviewed_by="reviewer",
-            )
-            application = drafts_store.claim_application(
-                conn, draft_id=draft, review_id=review, claimed_by="reviewer"
-            )
-            drafts_store.finish_application(
-                conn, application, status="committed", result={"applied": 1}
-            )
-        if hasattr(drafts_store, "record_decision"):
-            drafts_store.record_decision(
-                conn,
-                draft,
-                "approved",
-                drafts_store.decision_note("reviewer", reason="Matches the code."),
-            )
+        review = drafts_store.create_review(
+            conn,
+            draft_id=draft,
+            outcome="accepted",
+            rationale="Consistent with existing knowledge.",
+            draft_revision=1,
+            preconditions=[],
+            unresolved_questions=[],
+            reviewed_by="reviewer",
+        )
+        application = drafts_store.claim_application(
+            conn, draft_id=draft, review_id=review, claimed_by="reviewer"
+        )
+        drafts_store.finish_application(
+            conn, application, status="committed", result={"applied": 1}
+        )
+        drafts_store.record_decision(
+            conn,
+            draft,
+            "approved",
+            drafts_store.decision_note("reviewer", reason="Matches the code."),
+        )
         _review_run(conn, draft)
         _ai_usage(conn, draft)
         conn.commit()
 
 
 def _review_run(conn: sqlite3.Connection, draft: str) -> None:
-    try:
-        from mycelium import draft_review_store
-    except ImportError:
-        return
+    from mycelium import draft_review_store
+
     run = draft_review_store.new(draft, "review-only", 1)
     run.status = "completed"
     run.label = "good"
@@ -337,11 +290,9 @@ def _review_run(conn: sqlite3.Connection, draft: str) -> None:
 
 
 def _ai_usage(conn: sqlite3.Connection, draft: str) -> None:
-    try:
-        from mycelium import ai_usage
-        from mycelium.ai import Usage, usage
-    except ImportError:
-        return
+    from mycelium import ai_usage
+    from mycelium.ai import Usage, usage
+
     ai_usage.record(
         conn,
         usage.Call(
@@ -358,33 +309,19 @@ def _ai_usage(conn: sqlite3.Connection, draft: str) -> None:
 
 
 def _documentation(data_dir: Path) -> None:
-    try:
-        from mycelium import docs_store
-    except ImportError:
-        return
+    from mycelium import docs_store
+
     with closing(docs_store.connect(data_dir / "mycelium-drafts.db")) as conn:
         run = docs_store.create_run(conn, prompt="Explain sign-in", created_by="ada")
-        parameters = inspect.signature(docs_store.upsert_document).parameters
-        anchored = "anchor_entity_id" in parameters
         document = docs_store.upsert_document(
             conn,
             slug="sign-in",
             title="Sign-in",
             body="How to sign in.",
             run_id=run,
-            **({"anchor_entity_id": "ent_sign_in"} if anchored else {}),
-            **(
-                {"cited_statements": {"stm_sign_in": "A user signs in."}}
-                if "cited_statements" in parameters
-                else {}
-            ),
+            anchor_entity_id="ent_sign_in",
+            cited_statements={"stm_sign_in": "A user signs in."},
         )
-        record = getattr(docs_store, "record_delivery", None)
-        if record is None or "binding" not in inspect.signature(record).parameters:
-            docs_store.finish_run(
-                conn, run, outcome="document_written", document_id=document
-            )
-            return
         docs_store.record_delivery(
             conn,
             document,
@@ -402,7 +339,7 @@ def _documentation(data_dir: Path) -> None:
             reference="https://github.com/example/docs/pull/1",
             content_revision="sha",
             revision=1,
-            **({"pull_request_number": 1} if anchored else {}),
+            pull_request_number=1,
         )
         docs_store.finish_run(
             conn, run, outcome="document_written", document_id=document
@@ -413,10 +350,8 @@ def _documentation(data_dir: Path) -> None:
 
 
 def _agent_tasks(conn, run: str) -> None:
-    try:
-        from mycelium import agent_tasks
-    except ImportError:
-        return
+    from mycelium import agent_tasks
+
     agent_tasks.create(
         conn,
         "documentation",
@@ -427,10 +362,6 @@ def _agent_tasks(conn, run: str) -> None:
 
 
 def _document_maintenance(conn, document: str, run: str) -> None:
-    if not conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE name = 'document_maintenance'"
-    ).fetchone():
-        return
     with conn:
         conn.execute(
             "INSERT INTO document_maintenance (document_id, revision, guideline_set, "
@@ -442,10 +373,8 @@ def _document_maintenance(conn, document: str, run: str) -> None:
 
 
 def _documentation_plans(conn, run: str) -> None:
-    try:
-        from mycelium import doc_plans
-    except ImportError:
-        return
+    from mycelium import doc_plans
+
     plan = doc_plans.create_plan(
         conn,
         guideline_set="kb-authoring",
@@ -470,36 +399,31 @@ def _documentation_plans(conn, run: str) -> None:
     doc_plans.claim(conn, str(row["id"]), "ada")
     doc_plans.record_run(conn, str(row["id"]), run)
     doc_plans.dismiss(conn, "kb-authoring", "create:reference:title:sso", "SSO", "ada")
-    if "automatic" in inspect.signature(doc_plans.create_plan).parameters:
-        automatic = doc_plans.create_plan(
-            conn,
-            guideline_set="kb-authoring",
-            audience_id="external-technical",
-            created_by=None,
-            provider="claude",
-            model="claude-sonnet-4-6",
-            automatic=True,
-        )
-        doc_plans.finish_plan(
-            conn, automatic, summary={"uncovered": ["stm_sign_in"], "proposed": 0}
-        )
-        doc_plans.dismiss(conn, "kb-authoring", "statement:stm_sso", "stm_sso", "ada")
+    automatic = doc_plans.create_plan(
+        conn,
+        guideline_set="kb-authoring",
+        audience_id="external-technical",
+        created_by=None,
+        provider="claude",
+        model="claude-sonnet-4-6",
+        automatic=True,
+    )
+    doc_plans.finish_plan(
+        conn, automatic, summary={"uncovered": ["stm_sign_in"], "proposed": 0}
+    )
+    doc_plans.dismiss(conn, "kb-authoring", "statement:stm_sso", "stm_sso", "ada")
 
 
 def _prompts(data_dir: Path) -> None:
-    try:
-        from mycelium import prompt_store
-    except ImportError:
-        return
+    from mycelium import prompt_store
+
     with closing(prompt_store.connect(data_dir / "mycelium-prompts.db")) as conn:
         prompt_store.save(conn, type="doctrine", name="ingest", text="Operator edit.")
 
 
 def _github(data_dir: Path) -> None:
-    try:
-        from mycelium import github_connections, github_credentials, prompt_store
-    except ImportError:
-        return
+    from mycelium import github_connections, github_credentials, prompt_store
+
     with closing(prompt_store.connect(data_dir / "mycelium-prompts.db")) as conn:
         github_credentials.import_binding(conn, "github.com", "DOCS_TOKEN")
         connection = github_connections.Connection(
@@ -512,25 +436,9 @@ def _github(data_dir: Path) -> None:
         conn.commit()
 
 
-def _connection(server) -> sqlite3.Connection:
-    return server._db() if hasattr(server, "_db") else server._conn
-
-
-def _has_table(conn: sqlite3.Connection, table: str) -> bool:
-    return (
-        conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)
-        ).fetchone()
-        is not None
-    )
-
-
 def _media(ids: dict[str, str]) -> None:
-    try:
-        from mycelium import media
-    except ImportError:
-        return
     import media_samples
+    from mycelium import media
 
     item = media.create(
         media_samples.png(),

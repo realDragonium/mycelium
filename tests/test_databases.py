@@ -107,6 +107,26 @@ def test_a_restore_missing_the_prompts_database_starts_and_shouts(
     assert "mycelium-prompts.db" in record.getMessage()
 
 
+@pytest.mark.parametrize("substrate", ["missing", "empty", "versioned_without_tables"])
+def test_a_restore_missing_the_substrate_is_refused_untouched(
+    populated, tmp_path, substrate
+):
+    target = tmp_path / "restored"
+    _restore(populated, target, _PEERS)
+    if substrate == "empty":
+        (target / databases.SUBSTRATE).touch()
+    if substrate == "versioned_without_tables":
+        with closing(sqlite3.connect(target / databases.SUBSTRATE)) as conn:
+            conn.execute(f"PRAGMA user_version = {migrations.CURRENT_VERSION}")
+    before = {path.name: path.read_bytes() for path in target.iterdir()}
+    runtime._ctx = None
+
+    with pytest.raises(databases.SubstrateMissing, match="restored without"):
+        server.init(target)
+
+    assert {path.name: path.read_bytes() for path in target.iterdir()} == before
+
+
 def test_a_fresh_instance_is_not_a_partial_restore(tmp_path):
     assert databases.partial_restore(tmp_path) == ()
 
