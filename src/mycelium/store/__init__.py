@@ -11,9 +11,6 @@ works unchanged.
 
 from __future__ import annotations
 
-# Re-export the top-level text-matching engine: the pre-split module imported
-# it, so callers use `store.mentions.match_text`.
-from .. import mentions
 from . import audience_labels
 from .audience_labels import visible_statement_ids
 from .entities import (
@@ -287,7 +284,6 @@ __all__ = [
     "list_statement_kind_glossary",
     "list_statement_link_type_glossary",
     "list_statements",
-    "mentions",
     "merge_incoming_links_into",
     "merge_outgoing_links_into",
     "migrate",

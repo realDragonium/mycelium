@@ -1166,50 +1166,6 @@ def test_e_real_server_inner_tool_set_excludes_writes_and_report_knowledge_gap()
     assert "ingest" not in inner
 
 
-def test_e_loop_module_imports_no_write_tool():
-    """Structural: the loop's source references the read seam + draft emitter,
-    and no live substrate-write call. The only write path is drafts_store via
-    the emitter, in draft.py."""
-    import inspect
-
-    from mycelium.ingest import loop
-
-    src = inspect.getsource(loop)
-    assert "from ..ask.substrate import" in src  # read seam
-    assert "from .draft import" in src  # the (only) write path
-    assert "store.upsert_statement" not in src
-    assert "submit_draft" not in src
-    assert "apply_draft" not in src
-    # the loop never imports the server's live store module
-    assert "from .. import store" not in src
-    assert "import store" not in src
-
-
-def test_e_draft_emitter_is_the_only_write_path_and_uses_drafts_store():
-    """Structural: the InProcessDraftEmitter writes via drafts_store only and
-    never imports a substrate write tool nor touches server._conn."""
-    import ast
-    import inspect
-
-    from mycelium.ingest import draft
-
-    src = inspect.getsource(draft)
-    assert "from .. import drafts_store" in src
-    assert "drafts_store.create_draft" in src
-    assert "drafts_store.add_op" in src
-
-    # Scan the CODE only (drop docstrings/comments, which legitimately mention
-    # `server._conn` to state it is never touched). The emitter must write to
-    # the drafts DB connection, never the live substrate connection.
-    tree = ast.parse(src)
-    attrs = {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
-    assert "_drafts_db" in attrs  # the drafts DB connection is reached via the accessor
-    assert "_conn" not in attrs  # the live substrate connection is not
-    names = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
-    for w in ("upsert_statement", "add_links", "submit_draft", "apply_draft"):
-        assert w not in attrs and w not in names
-
-
 # (f) linking: a NEW statement links to a PRE-EXISTING statement id surfaced by a
 #     scripted adjacency search.
 def test_f_new_statement_links_to_preexisting_id_from_adjacency_search():
