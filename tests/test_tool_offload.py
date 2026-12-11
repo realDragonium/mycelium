@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import threading
-import time
+from collections.abc import Awaitable, Callable
 
 import anyio
 import pytest
@@ -19,6 +19,52 @@ import pytest
 from mycelium import agent_tasks, auth, product_settings, server
 from mycelium.server import admission
 from product_settings_helpers import set_product
+
+_TIMEOUT = 5
+
+
+class _HeldLoops:
+    """Stand-in model loops that stay inside until the test lets them go."""
+
+    def __init__(self) -> None:
+        self.peak = 0
+        self._live = 0
+        self._lock = threading.Lock()
+        self._entered = threading.Semaphore(0)
+        self._released = threading.Event()
+
+    def hold(self) -> None:
+        with self._lock:
+            self._live += 1
+            self.peak = max(self.peak, self._live)
+        self._entered.release()
+        try:
+            assert self._released.wait(_TIMEOUT)
+        finally:
+            with self._lock:
+                self._live -= 1
+
+    def wait_until_inside(self, count: int) -> None:
+        for _ in range(count):
+            assert self._entered.acquire(timeout=_TIMEOUT)
+
+    def release(self) -> None:
+        self._released.set()
+
+
+async def _callers_waiting_while_the_bound_is_full(
+    call: Callable[[], Awaitable[object]], loops: _HeldLoops, *, bound: int
+) -> int:
+    """Start six calls, and once `bound` of them are inside their loop, count
+    the ones the limiter keeps waiting."""
+    calls = [asyncio.ensure_future(call()) for _ in range(6)]
+    try:
+        await anyio.to_thread.run_sync(loops.wait_until_inside, bound)
+        await anyio.wait_all_tasks_blocked()
+        return admission._model_loop_limiter().statistics().tasks_waiting
+    finally:
+        loops.release()
+        await asyncio.gather(*calls)
 
 
 def test_offloaded_call_leaves_the_event_loop_free():
@@ -146,7 +192,7 @@ def test_rest_mirror_routes_bounded_tools_through_an_async_handler():
         assert inspect.iscoroutinefunction(route.endpoint), name
 
 
-def test_rest_offload_applies_the_same_bound(monkeypatch):
+def test_rest_offload_applies_the_same_bound():
     """The regression Codex caught: `/ask` and `/ingest` over REST bypassed the
     limiter entirely, so the bound could be exceeded by choosing a transport."""
     set_product(product_settings.ConcurrencySettings(model_loops=2))
@@ -154,52 +200,36 @@ def test_rest_offload_applies_the_same_bound(monkeypatch):
 
     from mycelium.http import tool_routes
 
-    peak = 0
-    live = 0
-    lock = threading.Lock()
+    loops = _HeldLoops()
 
-    def model_loop():
-        nonlocal peak, live
-        with lock:
-            live += 1
-            peak = max(peak, live)
-        time.sleep(0.05)
-        with lock:
-            live -= 1
-
-    model_loop.__name__ = "ingest"
-
-    async def scenario():
-        await asyncio.gather(*(tool_routes._offload(model_loop, {}) for _ in range(6)))
+    def ingest() -> None:
+        loops.hold()
 
     try:
-        asyncio.run(scenario())
+        waiting = asyncio.run(
+            _callers_waiting_while_the_bound_is_full(
+                lambda: tool_routes._offload(ingest, {}), loops, bound=2
+            )
+        )
     finally:
         admission._model_loop_limiter.cache_clear()
 
-    assert peak == 2
+    assert waiting == 4
+    assert loops.peak == 2
 
 
-def test_background_runs_draw_on_the_same_budget_as_ask_and_ingest(monkeypatch):
+def test_background_runs_draw_on_the_same_budget_as_ask_and_ingest():
     """A background run lives on its own daemon thread with no event loop, so it
     cannot wait on the anyio limiter. If it kept a private cap the two would add up and
     the box would hold more model contexts than either cap intended."""
     set_product(product_settings.ConcurrencySettings(model_loops=2))
     admission._model_loop_budget.cache_clear()
 
-    peak = 0
-    live = 0
-    lock = threading.Lock()
+    loops = _HeldLoops()
 
-    def model_loop():
-        nonlocal peak, live
+    def model_loop() -> None:
         with server.model_loop_slot():
-            with lock:
-                live += 1
-                peak = max(peak, live)
-            time.sleep(0.05)
-            with lock:
-                live -= 1
+            loops.hold()
 
     # Mixed starters: some on worker threads (ask/ingest), some standing in for
     # a background run's own daemon thread. One budget covers both.
@@ -207,43 +237,38 @@ def test_background_runs_draw_on_the_same_budget_as_ask_and_ingest(monkeypatch):
     try:
         for t in threads:
             t.start()
-        for t in threads:
-            t.join(timeout=10)
+        loops.wait_until_inside(2)
+        assert not admission._model_loop_budget().acquire(blocking=False)
     finally:
+        loops.release()
+        for t in threads:
+            t.join(_TIMEOUT)
         admission._model_loop_budget.cache_clear()
 
-    assert peak == 2
+    assert not any(t.is_alive() for t in threads)
+    assert loops.peak == 2
 
 
-def test_model_loop_limiter_admits_only_its_bound_concurrently(monkeypatch):
+def test_model_loop_limiter_admits_only_its_bound_concurrently():
     set_product(product_settings.ConcurrencySettings(model_loops=2))
     admission._model_loop_limiter.cache_clear()
 
-    peak = 0
-    live = 0
-    lock = threading.Lock()
+    loops = _HeldLoops()
 
-    def model_loop() -> None:
-        nonlocal peak, live
-        with lock:
-            live += 1
-            peak = max(peak, live)
-        time.sleep(0.05)
-        with lock:
-            live -= 1
-
-    model_loop.__name__ = "ask"
-    offloaded = admission._offloaded(model_loop)
-
-    async def scenario():
-        await asyncio.gather(*(offloaded() for _ in range(6)))
+    def ask() -> None:
+        loops.hold()
 
     try:
-        asyncio.run(scenario())
+        waiting = asyncio.run(
+            _callers_waiting_while_the_bound_is_full(
+                admission._offloaded(ask), loops, bound=2
+            )
+        )
     finally:
         admission._model_loop_limiter.cache_clear()
 
-    assert peak == 2
+    assert waiting == 4
+    assert loops.peak == 2
 
 
 @pytest.mark.parametrize(
