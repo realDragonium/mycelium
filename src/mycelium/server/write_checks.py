@@ -15,6 +15,7 @@ from collections.abc import Callable
 from typing import Any
 
 from .. import link_rules, phrasing, when_expression
+from ..when_expression import UncheckedWhen, WhenExpression
 
 
 def _statement_kind(
@@ -85,27 +86,27 @@ def _phrasing_gate(
 
 
 def _resolve_when_tree(
-    when: dict[str, Any] | None,
+    when: UncheckedWhen | None,
     resolve_id: Callable[[str, str], object],
     position: str,
-) -> dict[str, Any] | None:
-    """Walk a when-tree and resolve every leaf's `statement_id` via
-    `resolve_id(ref, position)`. Returns a new tree (input unchanged).
+) -> WhenExpression | None:
+    """Validate a when-tree and check every leaf's `statement_id` via
+    `resolve_id(ref, position)`. Returns the validated tree, leaves as sent.
 
     Used by both the single-record path (where `resolve_id` checks the
     id exists in the store) and the batch path (where `resolve_id`
-    additionally accepts `@N` refs and returns int indexes).
+    additionally accepts `@N` refs).
     """
     if when is None:
         return None
-    when_expression.validate(when)
+    tree = when_expression.validate(when)
 
-    def _walk(expr: dict[str, Any], pos: str) -> dict[str, Any]:
-        if "statement_id" in expr:
-            return {"statement_id": resolve_id(expr["statement_id"], pos)}
-        return {
-            "op": expr["op"],
-            "of": [_walk(c, f"{pos}.of[{i}]") for i, c in enumerate(expr["of"])],
-        }
+    def _walk(expr: WhenExpression, pos: str) -> None:
+        if when_expression.is_leaf(expr):
+            resolve_id(expr["statement_id"], pos)
+            return
+        for i, c in enumerate(expr["of"]):
+            _walk(c, f"{pos}.of[{i}]")
 
-    return _walk(when, position)
+    _walk(tree, position)
+    return tree

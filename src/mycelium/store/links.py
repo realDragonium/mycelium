@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Sequence
-from typing import Any
 
+from ..when_expression import UncheckedWhen, WhenExpression
 from . import kernel
 from .kernel import (
     _insert_when_tree,
@@ -19,7 +19,7 @@ from .statements import get_statement
 # --- links: write path ------------------------------------------------------
 
 
-def _hash_for(expr: dict[str, Any] | None) -> str:
+def _hash_for(expr: UncheckedWhen | None) -> str:
     """Local thin wrapper to keep the store's link callers from each
     importing when_expression. Returns the canonical hash, or HASH_NONE
     for an unconditional link."""
@@ -28,7 +28,7 @@ def _hash_for(expr: dict[str, Any] | None) -> str:
     return we.hash_canonical(expr)
 
 
-def _canonical_for(expr: dict[str, Any] | None) -> dict[str, Any] | None:
+def _canonical_for(expr: UncheckedWhen | None) -> WhenExpression | None:
     if expr is None:
         return None
     from .. import when_expression as we
@@ -41,7 +41,7 @@ def _insert_one_link(
     from_id: str,
     to_id: str,
     link_type: str,
-    when: dict[str, Any] | None,
+    when: UncheckedWhen | None,
 ) -> int | None:
     """Insert one link row + its when_nodes tree. Returns the new
     link_id, or None if a row with the same (from, to, link_type,
@@ -110,7 +110,7 @@ def _record_statement_link_delete(
 def replace_links(
     conn: sqlite3.Connection,
     statement_id: str,
-    links: list[tuple[str, str, dict[str, Any] | None]],
+    links: Sequence[tuple[str, str, UncheckedWhen | None]],
 ) -> None:
     """Replace this statement's outgoing edges wholesale. Each link is
     `(to_statement_id, link_type, when_expression | None)`. when_nodes
@@ -130,7 +130,7 @@ def replace_links(
 
 def insert_links(
     conn: sqlite3.Connection,
-    edges: list[tuple[str, str, str, dict[str, Any] | None]],
+    edges: Sequence[tuple[str, str, str, UncheckedWhen | None]],
 ) -> int:
     """Insert (from, to, link_type, when_expression?) edges. Returns rows
     actually inserted — pre-existing edges (matched on the four-tuple
@@ -146,7 +146,7 @@ def insert_links(
 
 def delete_links(
     conn: sqlite3.Connection,
-    edges: list[tuple[str, str, str, dict[str, Any] | None]],
+    edges: Sequence[tuple[str, str, str, UncheckedWhen | None]],
 ) -> int:
     """Delete specific (from, to, link_type, when_expression?) edges by
     their canonical hash. Returns rows actually removed; missing edges
@@ -179,7 +179,7 @@ def delete_links(
 
 def get_links(
     conn: sqlite3.Connection, statement_id: str
-) -> list[tuple[str, str, dict[str, Any] | None]]:
+) -> list[tuple[str, str, WhenExpression | None]]:
     """Outgoing edges of `statement_id` as
     `(to_statement_id, link_type, when_expression | None)` tuples."""
     rows = conn.execute(
@@ -195,12 +195,12 @@ def get_links(
 
 def get_links_from(
     conn: sqlite3.Connection, statement_ids: Sequence[str]
-) -> dict[str, list[tuple[str, str, dict[str, Any] | None]]]:
+) -> dict[str, list[tuple[str, str, WhenExpression | None]]]:
     """`get_links` for many statements in one read per 500 of them. A
     statement without outgoing links is absent."""
     from .. import when_expression as we
 
-    found: dict[str, list[tuple[str, str, dict[str, Any] | None]]] = {}
+    found: dict[str, list[tuple[str, str, WhenExpression | None]]] = {}
     for offset in range(0, len(statement_ids), 500):
         chunk = statement_ids[offset : offset + 500]
         rows = conn.execute(
@@ -225,7 +225,7 @@ def get_links_from(
 
 def get_incoming_links(
     conn: sqlite3.Connection, statement_id: str
-) -> list[tuple[str, str, dict[str, Any] | None]]:
+) -> list[tuple[str, str, WhenExpression | None]]:
     """Statements that link TO `statement_id`. Returns
     `(from_statement_id, link_type, when_expression | None)`."""
     rows = conn.execute(
@@ -255,7 +255,7 @@ def links_referencing_statement(
 
 def get_when_references(
     conn: sqlite3.Connection, statement_id: str
-) -> list[tuple[str, str, str, dict[str, Any] | None]]:
+) -> list[tuple[str, str, str, WhenExpression | None]]:
     """Every statement-link edge whose `when` tree references
     `statement_id` as a leaf, fully hydrated. Returns
     `[(from_statement_id, to_statement_id, link_type, when_tree)]`.

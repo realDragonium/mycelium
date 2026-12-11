@@ -39,28 +39,46 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable
-from typing import Any
+from collections.abc import Callable, Mapping
+from typing import Literal
+
+from typing_extensions import TypedDict, TypeIs
 
 HASH_NONE = "NONE"
+
+
+class WhenLeaf(TypedDict):
+    statement_id: str
+
+
+class WhenGroup(TypedDict):
+    op: Literal["and", "or", "not"]
+    of: list[WhenExpression]
+
+
+WhenExpression = WhenLeaf | WhenGroup
+
+#: A condition as a caller sent it, before `validate` has checked its shape.
+UncheckedWhen = Mapping[str, object]
 
 
 # ─── shape predicates ───────────────────────────────────────────────────────
 
 
-def is_leaf(expr: dict[str, Any]) -> bool:
+def is_leaf(expr: WhenExpression) -> TypeIs[WhenLeaf]:
     return "statement_id" in expr
 
 
-def is_internal(expr: dict[str, Any]) -> bool:
+def is_internal(expr: WhenExpression) -> TypeIs[WhenGroup]:
     return "op" in expr
 
 
 # ─── validation ─────────────────────────────────────────────────────────────
 
 
-def validate(expr: Any) -> None:
-    """Raise ValueError if `expr` is not a structurally valid WhenExpression.
+def validate(expr: object) -> WhenExpression:
+    """Return `expr` as a WhenExpression, or raise ValueError if it is not
+    structurally valid.
 
     Shape-only: does NOT verify statement_ids exist in the store, and does
     NOT reject `@N`-style batch references in leaves (those are valid
@@ -70,19 +88,19 @@ def validate(expr: Any) -> None:
     """
     if not isinstance(expr, dict):
         raise ValueError(f"when expression must be a dict, got {type(expr).__name__}")
-    if is_leaf(expr) and is_internal(expr):
+    if "statement_id" in expr and "op" in expr:
         raise ValueError(
             "expression has both 'statement_id' and 'op' — must be one or the other"
         )
-    if is_leaf(expr):
+    if "statement_id" in expr:
         if set(expr.keys()) != {"statement_id"}:
             raise ValueError(
                 f"leaf must have only 'statement_id', got keys {sorted(expr.keys())}"
             )
         if not isinstance(expr["statement_id"], str) or not expr["statement_id"]:
             raise ValueError("leaf 'statement_id' must be a non-empty string")
-        return
-    if is_internal(expr):
+        return {"statement_id": expr["statement_id"]}
+    if "op" in expr:
         if set(expr.keys()) != {"op", "of"}:
             raise ValueError(
                 f"internal node must have keys {{'op', 'of'}}, got {sorted(expr.keys())}"
@@ -97,9 +115,7 @@ def validate(expr: Any) -> None:
             raise ValueError(
                 f"'not' must have exactly one child, got {len(expr['of'])}"
             )
-        for child in expr["of"]:
-            validate(child)
-        return
+        return {"op": expr["op"], "of": [validate(child) for child in expr["of"]]}
     raise ValueError(
         f"expression must be a leaf {{'statement_id'}} or internal {{'op', 'of'}}, "
         f"got keys {sorted(expr.keys())}"
@@ -109,16 +125,16 @@ def validate(expr: Any) -> None:
 # ─── canonicalization ───────────────────────────────────────────────────────
 
 
-def _serialize(expr: dict[str, Any]) -> str:
+def _serialize(expr: WhenExpression) -> str:
     """Compact JSON with deterministic key order — feeds the hash."""
     return json.dumps(expr, sort_keys=True, separators=(",", ":"))
 
 
-def _hash_node(expr: dict[str, Any]) -> str:
+def _hash_node(expr: WhenExpression) -> str:
     return hashlib.sha256(_serialize(expr).encode("utf-8")).hexdigest()
 
 
-def _canonicalize_inner(expr: dict[str, Any]) -> dict[str, Any]:
+def _canonicalize_inner(expr: WhenExpression) -> WhenExpression:
     """Recursive worker — assumes `expr` already passed `validate`."""
     if is_leaf(expr):
         return {"statement_id": expr["statement_id"]}
@@ -134,13 +150,12 @@ def _canonicalize_inner(expr: dict[str, Any]) -> dict[str, Any]:
         # distinct hash from X.
         child = children[0]
         if is_internal(child) and child["op"] == "not":
-            grandchild: dict[str, Any] = child["of"][0]
-            return grandchild
+            return child["of"][0]
         return {"op": "not", "of": [child]}
 
     # Associativity: pull up children that share our op. AND(X, AND(Y, Z))
     # becomes AND(X, Y, Z); same for OR.
-    flattened: list[dict[str, Any]] = []
+    flattened: list[WhenExpression] = []
     for c in children:
         if is_internal(c) and c["op"] == op:
             flattened.extend(c["of"])
@@ -148,7 +163,7 @@ def _canonicalize_inner(expr: dict[str, Any]) -> dict[str, Any]:
             flattened.append(c)
 
     # Idempotence: deduplicate by hash, preserving first occurrence.
-    seen: dict[str, dict[str, Any]] = {}
+    seen: dict[str, WhenExpression] = {}
     for c in flattened:
         h = _hash_node(c)
         if h not in seen:
@@ -168,16 +183,15 @@ def _canonicalize_inner(expr: dict[str, Any]) -> dict[str, Any]:
     return {"op": op, "of": deduped}
 
 
-def canonicalize(expr: dict[str, Any]) -> dict[str, Any]:
+def canonicalize(expr: UncheckedWhen) -> WhenExpression:
     """Return the canonical form of `expr`. Validates first.
 
     Idempotent: canonicalize(canonicalize(x)) == canonicalize(x).
     """
-    validate(expr)
-    return _canonicalize_inner(expr)
+    return _canonicalize_inner(validate(expr))
 
 
-def hash_canonical(expr: dict[str, Any] | None) -> str:
+def hash_canonical(expr: UncheckedWhen | None) -> str:
     """Deterministic SHA-256 hex of the canonical tree.
 
     Returns `HASH_NONE` (the literal string "NONE") when `expr` is None,
@@ -193,7 +207,7 @@ def hash_canonical(expr: dict[str, Any] | None) -> str:
 # ─── leaf walking ───────────────────────────────────────────────────────────
 
 
-def _walk_leaves(expr: dict[str, Any], visit: Callable[[str], None]) -> None:
+def _walk_leaves(expr: WhenExpression, visit: Callable[[str], None]) -> None:
     if is_leaf(expr):
         visit(expr["statement_id"])
         return
@@ -201,7 +215,7 @@ def _walk_leaves(expr: dict[str, Any], visit: Callable[[str], None]) -> None:
         _walk_leaves(c, visit)
 
 
-def leaves(expr: dict[str, Any] | None) -> set[str]:
+def leaves(expr: WhenExpression | None) -> set[str]:
     """Every `statement_id` referenced anywhere in `expr`. Empty set for
     None or for trees with no leaves (which validate rejects)."""
     if expr is None:
@@ -212,8 +226,8 @@ def leaves(expr: dict[str, Any] | None) -> set[str]:
 
 
 def substitute_leaves(
-    expr: dict[str, Any], mapping: Callable[[str], str]
-) -> dict[str, Any]:
+    expr: WhenExpression, mapping: Callable[[str], str]
+) -> WhenExpression:
     """Return a new tree with every leaf's `statement_id` remapped via
     `mapping(old) -> new`. Used by batch upserts to resolve `@N` sibling
     refs after the siblings get real ids assigned. Internal nodes are

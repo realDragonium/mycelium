@@ -12,6 +12,7 @@ from typing import Any
 
 from .. import store
 from ..require import require
+from ..when_expression import WhenExpression
 from . import systems
 from .runtime import _db
 
@@ -21,7 +22,7 @@ def _link_dict(
     to_id: str | None = None,
     from_id: str | None = None,
     link_type: str,
-    when: dict[str, Any] | None,
+    when: WhenExpression | None,
 ) -> dict[str, Any]:
     """Build the response dict for an edge, omitting `when` when None so
     unconditional edges keep the simpler shape callers expect.
