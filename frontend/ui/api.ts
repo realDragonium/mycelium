@@ -113,7 +113,7 @@ export interface ProviderStatus { provider: Provider; available: boolean; reason
 export interface ActionSettings {
   action: string; provider: Provider; model: string; source: string; revision: number | string;
   claude_model: string; openai_model: string; claude_reasoning_effort?: Effort; openai_reasoning_effort?: Effort;
-  external_agent?: boolean; agent_review?: 'server' | 'agent'; agent_supported?: boolean;
+  external_agent?: boolean; agent_review?: 'server' | 'agent';
   configuration_error?: string | null; model_warning?: string | null; providers: ProviderStatus[];
 }
 // A model an admin made selectable.

@@ -1183,7 +1183,6 @@ def _degrade_no_draft(reason: str, ctx: _RunContext) -> NothingToIngest:
 
 
 def _build_trace(trace: TraceBuilder, outcome: str, ctx: _RunContext) -> dict:
-    config: IngestConfig = ctx.config
     latency_ms = (time.monotonic() - ctx.start) * 1000.0
     record = trace.build(
         outcome=outcome,
@@ -1193,9 +1192,7 @@ def _build_trace(trace: TraceBuilder, outcome: str, ctx: _RunContext) -> dict:
     tracing.emit_trace(
         trace.spans,
         kind="ingest",
-        label=f"{trace.input_chars} chars",
         record=record,
-        trace_dir=config.trace_dir,
     )
     return record
 

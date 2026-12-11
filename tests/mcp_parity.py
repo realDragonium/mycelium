@@ -327,7 +327,6 @@ ROUTES: dict[tuple[str, str], Parity] = {
     ("POST", "/get-prompt-text"): _PROMPT_ROWS,
     ("POST", "/list-prompt-texts"): _PROMPT_ROWS,
     ("POST", "/retire-prompt-text"): _PROMPT_ROWS,
-    ("POST", "/get-draft-review-run"): Tool("get_draft"),
     ("POST", "/attach-draft-source"): NotAnAction(
         "CI pipeline provenance, recorded by pipeline steps over HTTP"
     ),

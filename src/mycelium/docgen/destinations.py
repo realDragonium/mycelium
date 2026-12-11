@@ -16,7 +16,6 @@ import string
 import threading
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Protocol, cast
 
 from .. import quarantine
 from .schema import PullRequestState
@@ -80,30 +79,6 @@ class Delivery:
         }
 
 
-class DestinationBackend(Protocol):
-    def parse_config(self, destination: DestinationConfig) -> object: ...
-
-    def validate_config_secrets(
-        self, destination: DestinationConfig, credentials: list[str]
-    ) -> None: ...
-
-    def coordinates(self, destination: DestinationConfig) -> dict[str, str]: ...
-
-    def deliver(
-        self,
-        destination: DestinationConfig,
-        document: DeliveryDocument,
-        env: Mapping[str, str] | None = None,
-    ) -> Delivery: ...
-
-    def pull_request_state(
-        self,
-        destination: DestinationConfig,
-        number: int,
-        env: Mapping[str, str] | None = None,
-    ) -> PullRequestState: ...
-
-
 def load_destinations(
     env: Mapping[str, str] | None = None,
 ) -> dict[str, DestinationConfig]:
@@ -128,13 +103,15 @@ def load_destinations(
             "MYCELIUM_DOC_DESTINATIONS must be a JSON object keyed by destination name"
         )
 
+    from . import github_destination  # local import: it imports this module
+
     secrets = _configured_credentials(parsed, e)
     configured: dict[str, DestinationConfig] = {}
     for raw_name, entry in parsed.items():
         name = str(raw_name)
         try:
             config = _load_destination(name, entry)
-            _backend(config).validate_config_secrets(config, secrets)
+            github_destination.validate_config_secrets(config, secrets)
         except DestinationError as exc:
             raise DestinationError(_scrub(str(exc), secrets)) from None
         configured[name] = config
@@ -176,7 +153,7 @@ def _load_destination(name: str, entry: object) -> DestinationConfig:
         path_template=path_template,
         settings=entry["config"],
     )
-    _backend(config).parse_config(config)
+    _validate_github(config)
     return config
 
 
@@ -205,26 +182,39 @@ def deliver_document(
             "Publishing is off: this server runs in quarantine, so nothing is "
             "sent to GitHub."
         )
-    implementation = _backend(config)
-    return implementation.deliver(config, document, env)
+    from . import github_destination  # local import: it imports this module
+
+    _require_github(config)
+    return github_destination.deliver(config, document, env)
 
 
 def destination_coordinates(config: DestinationConfig) -> dict[str, str]:
-    return _backend(config).coordinates(config)
+    from . import github_destination  # local import: it imports this module
+
+    _require_github(config)
+    return github_destination.coordinates(config)
 
 
 def pull_request_state(
     config: DestinationConfig, number: int, env: Mapping[str, str] | None = None
 ) -> PullRequestState:
-    return _backend(config).pull_request_state(config, number, env)
+    from . import github_destination  # local import: it imports this module
+
+    _require_github(config)
+    return github_destination.pull_request_state(config, number, env)
 
 
-def _backend(config: DestinationConfig) -> DestinationBackend:
-    if config.type == "github":
-        from . import github_destination
+def _require_github(config: DestinationConfig) -> None:
+    if config.type != "github":
+        raise DestinationError(f"destination {config.name!r} has an unsupported type")
 
-        return cast(DestinationBackend, github_destination)
-    raise DestinationError(f"destination {config.name!r} has an unsupported type")
+
+def _validate_github(config: DestinationConfig) -> None:
+    """Refuse a destination whose GitHub settings do not parse."""
+    from . import github_destination  # local import: it imports this module
+
+    _require_github(config)
+    github_destination.parse_config(config)
 
 
 def _validate_path_template(name: str, template: str) -> None:
@@ -371,7 +361,7 @@ def publishing_destination(
                 path_template=str(row["delivery_path"]),
                 settings={**coordinates.model_dump(), **binding},
             )
-            _backend(config).parse_config(config)
+            _validate_github(config)
             return config, str(binding_name)
         except (ValidationError, ValueError):
             raise DestinationError(

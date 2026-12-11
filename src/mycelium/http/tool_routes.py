@@ -160,7 +160,6 @@ def _make_traced_post_handler(
                     tracing.emit_trace(
                         recorder,
                         kind="find",
-                        label=label,
                         record={
                             "outcome": "ok",
                             "latency_ms": (time.monotonic() - started) * 1000.0,
