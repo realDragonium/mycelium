@@ -5,7 +5,6 @@ ALTER-TABLE migration is idempotent against legacy DBs without the columns.
 
 from __future__ import annotations
 
-import sqlite3
 import time
 
 import pytest
@@ -133,49 +132,3 @@ def test_entity_link_stamps_creation():
     ).fetchone()
     assert _iso_ish(row["created_at"])
     assert row["created_by"] == "alice"
-
-
-def test_migration_adds_columns_to_legacy_db():
-    """Simulate a pre-audit DB by creating bare tables, then re-migrate.
-    All audit columns must appear, idempotently."""
-    conn = sqlite3.connect(":memory:")
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    # Old-shape entities table — no audit columns.
-    conn.execute("CREATE TABLE entities (id TEXT PRIMARY KEY, description TEXT)")
-    conn.execute(
-        "INSERT INTO entities (id, description) VALUES ('ent_legacy', 'old row')"
-    )
-    # Real legacy DBs carry the (since removed) annotation tables, and the
-    # byte-frozen v1 migration probes them via _ensure_column — the fixture
-    # must create them for v1 to run. SCHEMA no longer does.
-    conn.execute(
-        "CREATE TABLE annotations (id TEXT PRIMARY KEY, kind TEXT NOT NULL, text TEXT NOT NULL)"
-    )
-    conn.execute(
-        "CREATE TABLE statement_annotations ("
-        "statement_id TEXT NOT NULL, annotation_id TEXT NOT NULL, "
-        "PRIMARY KEY (statement_id, annotation_id))"
-    )
-    conn.execute(
-        "CREATE TABLE entity_annotations ("
-        "entity_id TEXT NOT NULL, annotation_id TEXT NOT NULL, "
-        "PRIMARY KEY (entity_id, annotation_id))"
-    )
-    conn.commit()
-
-    # Migrate. New columns should appear; the legacy row's audit fields stay NULL.
-    store.migrate(conn)
-    row = conn.execute(
-        "SELECT id, description, created_at, updated_at, created_by, updated_by "
-        "FROM entities WHERE id = 'ent_legacy'"
-    ).fetchone()
-    assert row["description"] == "old row"
-    assert row["created_at"] is None
-    assert row["updated_at"] is None
-    assert row["created_by"] is None
-
-    # Idempotent — second migrate is a no-op.
-    store.migrate(conn)
-    cols = {r["name"] for r in conn.execute("PRAGMA table_info(entities)").fetchall()}
-    assert {"created_at", "updated_at", "created_by", "updated_by"} <= cols

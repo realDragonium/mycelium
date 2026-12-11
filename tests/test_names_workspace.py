@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 
 import pytest
 
@@ -310,24 +309,6 @@ def test_http_applies_only_previewed_revision_and_validates_action(
         )
 
 
-def test_preferred_name_migration_preserves_legacy_names():
-    from mycelium.migrations import _migration_v13_preferred_names
-
-    conn = sqlite3.connect(":memory:")
-    conn.row_factory = sqlite3.Row
-    conn.executescript(
-        "CREATE TABLE entities(id TEXT PRIMARY KEY, description TEXT); CREATE TABLE names(id TEXT PRIMARY KEY, text TEXT, entity_id TEXT);"
-    )
-    conn.execute("INSERT INTO entities VALUES ('ent_old', 'Old description')")
-    conn.execute("INSERT INTO names VALUES ('nam_old', 'Old name', 'ent_old')")
-    _migration_v13_preferred_names(conn)
-    assert (
-        conn.execute("SELECT preferred_name_id FROM entities").fetchone()[0]
-        == "nam_old"
-    )
-    assert conn.execute("SELECT text FROM names").fetchone()[0] == "Old name"
-
-
 @pytest.mark.parametrize("operation", ["move", "correct"])
 def test_changed_alias_does_not_transfer_historical_approval(srv, operation):
     from mycelium import mention_candidates
@@ -463,10 +444,8 @@ def test_writer_capabilities_and_preview_enforce_admin_actions(tmp_path, monkeyp
             )
 
 
-@pytest.mark.parametrize("selection", ["migration", "legacy_fallback", "replacement"])
+@pytest.mark.parametrize("selection", ["legacy_fallback", "replacement"])
 def test_preferred_name_selection_matches_existing_nocase_order(selection):
-    from mycelium.migrations import _migration_v13_preferred_names
-
     conn = store.connect(":memory:")
     try:
         store.migrate(conn)
@@ -479,12 +458,9 @@ def test_preferred_name_selection_matches_existing_nocase_order(selection):
         )
         previous_label = conn.execute("SELECT MIN(text) FROM names").fetchone()[0]
         assert previous_label == "apple"
-        if selection == "migration":
-            _migration_v13_preferred_names(conn)
-        else:
-            store.ensure_preferred_name(
-                conn, "ent_fruit", preserve_fallback=selection == "legacy_fallback"
-            )
+        store.ensure_preferred_name(
+            conn, "ent_fruit", preserve_fallback=selection == "legacy_fallback"
+        )
         assert (
             store.get_entity_by_id(conn, "ent_fruit")["preferred_name_id"]
             == "nam_apple"

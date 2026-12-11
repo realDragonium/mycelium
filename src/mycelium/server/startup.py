@@ -12,12 +12,14 @@ from __future__ import annotations
 
 import logging
 import os
+import sqlite3
 import time
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from .. import databases, quarantine, store
+from .. import databases, migrations, quarantine, store
 from ..app_context import AppContext
 from ..layout_baker import LayoutBaker
 from . import runtime
@@ -123,6 +125,11 @@ def _init(data_dir: Path) -> None:
 
     data_dir.mkdir(parents=True, exist_ok=True)
     _report("migrating", "Bringing the databases up to date")
+    # Before any database is created or upgraded: an instance below the
+    # upgrade floor is left exactly as it was found.
+    if (data_dir / databases.SUBSTRATE).exists():
+        with closing(sqlite3.connect(data_dir / databases.SUBSTRATE)) as substrate:
+            migrations.require_supported(substrate)
     # Before anything below recreates a missing database empty.
     partial_restore = databases.check_restore(data_dir)
     prompt_store.configure(data_dir / "mycelium-prompts.db")

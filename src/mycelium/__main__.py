@@ -23,6 +23,8 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from .migrations import BelowUpgradeFloor
+
 
 def _default_data_dir() -> Path:
     return Path(os.environ.get("MYCELIUM_DATA_DIR", "./.mycelium")).expanduser()
@@ -287,11 +289,13 @@ def main() -> None:
     p_users_set.set_defaults(func=_cmd_users_set_role)
 
     args = parser.parse_args()
-    if not getattr(args, "func", None):
-        # No subcommand → serve (preserves the prior CLI shape).
-        _cmd_serve(args)
-        return
-    args.func(args)
+    # No subcommand → serve (preserves the prior CLI shape).
+    command = getattr(args, "func", None) or _cmd_serve
+    try:
+        command(args)
+    except BelowUpgradeFloor as exc:
+        print(exc, file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == "__main__":

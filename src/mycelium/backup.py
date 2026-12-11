@@ -75,46 +75,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TextIO
 
-from . import auth, docs_store, documentation_archive, migrations, store
+from . import docs_store, documentation_archive, migrations, store
 from .media_bytes import BlobKey, Blobs
 
 logger = logging.getLogger(__name__)
 
-# Record kinds of removed tables: the annotation subsystem and, before v18,
-# `kind_link_matrix`. Legacy archives still carry these lines; the importer
-# skips them rather than erroring on an unknown kind.
-_LEGACY_KINDS: frozenset[str] = frozenset(
-    {
-        "annotation",
-        "annotation_mention",
-        "statement_annotation",
-        "entity_annotation",
-        "annotation_vector_id",
-        "kind_link_matrix_entry",
-    }
-)
-
-# Leftovers of the removed research feature that archives from before its
-# removal still carry. The importer skips them; the drafts research created
-# are ordinary drafts and restore as usual.
-_LEGACY_SECTION_TABLES: dict[str, frozenset[str]] = {
-    "drafts.jsonl": frozenset({"research_runs"})
-}
-# Columns removed from section tables that older archives still carry: the
-# audience users and tokens were scoped to before audiences only bounded
-# documentation. The importer drops them, so a scoped principal restores
-# unscoped.
-_LEGACY_SECTION_COLUMNS: dict[tuple[str, str], frozenset[str]] = {
-    ("auth.jsonl", "users"): frozenset({"audience_id"}),
-    ("auth.jsonl", "mcp_tokens"): frozenset({"audience_id"}),
-}
-# Role columns that older archives may fill with the retired `asker` role,
-# which restores as reader.
-_ROLE_COLUMNS: dict[tuple[str, str], str] = {
-    ("auth.jsonl", "users"): "role",
-    ("auth.jsonl", "mcp_tokens"): "scope",
-    ("auth.jsonl", "invites"): "role",
-}
 _LEGACY_MODEL_ACTIONS: frozenset[str] = frozenset({"research"})
 _LEGACY_PRODUCT_SECTIONS: frozenset[str] = frozenset({"research", "sources"})
 
@@ -182,9 +147,6 @@ _VECTOR_FILES: tuple[str, ...] = (
     "mycelium.vec",
     "mycelium-names.vec",
 )
-
-# Vector files legacy archives may still carry; ignored on import.
-_LEGACY_VECTOR_FILES: tuple[str, ...] = ("mycelium-annotations.vec",)
 
 # Each row dict is tagged with `_kind` so the import dispatcher knows
 # which table to insert into. _kind is the singular form (entity, name,
@@ -363,7 +325,7 @@ def export_substrate(
     # Read everything via a fresh connection — never touch the live one
     # the running server (if any) may be using.
     with closing(store.connect(db_path)) as conn:
-        migrations.require_rescued_entity_statement_links(conn)
+        migrations.require_supported(conn)
         with tempfile.TemporaryDirectory() as staging_str:
             staging = Path(staging_str)
 
@@ -851,6 +813,15 @@ def import_substrate(
                 f"archive schema_version {archive_schema_version!r} unsupported "
                 "(not a valid mycelium export)"
             )
+        if archive_schema_version < migrations.FLOOR_VERSION:
+            raise migrations.BelowUpgradeFloor(
+                f"This archive was exported at schema version "
+                f"{archive_schema_version}; this build imports one exported by "
+                f"{migrations.FLOOR_RELEASE} (schema version "
+                f"{migrations.FLOOR_VERSION}) or newer. Nothing was changed. "
+                f"Restore it on {migrations.FLOOR_RELEASE}, export it again "
+                "there, then import that archive."
+            )
         if archive_schema_version > SCHEMA_VERSION:
             raise ValueError(
                 f"archive schema_version {archive_schema_version} is newer than "
@@ -868,9 +839,6 @@ def import_substrate(
         )
         documentation = documentation_archive.prepare(
             staging, required=bool(manifest.get("includes_documentation"))
-        )
-        _validate_legacy_link_archive(
-            staging / "data.jsonl", manifest.get("row_counts")
         )
         _unpack_legacy_media_bytes(staging)
         sections = {
@@ -895,10 +863,6 @@ def import_substrate(
         finally:
             settings_db.close()
 
-        row_counts = manifest.get("row_counts")
-        if not isinstance(row_counts, dict):
-            row_counts = {}
-
         # Restore relational data into a fresh DB. History DB is only
         # attached when the archive carries one — keeps the import side
         # symmetric with how `connect` works at runtime.
@@ -911,18 +875,12 @@ def import_substrate(
         try:
             store.migrate(conn)  # DDL + seed; owns its own commit
             with store.transaction(conn):
-                cleared_tables = _clear_archived_ontology_tables(conn, row_counts)
-                _load_data_jsonl(
-                    conn,
-                    staging / "data.jsonl",
-                    already_cleared=cleared_tables,
-                )
+                # The archive's glossaries and aliases replace the seeds.
+                for table in _ONTOLOGY_CONFIG_TABLES:
+                    conn.execute(f"DELETE FROM {table}")
+                _load_data_jsonl(conn, staging / "data.jsonl")
                 if history_db_path is not None and (staging / "history.jsonl").exists():
                     _load_history_jsonl(conn, staging / "history.jsonl")
-                migrations.backfill_preferred_names(conn)
-                if archive_schema_version < 32:
-                    # Its mentions predate preferred names matching at any length.
-                    migrations.requeue_mentions(conn)
         finally:
             conn.close()
 
@@ -998,8 +956,6 @@ def _prepare_section(
     if not path.exists():
         return None
     rows: dict[str, list[dict[str, Any]]] = {table: [] for table in section.tables}
-    legacy = _LEGACY_SECTION_TABLES.get(section.member, frozenset())
-    legacy_skipped = unscoped = askers = 0
     with path.open(encoding="utf-8") as fp:
         for line in fp:
             if not line.strip():
@@ -1008,37 +964,9 @@ def _prepare_section(
             if not isinstance(row, dict):
                 raise ValueError(f"{section.member} records must be JSON objects")
             table = row.pop("_kind", None)
-            if table in legacy:
-                legacy_skipped += 1
-                continue
             if table not in rows:
                 raise ValueError(f"unknown record kind in {section.member}: {table!r}")
-            for column in _LEGACY_SECTION_COLUMNS.get((section.member, table), ()):
-                if row.pop(column, None) is not None:
-                    unscoped += 1
-            role_column = _ROLE_COLUMNS.get((section.member, table))
-            if role_column and row.get(role_column) == auth.RETIRED_ASKER:
-                row[role_column] = "reader"
-                askers += 1
             rows[table].append(_decode_blobs(row))
-    if legacy_skipped:
-        logger.info(
-            "skipped %d record(s) of removed tables from %s",
-            legacy_skipped,
-            section.member,
-        )
-    if unscoped:
-        logger.warning(
-            "restored %d user(s) or token(s) scoped to an audience unscoped; "
-            "audiences no longer limit what a principal reads",
-            unscoped,
-        )
-    if askers:
-        logger.warning(
-            "restored %d user(s), token(s) or invite(s) with the deprecated "
-            "asker role as reader",
-            askers,
-        )
     with closing(_connect_auxiliary(":memory:")) as conn:
         section.migrate(conn)
         _replace_section_rows(conn, section, rows)
@@ -1207,17 +1135,6 @@ def _decode_blobs(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _clear_archived_ontology_tables(
-    conn: sqlite3.Connection, row_counts: dict[str, Any]
-) -> frozenset[str]:
-    covered_tables = tuple(
-        table for table in _ONTOLOGY_CONFIG_TABLES if table in row_counts
-    )
-    for table in covered_tables:
-        conn.execute(f"DELETE FROM {table}")
-    return frozenset(covered_tables)
-
-
 def _table_columns(conn: sqlite3.Connection, table: str) -> frozenset[str]:
     """The columns `table` actually has — the allow-list an archived
     record's column names are checked against.
@@ -1261,41 +1178,9 @@ def _insert_archived_row(
     )
 
 
-def _validate_legacy_link_archive(path: Path, row_counts: object) -> None:
-    message = (
-        "archive contains unrescued entity↔statement links or conditions; restore "
-        "with the previous build and complete the knowledge rescue before upgrading. "
-        "The restore target has not been changed. See docs/ENTITY_STATEMENT_MIGRATION.md."
-    )
-    if (
-        isinstance(row_counts, dict)
-        and row_counts.get("entity_statement_links", 0) != 0
-    ):
-        raise ValueError(message)
-    with path.open(encoding="utf-8") as source:
-        for line in source:
-            if not line.strip():
-                continue
-            row = json.loads(line)
-            if not isinstance(row, dict):
-                raise ValueError("data.jsonl records must be JSON objects")
-            if row.get("_kind") == "entity_statement_link" or (
-                row.get("_kind") == "when_node"
-                and row.get("link_kind", "statement") != "statement"
-            ):
-                raise ValueError(message)
-
-
-def _load_data_jsonl(
-    conn: sqlite3.Connection,
-    path: Path,
-    *,
-    already_cleared: frozenset[str],
-) -> None:
+def _load_data_jsonl(conn: sqlite3.Connection, path: Path) -> None:
     """Stream the JSONL back into the freshly-migrated DB. Each line
     becomes an INSERT into the table its `_kind` resolves to."""
-    legacy_skipped = 0
-    lazily_cleared: set[str] = set()
     columns = {t: _table_columns(conn, t) for t in _KIND_TO_TABLE.values()}
     with path.open("r", encoding="utf-8") as fp:
         for line in fp:
@@ -1304,40 +1189,14 @@ def _load_data_jsonl(
                 continue
             row = json.loads(line)
             kind = row.pop("_kind")
-            if kind in _LEGACY_KINDS:
-                legacy_skipped += 1
-                continue
-            if kind == "connect_attempt":
-                # Archives from v23 remember only the connect pass's looks.
-                kind = "curation_attempt"
-                row["item_id"] = row.pop("statement_id")
-                row["outcome"] = "looked"
-            if kind == "when_node":
-                legacy_kind = row.pop("link_kind", "statement")
-                if legacy_kind != "statement":
-                    raise ValueError(
-                        "archive contains unrescued entity↔statement conditions"
-                    )
             table = _KIND_TO_TABLE.get(kind)
             if table is None:
                 raise ValueError(f"unknown record kind in archive: {kind!r}")
-            if (
-                table in _ONTOLOGY_CONFIG_TABLES
-                and table not in already_cleared
-                and table not in lazily_cleared
-            ):
-                # Records are authoritative too, so stripped manifests cannot
-                # leave seeds that collide with archived rows.
-                conn.execute(f"DELETE FROM {table}")
-                lazily_cleared.add(table)
-            if table == "link_type_aliases":
-                if "direction" not in row:
-                    raise ValueError(
-                        "data.jsonl link_type_alias record has no direction; "
-                        "direction is archived data and may not be defaulted"
-                    )
-                # Archives from before v15 carry the dropped alias embedding.
-                row.pop("embedding", None)
+            if table == "link_type_aliases" and "direction" not in row:
+                raise ValueError(
+                    "data.jsonl link_type_alias record has no direction; "
+                    "direction is archived data and may not be defaulted"
+                )
             _insert_archived_row(
                 conn,
                 _decode_blobs(row),
@@ -1345,11 +1204,6 @@ def _load_data_jsonl(
                 columns=columns[table],
                 source="data.jsonl",
             )
-    if legacy_skipped:
-        logger.info(
-            "skipped %d record(s) of removed tables from a legacy archive",
-            legacy_skipped,
-        )
 
 
 def _restore_prompts(prompts_db_path: Path, path: Path) -> None:
@@ -1452,7 +1306,6 @@ def _wipe_data_dir(data_dir: Path) -> None:
         PROMPTS_DB_NAME,
         *_VECTOR_FILES,
         *(f"{name}.meta.json" for name in _VECTOR_FILES),
-        *_LEGACY_VECTOR_FILES,
     ):
         target = data_dir / name
         if target.exists():
