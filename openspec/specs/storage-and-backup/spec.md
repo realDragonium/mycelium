@@ -40,18 +40,33 @@ The system SHALL, before opening the data directory, detect a substrate that hol
 - **THEN** no partial restore is reported
 
 ### Requirement: Substrate schema version
-The system SHALL record the substrate schema version in `mycelium.db`'s `user_version`, and on startup SHALL apply every migration above the stored version in order, up to the build's current version (25).
+The system SHALL record the substrate schema version in `mycelium.db`'s `user_version`, and on startup SHALL apply every migration above the stored version in order, up to the build's current version (32).
 
 #### Scenario: Instance at an older version
-- **WHEN** a substrate at schema version 21 starts on a build at version 25
-- **THEN** migrations 22 through 25 run in order and `user_version` becomes 25
+- **WHEN** a substrate at schema version 32 starts on a build at version 34
+- **THEN** migrations 33 and 34 run in order and `user_version` becomes 34
 
 #### Scenario: Restart at the current version
 - **WHEN** a substrate already at the current version starts
 - **THEN** no migration runs
 
+### Requirement: Upgrade floor
+The system MUST refuse to start on, and to export, a substrate below schema version 32, the version release v0.8.4 leaves behind, including one from before schema versions were recorded. The refusal MUST come before any database in the data directory is created or changed, and SHALL say to start the instance once on v0.8.4 and then upgrade. The `mycelium` commands SHALL print that message and exit with status 1.
+
+#### Scenario: Instance last run on an older release
+- **WHEN** a substrate at schema version 27 starts on the current build
+- **THEN** startup fails with "This Mycelium database is at schema version 27; this build upgrades one from v0.8.4 (schema version 32) or newer", and no database is changed
+
+#### Scenario: Unversioned database holding tables
+- **WHEN** a `mycelium.db` at `user_version` 0 that already holds tables starts on the current build
+- **THEN** startup fails the same way and the database is not treated as new
+
+#### Scenario: Stepping through the floor release
+- **WHEN** the operator starts that instance once on v0.8.4 and then on the current build
+- **THEN** the current build starts and applies its own migrations
+
 ### Requirement: Fresh databases skip migrations
-The system SHALL create a new substrate directly at the current schema and set its version without running any migration.
+The system SHALL create a new substrate directly at the current schema and set its version without running any migration. Only an empty database counts as new.
 
 #### Scenario: First start
 - **WHEN** a new data directory starts
@@ -61,15 +76,15 @@ The system SHALL create a new substrate directly at the current schema and set i
 The system SHALL commit each migration and its version number together, so that a failed migration leaves the substrate at the last version that completed.
 
 #### Scenario: Failure partway
-- **WHEN** migration 24 fails during an upgrade from 22
-- **THEN** the substrate stays at version 23 and startup fails
+- **WHEN** migration 34 fails during an upgrade from 32
+- **THEN** the substrate stays at version 33 and startup fails
 
 ### Requirement: Migrations are logged
 The system SHALL log each migration it runs with its version, name and duration.
 
 #### Scenario: Progress in the log
-- **WHEN** migration 21 runs
-- **THEN** the log shows "substrate migration v21 (audience labels): starting" and then "... done in" with the seconds taken
+- **WHEN** a migration to version 33 named "audience labels" runs
+- **THEN** the log shows "substrate migration v33 (audience labels): starting" and then "... done in" with the seconds taken
 
 ### Requirement: No schema downgrade
 The system MUST refuse to start on a substrate whose schema version is newer than the build knows, without changing it.
@@ -77,13 +92,6 @@ The system MUST refuse to start on a substrate whose schema version is newer tha
 #### Scenario: Older build on migrated data
 - **WHEN** a build whose latest version is 24 starts on a substrate at version 25
 - **THEN** startup fails with "database schema version 25 is newer than this build's latest known version 24" and the database is unchanged
-
-### Requirement: Unrescued legacy links block upgrade
-The system MUST refuse to migrate a substrate below version 14 that still holds legacy entity-to-statement links or non-statement condition nodes, and MUST refuse to export such a substrate, without deleting those links.
-
-#### Scenario: Legacy links remain
-- **WHEN** a version-12 substrate with legacy entity-to-statement links starts on a current build
-- **THEN** startup fails with a message that the knowledge rescue must be completed first, and no legacy link is deleted
 
 ### Requirement: Auxiliary databases upgrade themselves
 The system SHALL bring `mycelium-history.db`, `mycelium-auth.db`, `mycelium-drafts.db`, `mycelium-prompts.db` and `mycelium-media.db` up to the build's shape on every start without a schema version, and an older build SHALL NOT refuse them.
@@ -93,10 +101,10 @@ The system SHALL bring `mycelium-history.db`, `mycelium-auth.db`, `mycelium-draf
 - **THEN** the research instructions, model selection, limits, sources and concurrency limit are deleted
 
 ### Requirement: Upgrades keep data
-The system SHALL upgrade a populated instance from every shipped schema version to the current one without losing rows, except where a migration deliberately rewrites them, ending in the schema a fresh database has.
+The system SHALL upgrade a populated instance from every schema version shipped since the upgrade floor to the current one without losing rows, except where a migration deliberately rewrites them, ending in the schema a fresh database has.
 
-#### Scenario: Upgrade from an old fixture
-- **WHEN** a populated instance captured at schema version 14 starts on the current build
+#### Scenario: Upgrade from the floor
+- **WHEN** a populated instance captured at schema version 32 starts on the current build
 - **THEN** every statement, entity, link and draft it held is still present afterwards
 
 ### Requirement: Export archive
@@ -160,26 +168,30 @@ The system SHALL, on `mycelium import --force` over an existing substrate, first
 - **THEN** a file `/srv/kb/data.before-restore.<timestamp>.tar.gz` is written before any data is replaced
 
 ### Requirement: Archive compatibility
-The system SHALL import an archive written by the same or an older build and MUST refuse an archive whose `schema_version` is newer than the build's, or that has no valid `manifest.json`.
+The system SHALL import an archive whose manifest `schema_version` lies between 32, the version v0.8.4 exports, and the build's own. It MUST refuse a newer archive, one without a valid `manifest.json`, and an older one; the refusal of an older archive SHALL say to restore it on v0.8.4 and export it again, and MUST leave the target unchanged.
 
 #### Scenario: Archive from a newer build
 - **WHEN** a build at schema version 24 imports an archive with `schema_version` 25
 - **THEN** the import fails saying the build is too old for the archive
 
-#### Scenario: Older archive
-- **WHEN** a current build imports an archive from schema version 12
+#### Scenario: Archive from the floor release
+- **WHEN** a current build imports an archive exported by v0.8.4
 - **THEN** the data is restored and brought to the current shape
 
+#### Scenario: Archive from before the floor
+- **WHEN** a current build force-imports an archive with `schema_version` 27 over an instance
+- **THEN** the import fails with "Restore it on v0.8.4, export it again there, then import that archive", and the instance is unchanged
+
 ### Requirement: Archives are validated before the target changes
-The system SHALL check the archive's settings, documentation and section contents before replacing anything in the data directory, treat archive contents as untrusted (no unsafe paths, no columns the destination table lacks), and skip records of removed tables.
+The system SHALL check the archive's settings, documentation and section contents before replacing anything in the data directory, and treat archive contents as untrusted (no unsafe paths, no record kinds or columns the destination lacks).
 
 #### Scenario: Unknown column
 - **WHEN** an archive record names a column the destination table does not have
 - **THEN** the import fails without leaving a partial database
 
-#### Scenario: Removed-feature records
-- **WHEN** an archive carries records of the removed annotation or research features
-- **THEN** those records are skipped and the rest is restored
+#### Scenario: Unknown record kind
+- **WHEN** an archive carries a record of a table this build does not have
+- **THEN** the import fails
 
 ### Requirement: Sections replace only what the archive carries
 The system SHALL replace the auth, drafts, shipped-default and media tables only when the archive carries that section, leaving a target's existing rows in place otherwise.
@@ -222,18 +234,3 @@ The system SHALL create, through `mycelium-init <directory>`, a knowledge-base d
 #### Scenario: Non-empty target
 - **WHEN** an operator runs `mycelium-init` on a directory that already contains files
 - **THEN** it exits with "refusing to overwrite non-empty directory" and writes nothing
-
-### Requirement: Upgrades convert removed annotations
-The system SHALL, when upgrading a database that still holds annotations from the removed annotation feature, turn each annotation into a `rule` statement that every statement it annotated is `governed-by`, with the system those statements share. An entity annotation keeps its entity only when its text yields a mention of it; each lost association SHALL be logged. The annotation records SHALL then be dropped, so what carried them can be deleted and merged.
-
-#### Scenario: Annotated statement after upgrade
-- **WHEN** an instance holds the statement "An invoice is sent." annotated with "Invoice links do not expire." and starts on the current build
-- **THEN** "Invoice links do not expire." is a `rule` statement, "An invoice is sent." is `governed-by` it, and deleting "An invoice is sent." succeeds
-
-#### Scenario: Annotation across systems
-- **WHEN** an annotation annotated one statement of the Billing system and one of the Identity system
-- **THEN** its rule has no system
-
-#### Scenario: Entity annotation that does not name its entity
-- **WHEN** the Workspace entity carried the annotation "Members are invited by email."
-- **THEN** that text becomes a rule that does not mention Workspace, and the upgrade logs the lost association

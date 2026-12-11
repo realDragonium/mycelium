@@ -68,15 +68,11 @@ belong in statements of the appropriate kind.
 
 **Annotations were removed.** They attracted knowledge that belonged in
 statements. Do not add annotation records or introduce a parallel note store
-for domain knowledge. Historical migrations and archive compatibility still
-reference annotations; upgrading an older database turns its annotations into
-rule statements.
+for domain knowledge.
 
 Statement links can carry `when` expressions over statements using AND, OR,
 and NOT. Entity-to-entity links describe structural relationships. There are no
-entity-to-statement links: schema 14 removed them (DRA-393), and an instance
-that still holds any refuses to upgrade until their meaning has been rescued by
-hand, as `docs/ENTITY_STATEMENT_MIGRATION.md` describes.
+entity-to-statement links.
 
 Kinds and link vocabulary can evolve. Direction checks, phrasing validation,
 and candidate compatibility rules keep writes and proposals coherent.

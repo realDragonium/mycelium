@@ -258,8 +258,8 @@ Each migration it runs is logged with its version, name and duration, and
 an index rebuild logs its progress:
 
 ```
-... INFO mycelium.migrations: substrate migration v21 (audience labels): starting
-... INFO mycelium.migrations: substrate migration v21 (audience labels): done in 3.2s
+... INFO mycelium.migrations: substrate migration v33 (audience labels): starting
+... INFO mycelium.migrations: substrate migration v33 (audience labels): done in 3.2s
 ... INFO mycelium.server.indexes: rebuilding statement vector index: 1200/6000 re-embedded (40s)
 ```
 
@@ -431,102 +431,40 @@ snapshotted the data. A start also brings untouched seeded AI instructions
 up to the new build's defaults — see
 [Startup changes that are not migrations](#startup-changes-that-are-not-migrations).
 
-### Upgrading an instance at schema v14
+### Upgrading from a release before v0.8.4
 
-An instance last deployed at substrate schema v14 runs fifteen migrations on
-the first start of a current build:
+A build upgrades an instance that has started at least once on v0.8.4 or a
+newer release, which leaves the substrate at schema version 32. It refuses an
+older one before it creates or changes any database:
 
-| Version | Change |
-| --- | --- |
-| v15 | Drops the unused alias embeddings and their queue. |
-| v16 | Adds source references to knowledge gaps. |
-| v17 | Rewrites the seeded `rule` kind definition, only if nobody edited it. |
-| v18 | Drops the unused `kind_link_matrix` table. |
-| v19 | Replaces the seeded `sub-type` examples, only if nobody edited them. |
-| v20 | Adds the table of entity pairs dismissed as not duplicates. |
-| v21 | Adds statement audience labels and their queue. |
-| v22 | Records when a curator label's statement text changed after the decision. |
-| v23 | Adds the connect pass's memory of the statements it looked at. |
-| v24 | Widens that memory to every curation item and adds the claims outside agents take on them. |
-| v25 | Lets an external audience grant wait for a curator's confirmation (see below). |
-| v26 | Marks labelling queue rows that belong to a backfill, so a backfill resumes after a restart. |
-| v27 | Lets a curation agent close a knowledge gap as resolved or not applicable. |
-| v28 | Adds the memory of items an automation stopped retrying, until their inputs change or an admin retries them. |
-| v29 | Lets draft reviews, curation items, mention recomputes and embeddings stop at their retry limits too. |
+```
+This Mycelium database is at schema version 27; this build upgrades one from
+v0.8.4 (schema version 32) or newer. Nothing was changed. Start the instance
+once on v0.8.4, which brings the database up to date, then upgrade to this
+build.
+```
 
-The drafts and prompts databases upgrade themselves on the same start. The
-research feature's data is deleted, as are its settings (see
-[Startup changes that are not migrations](#startup-changes-that-are-not-migrations)).
-Documentation runs gain summaries, review notes and plans. Saved ingest and
-documentation output limits that are still at the old defaults are raised.
-Open drafts with no operations and no creator, which earlier builds'
-automations left behind, are withdrawn (see
-[Startup changes that are not migrations](#startup-changes-that-are-not-migrations)).
+The startup page and `/api/server-info` show the same message, `mycelium-http`
+exits with status 1, and the `mycelium` commands (`serve`, `export`, `import`)
+print it and exit with status 1. A `mycelium.db` at `user_version` 0 that
+already holds tables is from before versions were recorded and is refused the
+same way.
 
-**Before:** take a snapshot or `mycelium export`. The previous build refuses
-to start on migrated data, so the way back is a restore, as described in
+To bring such an instance to a current build:
+
+1. Take a snapshot or `mycelium export` with the build the instance runs now.
+2. Check out the `v0.8.4` tag and deploy it. Its first start runs every
+   migration up to schema version 32; `docs/DEPLOYMENT.md` at that tag lists
+   what those migrations change and what to check afterwards.
+3. Wait until `/api/server-info` reports `ready`.
+4. Deploy the current build.
+
+The previous build refuses to start on migrated data, so the way back from
+either step is a restore, as described in
 [Rolling back a deploy](#rolling-back-a-deploy).
 
-**Start time:** if the vector indexes are not restored with the data, the
-first start rebuilds them from the database before HTTP is available. On
-CPU that took about a minute for 4,000 statements.
-
-**After the start**, as an administrator:
-
-1. **Settings → Audiences:** check the four seeded audiences and their
-   descriptions, then click **Label unlabelled statements**. Until labelling has run, every
-   statement is visible to internal audiences only, so external documents and
-   plans have nothing to draw on. With a small model, labelling took about 11
-   minutes and $0.10 per 1,000 statements. The external grants it makes then
-   wait for confirmation; see
-   [Confirming external grants](#upgrading-to-schema-v25-confirming-external-grants).
-2. **Settings → Documentation:** choose an audience for each writing profile.
-   Profiles without one write for the internal technical audience.
-3. **Settings → Models:** choose models for the new actions (audience
-   labelling, documentation planning). Check that each provider's model field
-   holds a model of that provider.
-4. **Documents:** revisions written before this upgrade record no citations,
-   so they show as "unknown" rather than out of date until they are revised.
-
-### Upgrading to schema v25: confirming external grants
-
-v25 adds columns to the statement audience labels (the external grants
-waiting for a curator, the curator's decisions on AI grants, why a relabel
-after an edit narrowed a label, and the confirmed grants an edit kept for a
-spot check) and the previous label to the labelling queue.
-Grants already in force stay in force; nothing becomes hidden on upgrade.
-
-On startup the seeded audiences get their includes (external technical and
-internal non-technical include external non-technical; internal technical
-includes the other three), unless an administrator saved them since. This
-widens visibility at once: external technical now sees every statement granted
-to external non-technical. Check **Settings → Audiences** before the start of
-documentation runs if that is not wanted. If the audience labelling
-instructions were customised in **Settings → Prompts**, compare them with the
-new default, which names only the most restricted audiences a statement fits
-and keeps an edited statement's audiences. From this
-build on, an AI grant that would newly show a statement to an external
-audience waits for a curator while **Settings → Limits → Audience labelling →
-Confirm external grants** is on, which is the default.
-
-**After the start**, as an administrator:
-
-1. **Settings → Audiences:** click **Label unlabelled statements** (or
-   **Relabel AI labels** when the AI labels are older than the current
-   audience descriptions). On an instance that was never labelled, expect
-   several hundred grants under **Waiting for confirmation**.
-2. For each external audience, click **Review a sample**. Confirm or reject
-   every sampled grant; the card shows the sample's precision.
-3. If the precision is at or above the warning threshold (90% by default,
-   **Settings → Limits**), click **Accept the rest**. Every remaining grant is
-   confirmed and records that it was accepted after a sample of that size and
-   precision; the sample's rejections stay rejected.
-4. If it is below, do not accept the rest: sharpen the audience description or
-   the audience labelling instructions (**Settings → Prompts**), click
-   **Relabel AI labels**, and review a new sample.
-
-Until a grant is confirmed, external documents and plans do not see the
-statement.
+The same floor holds for archives: see
+[Moving to a fresh instance](#moving-to-a-fresh-instance-export--import).
 
 ---
 
@@ -753,6 +691,11 @@ Use this to move hosts, or when a change is too awkward to migrate in
 place: export with the current build, then import with the new build into
 an empty data dir. An archive imports into the build that wrote it or any
 newer build; an older build refuses it.
+
+An archive exported by a release before v0.8.4 (manifest `schema_version`
+below 32) is refused, before the target is touched, with a message that names
+the way through: import it with v0.8.4 into an empty data dir, export again
+with that build, and import the new archive with the current build.
 
 1. Stop writes so nothing is lost between export and switch-over, then
    export:

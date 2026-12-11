@@ -10,8 +10,7 @@ Neither shared names nor possible matches create semantic statement links.
 The former per-occurrence Mentions review screens and HTTP review endpoints are
 retired. Ingestion and recomputation no longer produce pending review tasks.
 Existing approval decisions remain effective while their name still matches the
-statement. Historical decisions travel with new backups; older archives that did
-not export them cannot reconstruct those decisions.
+statement. Historical decisions travel with backups.
 
 `get_mention_candidates(entity_id, after=0, limit=50)` is an MCP tool with an HTTP
 mirror. `GET /api/mention-candidates` exposes the same read-only operation.

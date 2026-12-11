@@ -42,9 +42,9 @@ invoke (see [the MCP tool manifest](MCP_TOOLS.md)).
 A role is the whole of what a user or token may reach. `reader` is the
 minimum, so every account reads every statement; [audiences](AUDIENCES.md)
 only bound what documentation is written from. The former `asker` role, which
-could call only `ask`, was retired: askers became readers on upgrade, and an
-older backup or `MYCELIUM_JIT_DEFAULT_ROLE=asker` is read as `reader` with a
-deprecation warning.
+could call only `ask`, was retired: askers became readers on upgrade, and
+`MYCELIUM_JIT_DEFAULT_ROLE=asker` is read as `reader` with a deprecation
+warning.
 
 ---
 

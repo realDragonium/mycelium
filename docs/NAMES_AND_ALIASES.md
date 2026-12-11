@@ -49,10 +49,9 @@ historical per-occurrence approvals into the new interpretation. Those decisions
 are archived in change history before they are invalidated. Merging equivalent
 concepts preserves those decisions.
 
-Preferred-name references are included in substrate backups. Older archives
-without a preference restore using the same case-insensitive ordering. The
-reference is a deferred foreign key so an archive can restore entities before their names in one
-transaction.
+Preferred-name references are included in substrate backups. The reference
+is a deferred foreign key so an archive can restore entities before their
+names in one transaction.
 
 ## Possible duplicates
 
