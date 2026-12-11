@@ -9,9 +9,9 @@ from __future__ import annotations
 
 import copy
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, TypeVar
 
 from .. import link_rules
 
@@ -52,7 +52,9 @@ def _edges(value: object) -> list[tuple[list[object], Mapping[str, Any]]]:
     return [(value, e) for e in value if isinstance(e, Mapping)]
 
 
-def read(ops: list[dict[str, Any]]) -> tuple[dict[str, Statement], list[Edge]]:
+def read(
+    ops: Sequence[Mapping[str, object]],
+) -> tuple[dict[str, Statement], list[Edge]]:
     """The statements `ops` create, keyed by their `@seq:index` reference, and
     every statement edge the ops propose, with references resolved."""
     statements: dict[str, Statement] = {}
@@ -95,7 +97,7 @@ def read(ops: list[dict[str, Any]]) -> tuple[dict[str, Statement], list[Edge]]:
     return statements, edges
 
 
-def existing_ids(ops: list[dict[str, Any]]) -> list[str]:
+def existing_ids(ops: Sequence[Mapping[str, object]]) -> list[str]:
     """The existing statements the proposed edges touch."""
     _, edges = read(ops)
     ends = (end for edge in edges for end in (edge.source, edge.target))
@@ -103,6 +105,7 @@ def existing_ids(ops: list[dict[str, Any]]) -> list[str]:
 
 
 EdgeCheck = Callable[[str, str, str], str | None]
+Op = TypeVar("Op", bound=Mapping[str, object])
 
 
 def _flipped(
@@ -126,10 +129,10 @@ def _flipped(
 
 
 def without_flipped(
-    ops: list[dict[str, Any]],
+    ops: list[Op],
     existing: Mapping[str, Statement],
     check: EdgeCheck = link_rules.flip_error,
-) -> tuple[list[dict[str, Any]], list[str]]:
+) -> tuple[list[Op], list[str]]:
     """`ops` minus the edges applying the draft would reject as flipped (or
     that `check` otherwise rejects), and a line per dropped edge. Ops
     themselves stay, so references keep their positions."""
