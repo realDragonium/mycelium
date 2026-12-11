@@ -1101,60 +1101,27 @@ def test_provider_failure_is_retried_once_and_never_rejects(running_app, monkeyp
     assert _gaps() == []
 
 
-def _budget_paused(draft_id, **fields):
-    """A review an earlier version's monthly AI budget paused."""
-    revision = int(server.get_draft(draft_id)["revision"])
-    run = draft_review_store.new(draft_id, "review-and-apply", revision)
-    run = run.model_copy(
-        update={"status": "paused", "detail": "Paused: budget reached."} | fields
-    )
-    with store.transaction(server._drafts_db()):
-        draft_review_store.save(server._drafts_db(), run)
-    return run
-
-
-def test_sweep_resumes_a_review_an_earlier_budget_paused(review_server, monkeypatch):
+def test_upgrade_fails_a_review_an_earlier_budget_paused(review_server):
     draft_id = _draft()
-    _automatic()
-    paused = _budget_paused(
-        draft_id,
-        attempt=2,
-        retries=2,
-        previous_failure="Provider unavailable.",
-    )
-    monkeypatch.setattr(draft_review_runs, "RUNNER", lambda context: _assessment())
+    conn = server._drafts_db()
+    run = draft_review_store.new(draft_id, "review-and-apply", 1)
+    run.finished_at = run.started_at
+    body = run.model_dump_json().replace('"status":"running"', '"status":"paused"')
+    with store.transaction(conn):
+        conn.execute(
+            "INSERT INTO draft_review_runs(id, draft_id, status, body_json) "
+            "VALUES (?, ?, 'paused', ?)",
+            (run.run_id, draft_id, body),
+        )
+        conn.execute(
+            "UPDATE drafts SET review_assessment_json = ? WHERE id = ?",
+            (body, draft_id),
+        )
 
-    assert draft_review_runs.sweep() == [draft_id]
-    result = _result(draft_id)
-    assert result["run_id"] != paused.run_id
-    assert (result["attempt"], result["retries"]) == (2, 2)
-    assert result["previous_failure"] == "Provider unavailable."
-    assert result["application"] == "applied"
+    drafts_store.migrate(conn)
 
-
-def test_sweep_does_not_resume_a_superseded_paused_run(review_server, monkeypatch):
-    draft_id = _draft()
-    _automatic()
-    selected = _budget_paused(draft_id)
-    retry_due = draft_review_runs._retry_due
-    interleaved = []
-
-    def selection_then_manual_rerun(run, now, retries):
-        due = retry_due(run, now, retries)
-        if due and not interleaved:
-            interleaved.append(run.run_id)
-            monkeypatch.setattr(
-                draft_review_runs, "RUNNER", lambda context: _assessment()
-            )
-            draft_review_runs.start(draft_id, rerun=True)
-            draft_review_runs.wait_all()
-        return due
-
-    monkeypatch.setattr(draft_review_runs, "_retry_due", selection_then_manual_rerun)
-
-    assert draft_review_runs.sweep() == []
-    assert interleaved == [selected.run_id]
-    assert _result(draft_id)["application"] == "applied"
+    assert draft_review_store.get(conn, run.run_id).status == "failed"
+    assert draft_review_store.latest(conn, draft_id).status == "failed"
 
 
 def test_new_statement_context_includes_its_closest_live_statements(

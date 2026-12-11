@@ -185,7 +185,7 @@ def _replay_draft_op(
 
     kind = op["kind"]
     seq = op["seq"]
-    if kind in drafts_store.NON_REPLAYING_OP_KINDS:
+    if kind == drafts_store.ALIAS_SUGGESTION_KIND:
         return {"seq": seq, "kind": kind, "skipped": kind}, []
     wrapper = tools_by_name.get(kind)
     if wrapper is None:
@@ -307,9 +307,9 @@ def apply_draft(
     linter, say) fails the whole replay with `DraftOpsRejectedError` listing
     every refusal. The same transaction resolves the knowledge gaps filed
     about the draft, so they close exactly when its knowledge lands. The
-    caller records approval after a successful replay. A non-replaying op
-    kind such as `flag` is skipped with its own marker. `strict` also
-    refuses a draft with unresolved operation findings.
+    caller records approval after a successful replay. Alias suggestions
+    and operations whose tool no longer exists are skipped, each with its own
+    marker. `strict` also refuses a draft with unresolved operation findings.
 
     Returns `{applied: int, skipped: int, results: [...]}`. On failure,
     raises with the seq/kind that exploded.

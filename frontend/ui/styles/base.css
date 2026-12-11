@@ -166,7 +166,6 @@ pre.code.tall { max-height: 360px; overflow: auto; }
 .fchip { display: inline-flex; align-items: center; gap: 7px; padding: 5px 11px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg-1); font-family: var(--mono); font-size: var(--fs-2xs); color: var(--ink-3); transition: all 0.12s; }
 .fchip:hover { border-color: var(--line-strong); color: var(--ink-2); }
 .fchip.on { border-color: var(--bio-line); background: var(--bio-bg); color: var(--bio); }
-.fchip.on.flag { border-color: color-mix(in oklab, var(--warn) 42%, var(--line)); background: var(--warn-bg); color: var(--warn); }
 .fchip .fc-ct { color: var(--ink-5); }
 .fchip.on .fc-ct { color: currentColor; opacity: 0.8; }
 .chip-row { display: flex; flex-wrap: wrap; gap: 7px; margin: 10px 0; }
