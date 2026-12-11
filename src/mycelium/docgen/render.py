@@ -707,7 +707,7 @@ def _render(
         if found.group(1) in recordings:
             return (
                 f'<video src="{escapeHtml(url)}" aria-label="{alt}" controls '
-                'preload="metadata"></video>'
+                f'preload="metadata">{alt}</video>'
             )
         return f'<img src="{escapeHtml(url)}" alt="{alt}" loading="lazy">'
 

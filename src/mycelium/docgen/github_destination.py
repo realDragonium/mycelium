@@ -58,7 +58,7 @@ JsonList: TypeAlias = list[JsonValue]
 _MEDIA_LINK_RE = re.compile(r"\]\(media:(med_[0-9a-f]{12})\)")
 # The `!` of an image whose target is a media reference.
 _MEDIA_IMAGE_MARK_RE = re.compile(
-    r"!(?=\[(?:[^\]\n]|\](?!\())*\]\(media:(med_[0-9a-f]{12})\))"
+    r"!(?=\[(?:[^\]\n]|\n(?!\n)|\](?!\())*\]\(media:(med_[0-9a-f]{12})\))"
 )
 
 

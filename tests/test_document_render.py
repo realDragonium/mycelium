@@ -427,7 +427,8 @@ def test_a_recording_is_a_player_labelled_by_its_alt_text():
     body = "![Exporting invoices](media:med_000000000001)\n"
     assert render_markdown(body, recordings={"med_000000000001"}) == (
         '<p><video src="/api/media/med_000000000001/content" '
-        'aria-label="Exporting invoices" controls preload="metadata"></video></p>\n'
+        'aria-label="Exporting invoices" controls preload="metadata">'
+        "Exporting invoices</video></p>\n"
     )
 
 

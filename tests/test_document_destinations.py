@@ -331,7 +331,7 @@ def test_a_placed_recording_is_linked_instead_of_embedded():
         _document(),
         body=(
             "![The SSO page](media:med_000000000001)\n\n"
-            "![Turning [SSO] on](media:med_000000000002)\n"
+            "![Turning [SSO]\non](media:med_000000000002)\n"
         ),
         media=(
             destinations.MediaFile("med_000000000001", 2, "png", b"image"),
@@ -345,7 +345,7 @@ def test_a_placed_recording_is_linked_instead_of_embedded():
 
     assert committed.body == (
         "![The SSO page](configuring-sso-media/med_000000000001-v2.png)\n\n"
-        "[Turning [SSO] on](configuring-sso-media/med_000000000002-v1.mp4)\n"
+        "[Turning [SSO]\non](configuring-sso-media/med_000000000002-v1.mp4)\n"
     )
     assert [path for path, _item in files] == [
         "docs/configuring-sso-media/med_000000000001-v2.png",

@@ -668,7 +668,7 @@ def test_a_placed_recording_is_a_player_on_its_page(
     assert "media/med_000000000001.mp4" in written.files
     assert (
         '<video src="../media/med_000000000001.mp4" aria-label="Exporting" '
-        'controls preload="metadata"></video>'
+        'controls preload="metadata">Exporting</video>'
         in (tmp_path / "site" / PAGE / "dialog.html").read_text()
     )
 
