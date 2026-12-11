@@ -35,7 +35,6 @@ from .entity_links import (
     get_entity_links_incoming,
     get_entity_links_outgoing,
     insert_entity_links,
-    list_entity_link_types,
     rewrite_entity_link_endpoints,
 )
 from .gaps import (
@@ -282,7 +281,6 @@ __all__ = [
     "name_vector_texts",
     "list_entities",
     "list_entity_link_type_glossary",
-    "list_entity_link_types",
     "list_knowledge_gaps",
     "list_link_type_aliases",
     "list_link_types",

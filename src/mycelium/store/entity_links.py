@@ -115,13 +115,6 @@ def entity_parents(conn: sqlite3.Connection) -> dict[str, str]:
     return parents
 
 
-def list_entity_link_types(conn: sqlite3.Connection) -> list[str]:
-    rows = conn.execute(
-        "SELECT DISTINCT link_type FROM entity_links ORDER BY link_type"
-    ).fetchall()
-    return [r["link_type"] for r in rows]
-
-
 def delete_entity_links_touching(
     conn: sqlite3.Connection, entity_id: str
 ) -> tuple[int, int]:
