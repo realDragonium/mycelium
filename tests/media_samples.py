@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import sqlite3
 import struct
 import zlib
+from collections.abc import Mapping
 
 
 def _png_chunk(kind: bytes, data: bytes) -> bytes:
@@ -22,3 +24,16 @@ def png(*, text: bytes | None = None, colour: int = 0) -> bytes:
         + _png_chunk(b"IDAT", pixels)
         + _png_chunk(b"IEND", b"")
     )
+
+
+def legacy_bytes_table(conn: sqlite3.Connection, held: Mapping[str, bytes]) -> None:
+    """The table builds before the byte store kept media bytes in."""
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS media_blobs ("
+        "media_id TEXT PRIMARY KEY REFERENCES media_items(id) ON DELETE CASCADE, "
+        "data BLOB NOT NULL)"
+    )
+    conn.executemany(
+        "INSERT INTO media_blobs (media_id, data) VALUES (?, ?)", held.items()
+    )
+    conn.commit()

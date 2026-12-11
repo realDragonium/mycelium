@@ -5,17 +5,18 @@ string, so the server needs no multipart parser; the body is read up to the
 configured cap and no further. Changing media needs a real writer, as a
 curator's audience label does; deleting it needs an admin. The bytes are
 served only as one of the sniffed media types, sandboxed and never sniffed
-by the browser. Agents reach the same `mycelium.media` functions through
+by the browser, whole or as the one byte range a request names. Agents reach the same `mycelium.media` functions through
 `list_media`, `create_media_upload` and `edit_media`.
 """
 
 from __future__ import annotations
 
 import re
+import sqlite3
 from typing import Literal
 
 from fastapi import APIRouter, Query, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -197,17 +198,65 @@ def detach_media_http(
     return media.detach(media_id, kind, target_id)
 
 
+UNSATISFIABLE: Literal["unsatisfiable"] = "unsatisfiable"
+
+
+def byte_range(
+    header: str | None, size: int
+) -> tuple[int, int] | Literal["unsatisfiable"] | None:
+    """The (start, length) a `Range` header asks for of `size` bytes. None
+    means the whole content: no header, one this route does not understand,
+    or several ranges."""
+    if header is None:
+        return None
+    unit, _, spec = header.partition("=")
+    first, dash, last = spec.strip().partition("-")
+    if unit.strip().lower() != "bytes" or not dash or "," in spec:
+        return None
+    if not (first.isascii() and last.isascii()):
+        return None
+    if not first:
+        if not last.isdigit():
+            return None
+        length = min(_number(last), size)
+        return (size - length, length) if length else UNSATISFIABLE
+    if not first.isdigit() or (last and not last.isdigit()):
+        return None
+    start = _number(first)
+    end = min(_number(last), size - 1) if last else size - 1
+    if last and _number(last) < start:
+        return None
+    if start >= size:
+        return UNSATISFIABLE
+    return start, end - start + 1
+
+
+def _number(digits: str) -> int:
+    # Python refuses to convert very long digit strings; past 18 digits the
+    # value is beyond any content size whatever follows.
+    return int(digits.lstrip("0")[:19] or "0")
+
+
 @router.get("/api/media/{media_id}/content")
 def media_content_http(media_id: str, request: Request) -> Response:
-    try:
-        row, data = media.content(media_id)
-    except LookupError:
-        return JSONResponse(status_code=404, content={"detail": "media not found"})
+    # Twice: a replacement between reading the row and opening its bytes
+    # removes the bytes that row names.
+    for _ in range(2):
+        try:
+            return _content(media.find(media_id), media_id, request)
+        except LookupError:
+            continue
+    return JSONResponse(status_code=404, content={"detail": "media not found"})
+
+
+def _content(row: sqlite3.Row, media_id: str, request: Request) -> Response:
     etag = f'"{row["sha256"]}"'
+    size = int(row["byte_size"])
     headers = {
         "ETag": etag,
         # Revalidated on every use: replacing the content keeps the URL.
         "Cache-Control": "private, no-cache",
+        "Accept-Ranges": "bytes",
         "X-Content-Type-Options": "nosniff",
         "Content-Security-Policy": "default-src 'none'; sandbox",
         "Content-Disposition": (
@@ -217,4 +266,21 @@ def media_content_http(media_id: str, request: Request) -> Response:
     }
     if request.headers.get("if-none-match") == etag:
         return Response(status_code=304, headers=headers)
-    return Response(content=data, media_type=row["content_type"], headers=headers)
+    # A range of content the client no longer holds would be spliced into it.
+    current = request.headers.get("if-range") in (None, etag)
+    wanted = byte_range(request.headers.get("range"), size) if current else None
+    if isinstance(wanted, str):
+        return Response(
+            status_code=416, headers={**headers, "Content-Range": f"bytes */{size}"}
+        )
+    start, length = wanted or (0, size)
+    chunks = media.open_content(row, start, length)
+    headers["Content-Length"] = str(length)
+    if wanted is not None:
+        headers["Content-Range"] = f"bytes {start}-{start + length - 1}/{size}"
+    return StreamingResponse(
+        chunks,
+        status_code=200 if wanted is None else 206,
+        media_type=row["content_type"],
+        headers=headers,
+    )

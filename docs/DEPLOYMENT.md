@@ -143,6 +143,9 @@ settings (see [AI model configuration](AI_MODELS.md)).
 | `MYCELIUM_ALLOWED_EMAIL_DOMAINS` | unset (any domain) | Comma-separated email domains. When set, only people whose email is in one of them can log in or use a session or token; invites to other domains are refused. Exact match, no subdomains; service accounts are exempt. See [Restricting access to your email domains](USERS.md#restricting-access-to-your-email-domains). |
 | `MYCELIUM_JIT_DOMAINS` | unset (invite-only) | Comma-separated email domains. A login whose email is in one of them gets an account without an invite. With `MYCELIUM_ALLOWED_EMAIL_DOMAINS` set, each must also be allowed or the server refuses to start. |
 | `MYCELIUM_JIT_DEFAULT_ROLE` | `reader` | Role those users receive. The retired `asker` is read as `reader`, with a deprecation warning; any other unknown role disables just-in-time provisioning. |
+| `MYCELIUM_MEDIA_STORE` | unset (the `media/` directory of the data dir) | Where media bytes are kept. `s3://<bucket>/<prefix>` keeps them in an S3-compatible bucket. An instance records the store it first used and refuses to start on another. See [Media bytes](#media-bytes). |
+| `MYCELIUM_MEDIA_S3_ENDPOINT` | unset (AWS S3) | Endpoint of an S3-compatible service other than AWS, such as Cloudflare R2 or MinIO. |
+| `MYCELIUM_MEDIA_S3_REGION` | unset (the S3 client's own default) | Region of the bucket; `auto` for Cloudflare R2. |
 | `EMBED_TIMEOUT_S` | `30` | Seconds before one embedding request fails instead of hanging. A failed request is retried twice with backoff. |
 | `MYCELIUM_SLOW_REQUEST_MS` | `2000` | A request or background job that takes at least this long, fails, or whose client leaves before the response ends logs one `MYCELIUM_SLOW_REQUEST` line with its route and where the time went. The `503`s answered while the server is starting are not logged. |
 | `MYCELIUM_TRACE_ENABLED` | off | Start with profiling traces on; otherwise they are switched on and off at runtime through `/api/tracing`. |
@@ -538,7 +541,8 @@ Everything an instance knows lives in `/var/lib/mycelium`:
 | `mycelium-auth.db` | Users, MCP tokens, invites, OAuth clients |
 | `mycelium-drafts.db` | Drafts, their reviews and applications; generated documents, their revisions, runs, publication receipts, plans and maintenance decisions; the AI usage ledger |
 | `mycelium-prompts.db` | AI instructions and writing profiles with their history, audiences, model, review and product settings, GitHub connections |
-| `mycelium-media.db` | Screenshots and recordings, their labels and attachments ([Media](MEDIA.md)) |
+| `mycelium-media.db` | Screenshots and recordings: their details, labels and attachments, and which byte store holds their bytes ([Media](MEDIA.md)) |
+| `media/` | The bytes of screenshots and recordings, one file per item, unless `MYCELIUM_MEDIA_STORE` names a bucket ([Media bytes](#media-bytes)) |
 | `mycelium-ops.db` | Only on instances that predate its removal: tool-call telemetry that is no longer written or read, and not archived |
 | `mycelium.vec`, `mycelium-names.vec` | Vector indexes; rebuilt by re-embedding if missing |
 | `mycelium-vec.lock` | Lock that keeps `mycelium snapshot-indexes` from copying an index mid-write; not data |
@@ -549,10 +553,69 @@ Everything an instance knows lives in `/var/lib/mycelium`:
 The databases run in WAL mode, so copying a live `.db` file can produce a
 torn copy. Use one of the two methods below.
 
+### Media bytes
+
+Media bytes are kept outside the databases, each item's under
+`<media id>/<content hash>`. By default that is the `media/` directory of the
+data dir, and nothing needs configuring.
+
+To keep them in an S3-compatible bucket, set `MYCELIUM_MEDIA_STORE` and give
+the S3 client credentials the usual way (`AWS_ACCESS_KEY_ID` and
+`AWS_SECRET_ACCESS_KEY`, or the role of the machine on AWS). The published
+server image includes the client; a source install needs the `s3` extra
+(`uv sync --extra s3`).
+
+```bash
+# AWS S3
+MYCELIUM_MEDIA_STORE=s3://workspace-kb/media
+
+# Cloudflare R2
+MYCELIUM_MEDIA_STORE=s3://workspace-kb/media
+MYCELIUM_MEDIA_S3_ENDPOINT=https://<account id>.r2.cloudflarestorage.com
+MYCELIUM_MEDIA_S3_REGION=auto
+AWS_ACCESS_KEY_ID=<R2 access key id>
+AWS_SECRET_ACCESS_KEY=<R2 secret access key>
+```
+
+- **One prefix belongs to one instance.** A replacement or deletion removes
+  the bytes it supersedes, so two instances on one prefix remove each other's.
+- **The store is fixed per instance.** The first start records it in
+  `mycelium-media.db`, and a start, export, import or site export configured
+  for another store is refused. To move, `mycelium export`, then `import`
+  into an instance configured for the new store.
+- **A host on ephemeral disk must name a bucket.** With the default, bytes
+  are written to the disk that is lost at the next restart. The recorded
+  store catches a setting that goes missing later, not one that was never
+  set: check it in the host's own entrypoint.
+- **A bucket with versioning** keeps removed bytes as noncurrent versions
+  until its lifecycle rules expire them.
+- **Backing up by copying files:** stop the server first. Media replaced or
+  deleted during the copy leaves an item whose bytes the copy lacks. Use
+  `mycelium export` to back up a running instance.
+- **Bucket credentials** need to list the bucket as well as get, put and
+  delete its objects. Without the list permission, S3 answers "access
+  denied" instead of "not found" for a missing object, and reads fail.
+
+An instance upgraded from a build that kept the bytes in `mycelium-media.db`
+moves them to the byte store at its first start and deletes them from the
+database. Take a backup before upgrading:
+
+- **Going back to the previous build** means restoring that backup. The
+  previous build finds no bytes in an upgraded database, and an archive
+  written by this build restores there without media bytes.
+- **Start the upgraded instance once before exporting it.** Until then its
+  bytes are still in the database, and the export refuses.
+- **The database file keeps its size** until it is vacuumed.
+
+An export fails and asks to be run again when media is replaced or deleted
+while it runs. A forced import leaves the bytes of media the archive does not
+carry in the byte store, unused.
+
 ### Backups: `mycelium export`
 
-`mycelium export` writes one archive holding the databases above, the
-audit log and the vector indexes, less the exclusions listed below. Run it
+`mycelium export` writes one archive holding the databases above, the media
+bytes from the byte store, the audit log and the vector indexes, less the
+exclusions listed below. Run it
 as the service user; it is safe while the service runs. It reads each
 database as one consistent snapshot, one database after another, so a write
 that lands meanwhile can be in one database's part and missing from a
@@ -589,7 +652,9 @@ It also does not hold anything outside the data dir: back up
 `/etc/mycelium.env` (session secret, OIDC and GitHub App secrets), the
 GitHub App private key, and your nginx and systemd edits separately.
 
-To check a backup, restore it into a scratch directory. `import` prints the
+To check a backup, restore it into a scratch directory. Run the check
+without `MYCELIUM_MEDIA_STORE` set, so the restored media bytes land in the
+scratch directory and not in the instance's bucket. `import` prints the
 row counts recorded in the archive, not what it restored, so count a few
 tables in the restored copy and compare them with the counts `export`
 printed:

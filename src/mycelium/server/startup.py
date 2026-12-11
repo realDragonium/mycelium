@@ -160,10 +160,16 @@ def _init(data_dir: Path) -> None:
 
     drafts_store.configure(data_dir / "mycelium-drafts.db")
     drafts_store.migrate(_drafts_db())
-    from .. import media_store
+    from .. import media_bytes, media_store
 
     media_store.configure(data_dir / media_store.DB_NAME)
     media_store.migrate(media_store.connection())
+    media_blobs = media_bytes.configured(data_dir)
+    media_store.check_store(media_store.connection(), media_blobs, record=True)
+    media_store.use_blobs(media_blobs)
+    moved = media_store.move_legacy_bytes(media_store.connection(), media_blobs)
+    if moved:
+        logger.info("moved the bytes of %d media item(s) to the byte store", moved)
     ai_usage.install(data_dir / "mycelium-drafts.db")
     from .. import agent_tasks, draft_review_runs, draft_review_store
 

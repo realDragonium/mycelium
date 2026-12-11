@@ -35,6 +35,7 @@ from .. import (
     docs_store,
     documentation_profiles,
     media,
+    media_bytes,
     media_formats,
     media_store,
     prompt_store,
@@ -1747,6 +1748,12 @@ def export_data_dir(
         )
     prompt_store.configure(data_dir / _PROMPTS_DATABASE)
     media_store.configure(data_dir / media_store.DB_NAME)
+    try:
+        blobs = media_bytes.configured(data_dir)
+        media_store.check_store(media_store.connection(), blobs, record=False)
+    except (ValueError, media_store.StoreMismatch) as refused:
+        raise SiteRefused(str(refused)) from refused
+    media_store.use_blobs(blobs)
     audience = profile_audience(profile)
     with (
         closing(store.connect(data_dir / databases.SUBSTRATE)) as substrate,

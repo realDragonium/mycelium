@@ -3,6 +3,7 @@ what a page holds, and what its audience keeps out."""
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import re
@@ -21,6 +22,7 @@ from mycelium import (
     auth,
     docs_store,
     drafts_store,
+    media_bytes,
     media_store,
     prompt_store,
     store,
@@ -162,6 +164,7 @@ def media_db() -> Iterator[sqlite3.Connection]:
     conn = media_store.connect(":memory:")
     media_store.migrate(conn)
     media_store.use_connection(conn)
+    media_store.use_blobs(media_bytes.MemoryBlobs())
     yield conn
     media_store.reset()
     conn.close()
@@ -169,13 +172,15 @@ def media_db() -> Iterator[sqlite3.Connection]:
 
 def _image(conn: sqlite3.Connection, media_id: str) -> None:
     at = "2026-08-01T00:00:00.000Z"
+    data = media_samples.png()
+    key = media_bytes.BlobKey(media_id, hashlib.sha256(data).hexdigest())
     conn.execute(
         "INSERT INTO media_items (id, content_type, byte_size, sha256, "
         "content_updated_at, origin, created_at, updated_at) "
-        "VALUES (?, 'image/png', 1, 'x', ?, 'uploaded', ?, ?)",
-        (media_id, at, at, at),
+        "VALUES (?, 'image/png', ?, ?, ?, 'uploaded', ?, ?)",
+        (media_id, len(data), key.sha256, at, at, at),
     )
-    media_store.blobs.put(conn, media_id, media_samples.png())
+    media_store.blobs().put(key, data)
     conn.commit()
 
 

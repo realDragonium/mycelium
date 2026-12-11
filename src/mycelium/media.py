@@ -19,11 +19,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 import secrets
 import sqlite3
+import threading
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
@@ -32,13 +34,17 @@ from pydantic import BaseModel, ConfigDict, Field
 from . import (
     audiences,
     drafts_store,
+    media_bytes,
     media_formats,
     media_store,
     product_settings,
     store,
     timestamps,
 )
+from .media_bytes import BlobKey
 from .media_store import Origin, TargetKind
+
+logger = logging.getLogger(__name__)
 
 #: How a document places media: `![alt](media:med_…)`. The server resolves the
 #: reference wherever the document leaves it.
@@ -243,14 +249,35 @@ def counts() -> Counts:
     )
 
 
-def content(media_id: str) -> tuple[sqlite3.Row, bytes]:
-    """The item and its bytes."""
-    conn = _conn()
-    row = media_store.get(conn, media_id)
-    data = media_store.blobs.get(conn, media_id) if row is not None else None
-    if row is None or data is None:
+def find(media_id: str) -> sqlite3.Row:
+    """The item, or `LookupError`."""
+    row = media_store.get(_conn(), media_id)
+    if row is None:
         raise LookupError(media_id)
-    return row, data
+    return row
+
+
+def open_content(
+    row: sqlite3.Row, start: int = 0, length: int | None = None
+) -> Iterator[bytes]:
+    """The item's bytes from `start`, in chunks. Raises `LookupError` when
+    the byte store does not hold them."""
+    try:
+        key = media_store.key(row)
+    except ValueError:
+        raise LookupError(row["id"]) from None
+    chunks = media_store.blobs().open(key, start, length)
+    if chunks is None:
+        raise LookupError(row["id"])
+    return chunks
+
+
+def stored_bytes(row: sqlite3.Row) -> bytes | None:
+    try:
+        key = media_store.key(row)
+    except ValueError:
+        return None
+    return media_bytes.read(media_store.blobs(), key)
 
 
 # --- writing ------------------------------------------------------------------
@@ -273,6 +300,20 @@ def max_bytes() -> int:
     return max(config.image_max_bytes, config.video_max_bytes)
 
 
+#: Held while an item's content is created, replaced or deleted, across the
+#: write to the byte store, the row's commit and the removal of superseded
+#: bytes. Replacing A with B while another request replaces B with A could
+#: otherwise remove bytes a committed row names.
+_content_lock = threading.Lock()
+
+
+def _remove_bytes(key: BlobKey) -> None:
+    try:
+        media_store.blobs().remove(key)
+    except Exception:
+        logger.exception("could not remove the bytes of media %s", key.media_id)
+
+
 def create(
     data: bytes,
     details: Details,
@@ -280,69 +321,107 @@ def create(
     origin: Origin,
     actor: str | None,
     attach: Sequence[tuple[TargetKind, str]] = (),
+    claim: Callable[[sqlite3.Connection], None] | None = None,
 ) -> MediaView:
+    """`claim` runs inside the transaction that writes the item and may
+    refuse it by raising."""
     cleaned = _clean(data)
     for kind, target in attach:
         _require_target(kind, target)
     media_id = "med_" + uuid.uuid4().hex[:12]
+    key = BlobKey(media_id, hashlib.sha256(cleaned.data).hexdigest())
     now = timestamps.now()
     conn = _conn()
-    with store.transaction(conn):
-        conn.execute(
-            "INSERT INTO media_items (id, content_type, byte_size, sha256, "
-            "content_updated_at, alt_text, caption, origin, source_url, "
-            "product_version, captured_at, created_at, created_by, updated_at, "
-            "updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                media_id,
-                cleaned.content_type,
-                len(cleaned.data),
-                hashlib.sha256(cleaned.data).hexdigest(),
-                now,
-                details.alt_text,
-                details.caption,
-                origin,
-                details.source_url,
-                details.product_version or None,
-                details.captured_at,
-                now,
-                actor,
-                now,
-                actor,
-            ),
-        )
-        media_store.blobs.put(conn, media_id, cleaned.data)
-        for kind, target in attach:
-            _attach(conn, media_id, kind, target, actor, now)
+    with _content_lock:
+        media_store.blobs().put(key, cleaned.data)
+        try:
+            with store.transaction(conn):
+                if claim is not None:
+                    claim(conn)
+                conn.execute(
+                    "INSERT INTO media_items (id, content_type, byte_size, sha256, "
+                    "content_updated_at, alt_text, caption, origin, source_url, "
+                    "product_version, captured_at, created_at, created_by, "
+                    "updated_at, updated_by) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        media_id,
+                        cleaned.content_type,
+                        len(cleaned.data),
+                        key.sha256,
+                        now,
+                        details.alt_text,
+                        details.caption,
+                        origin,
+                        details.source_url,
+                        details.product_version or None,
+                        details.captured_at,
+                        now,
+                        actor,
+                        now,
+                        actor,
+                    ),
+                )
+                for kind, target in attach:
+                    _attach(conn, media_id, kind, target, actor, now)
+        except BaseException:
+            _remove_bytes(key)
+            raise
     return get(media_id)
 
 
-def replace_content(media_id: str, data: bytes, *, actor: str | None) -> MediaView:
+def replace_content(
+    media_id: str,
+    data: bytes,
+    *,
+    actor: str | None,
+    claim: Callable[[sqlite3.Connection], None] | None = None,
+) -> MediaView:
     """New bytes for the same item. Documents that place it become out of
     date, and a label decided before the change is flagged for confirming."""
     cleaned = _clean(data)
     conn = _conn()
     now = timestamps.now()
-    with store.transaction(conn):
+    with _content_lock:
         row = _require(media_id)
-        conn.execute(
-            "UPDATE media_items SET content_type = ?, byte_size = ?, sha256 = ?, "
-            "content_version = content_version + 1, content_updated_at = ?, "
-            "content_changed_at = CASE WHEN audiences IS NULL THEN NULL ELSE ? END, "
-            "updated_at = ?, updated_by = ? WHERE id = ?",
-            (
-                cleaned.content_type,
-                len(cleaned.data),
-                hashlib.sha256(cleaned.data).hexdigest(),
-                now,
-                now,
-                now,
-                actor,
-                row["id"],
-            ),
-        )
-        media_store.blobs.put(conn, media_id, cleaned.data)
+        old = _key_or_none(row)
+        new = BlobKey(media_id, hashlib.sha256(cleaned.data).hexdigest())
+        media_store.blobs().put(new, cleaned.data)
+        try:
+            with store.transaction(conn):
+                if claim is not None:
+                    claim(conn)
+                conn.execute(
+                    "UPDATE media_items SET content_type = ?, byte_size = ?, "
+                    "sha256 = ?, content_version = content_version + 1, "
+                    "content_updated_at = ?, content_changed_at = "
+                    "CASE WHEN audiences IS NULL THEN NULL ELSE ? END, "
+                    "updated_at = ?, updated_by = ? WHERE id = ?",
+                    (
+                        cleaned.content_type,
+                        len(cleaned.data),
+                        new.sha256,
+                        now,
+                        now,
+                        now,
+                        actor,
+                        media_id,
+                    ),
+                )
+        except BaseException:
+            if new != old:
+                _remove_bytes(new)
+            raise
+        if old is not None and old != new:
+            _remove_bytes(old)
     return get(media_id)
+
+
+def _key_or_none(row: sqlite3.Row) -> BlobKey | None:
+    try:
+        return media_store.key(row)
+    except ValueError:
+        return None
 
 
 def update(media_id: str, details: Details, *, actor: str | None) -> MediaView:
@@ -451,9 +530,12 @@ def detach(media_id: str, kind: TargetKind, target_id: str) -> MediaView:
 
 def delete(media_id: str) -> None:
     conn = _conn()
-    with store.transaction(conn):
-        _require(media_id)
-        conn.execute("DELETE FROM media_items WHERE id = ?", (media_id,))
+    with _content_lock:
+        with store.transaction(conn):
+            key = _key_or_none(_require(media_id))
+            conn.execute("DELETE FROM media_items WHERE id = ?", (media_id,))
+        if key is not None:
+            _remove_bytes(key)
 
 
 def target_merged(kind: TargetKind, from_id: str, into_id: str) -> None:
@@ -549,27 +631,35 @@ def complete_upload(token: str, data: bytes) -> MediaView:
     """Turn posted bytes into the item. The link stays usable until bytes it
     accepts arrive, so a refused file can be fixed and posted again."""
     conn = _conn()
-    with store.transaction(conn):
-        row = conn.execute(
-            "SELECT * FROM media_uploads WHERE token_hash = ? AND expires_at >= ?",
-            (_token_hash(token), timestamps.now()),
-        ).fetchone()
-        if row is None:
-            raise LookupError("This upload link is unknown, used or expired.")
-        intent = _UploadIntent.model_validate_json(row["metadata_json"])
-        if intent.replaces is not None:
-            created = replace_content(intent.replaces, data, actor=row["created_by"])
-        else:
-            created = create(
-                data,
-                Details(**intent.model_dump(exclude={"replaces"})),
-                origin="agent",
-                actor=row["created_by"],
-            )
-        conn.execute(
-            "DELETE FROM media_uploads WHERE token_hash = ?", (row["token_hash"],)
+    token_hash = _token_hash(token)
+    unknown = "This upload link is unknown, used or expired."
+    row = conn.execute(
+        "SELECT * FROM media_uploads WHERE token_hash = ? AND expires_at >= ?",
+        (token_hash, timestamps.now()),
+    ).fetchone()
+    if row is None:
+        raise LookupError(unknown)
+    intent = _UploadIntent.model_validate_json(row["metadata_json"])
+
+    def use_link(writing: sqlite3.Connection) -> None:
+        used = writing.execute(
+            "DELETE FROM media_uploads WHERE token_hash = ? AND expires_at >= ?",
+            (token_hash, timestamps.now()),
         )
-    return created
+        if used.rowcount == 0:
+            raise LookupError(unknown)
+
+    if intent.replaces is not None:
+        return replace_content(
+            intent.replaces, data, actor=row["created_by"], claim=use_link
+        )
+    return create(
+        data,
+        Details(**intent.model_dump(exclude={"replaces"})),
+        origin="agent",
+        actor=row["created_by"],
+        claim=use_link,
+    )
 
 
 # --- documentation ------------------------------------------------------------------
@@ -646,14 +736,13 @@ def published_files(
             f"The document places media that no longer exists: {', '.join(missing)}. "
             "Revise it before publishing."
         )
-    hidden = [
-        item
-        for item in wanted
-        if audience is not None
-        and not store.audience_labels.grants(
-            media_store.label(rows[item]), audiences.sees_of(audience[0]), audience[1]
+
+    def visible(row: sqlite3.Row) -> bool:
+        return audience is None or store.audience_labels.grants(
+            media_store.label(row), audiences.sees_of(audience[0]), audience[1]
         )
-    ]
+
+    hidden = [item for item in wanted if not visible(rows[item])]
     if hidden:
         raise ValueError(
             "The document places media its audience may not see: "
@@ -661,11 +750,18 @@ def published_files(
             "document before publishing."
         )
     files: list[tuple[sqlite3.Row, bytes]] = []
-    for item in wanted:
-        data = media_store.blobs.get(conn, item)
+    for media_id in wanted:
+        row = rows[media_id]
+        data = stored_bytes(row)
         if data is None:
-            raise ValueError(f"The bytes of media {item} are missing.")
-        files.append((rows[item], data))
+            # Replaced since the rows were read, which removed those bytes.
+            # Its label may have changed with it.
+            current = media_store.get(conn, media_id)
+            if current is not None and visible(current):
+                row, data = current, stored_bytes(current)
+        if data is None:
+            raise ValueError(f"The bytes of media {media_id} are missing.")
+        files.append((row, data))
     return files
 
 

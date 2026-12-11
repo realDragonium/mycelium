@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
+import os
 import sqlite3
 import struct
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -21,6 +26,8 @@ from mycelium import (
     server,
     store,
 )
+from mycelium.http.media import UNSATISFIABLE, byte_range
+from mycelium.media_bytes import BlobKey
 from mycelium.server import runtime
 
 # --- formats ----------------------------------------------------------------
@@ -95,8 +102,8 @@ def test_anything_else_is_refused(data):
 # --- through the running app, auth on ------------------------------------------
 
 
-@pytest.fixture
-def client(tmp_path, monkeypatch):
+@contextmanager
+def _app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
     monkeypatch.setenv("MYCELIUM_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("MYCELIUM_AUTH", "on")
     monkeypatch.setenv("MYCELIUM_SESSION_SECRET", "test-secret")
@@ -110,6 +117,12 @@ def client(tmp_path, monkeypatch):
     from mycelium.http import create_app
 
     with TestClient(create_app()) as test_client:
+        yield test_client
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    with _app(tmp_path, monkeypatch) as test_client:
         yield test_client
 
 
@@ -372,3 +385,180 @@ def test_a_curator_agent_replaces_and_an_admin_deletes_media(client):
     assert edit(admin, action="delete").json() == {"deleted": True}
     listed = client.post("/list-media", headers=writer, json={"show": "all"})
     assert listed.json() == []
+
+
+# --- ranges --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("header", "expected"),
+    [
+        (None, None),
+        ("bytes=0-99", (0, 100)),
+        ("bytes=500-", (500, 500)),
+        ("bytes=-200", (800, 200)),
+        ("bytes=-5000", (0, 1000)),
+        ("bytes=900-5000", (900, 100)),
+        ("bytes=1000-", UNSATISFIABLE),
+        ("bytes=-0", UNSATISFIABLE),
+        ("bytes=0-9,20-29", None),
+        ("bytes=9-0", None),
+        ("items=0-9", None),
+        ("bytes=a-b", None),
+        ("bytes=", None),
+        (f"bytes={'9' * 5000}-", UNSATISFIABLE),
+        (f"bytes=0-{'9' * 5000}", (0, 1000)),
+    ],
+)
+def test_a_range_header_names_at_most_one_part_of_the_content(header, expected):
+    assert byte_range(header, 1000) == expected
+
+
+def test_a_recording_is_served_in_the_range_asked_for(client):
+    admin = _bearer("admin")
+    statement = _statement(client, admin, "A workspace export downloads as CSV.")
+    item = _upload(client, admin, statement, media_samples.png())
+    url, whole = str(item["url"]), media_samples.png()
+
+    def get(**headers: str) -> Response:
+        return client.get(url, headers={**admin, **headers})
+
+    part = get(Range="bytes=10-19")
+    assert part.status_code == 206
+    assert part.content == whole[10:20]
+    assert part.headers["content-range"] == f"bytes 10-19/{len(whole)}"
+    assert part.headers["accept-ranges"] == "bytes"
+    assert part.headers["x-content-type-options"] == "nosniff"
+
+    past = get(Range=f"bytes={len(whole)}-")
+    assert past.status_code == 416
+    assert past.headers["content-range"] == f"bytes */{len(whole)}"
+
+    assert get(Range="bytes=0-1,4-5").content == whole
+    stale = get(**{"Range": "bytes=10-19", "If-Range": '"an-older-version"'})
+    assert (stale.status_code, stale.content) == (200, whole)
+
+
+def test_content_replaced_while_it_is_being_read_is_still_served(client, monkeypatch):
+    admin = _bearer("admin")
+    statement = _statement(client, admin, "A workspace export downloads as CSV.")
+    item = _upload(client, admin, statement, media_samples.png())
+    newer = media_samples.png(colour=1)
+    find, replaced = media.find, False
+
+    def find_then_replace(media_id: str) -> sqlite3.Row:
+        nonlocal replaced
+        row = find(media_id)
+        if not replaced:
+            replaced = True
+            media.replace_content(media_id, newer, actor="admin")
+        return row
+
+    monkeypatch.setattr(media, "find", find_then_replace)
+
+    served = client.get(str(item["url"]), headers=admin)
+
+    assert (served.status_code, served.content) == (200, newer)
+
+
+# --- the byte store --------------------------------------------------------------
+
+
+def _held(item_id: object) -> list[str]:
+    folder = Path(os.environ["MYCELIUM_DATA_DIR"]) / "media" / str(item_id)
+    return sorted(path.name for path in folder.iterdir()) if folder.exists() else []
+
+
+def test_replacing_and_deleting_remove_the_bytes_they_supersede(client):
+    admin = _bearer("admin")
+    statement = _statement(client, admin, "A workspace export downloads as CSV.")
+    item = _upload(client, admin, statement, media_samples.png())
+    first = hashlib.sha256(media_samples.png()).hexdigest()
+    second = hashlib.sha256(media_samples.png(colour=9)).hexdigest()
+    assert _held(item["id"]) == [first]
+
+    r = client.put(
+        f"/api/media/{item['id']}/content",
+        headers=admin,
+        content=media_samples.png(colour=9),
+    )
+
+    assert r.status_code == 200, r.text
+    assert _held(item["id"]) == [second]
+    assert client.get(str(item["url"]), headers=admin).content == media_samples.png(
+        colour=9
+    )
+
+    assert client.delete(f"/api/media/{item['id']}", headers=admin).status_code == 200
+    assert _held(item["id"]) == []
+
+
+def test_an_item_that_is_refused_leaves_no_bytes_behind(client):
+    def refuse(conn: sqlite3.Connection) -> None:
+        raise LookupError("refused")
+
+    with pytest.raises(LookupError):
+        media.create(
+            media_samples.png(),
+            media.Details(alt_text="The export dialog"),
+            origin="agent",
+            actor=None,
+            claim=refuse,
+        )
+
+    assert media.library() == []
+    assert not list(Path(os.environ["MYCELIUM_DATA_DIR"]).glob("media/*/*"))
+
+
+def test_a_refused_replacement_keeps_the_content_there_was(client):
+    item = media.create(
+        media_samples.png(),
+        media.Details(alt_text="The export dialog"),
+        origin="agent",
+        actor=None,
+    )
+
+    def refuse(conn: sqlite3.Connection) -> None:
+        raise LookupError("refused")
+
+    with pytest.raises(LookupError):
+        media.replace_content(
+            item.id, media_samples.png(colour=9), actor=None, claim=refuse
+        )
+
+    assert _held(item.id) == [hashlib.sha256(media_samples.png()).hexdigest()]
+    assert media.get(item.id).content_version == 1
+
+
+def test_media_an_earlier_build_stored_is_served_after_the_upgrade(
+    tmp_path, monkeypatch
+):
+    data = media_samples.png()
+    key = BlobKey("med_000000000001", hashlib.sha256(data).hexdigest())
+    at = "2026-08-01T00:00:00.000Z"
+    with closing(media_store.connect(tmp_path / media_store.DB_NAME)) as conn:
+        media_store.migrate(conn)
+        conn.execute(
+            "INSERT INTO media_items (id, content_type, byte_size, sha256, "
+            "content_updated_at, alt_text, origin, created_at, updated_at) "
+            "VALUES (?, 'image/png', ?, ?, ?, 'The export dialog', 'uploaded', ?, ?)",
+            (key.media_id, len(data), key.sha256, at, at, at),
+        )
+        media_samples.legacy_bytes_table(conn, {key.media_id: data})
+
+    with _app(tmp_path, monkeypatch) as test_client:
+        r = test_client.get(media.content_url(key.media_id), headers=_bearer("reader"))
+
+        assert (r.status_code, r.content) == (200, data)
+        assert _held(key.media_id) == [key.sha256]
+
+
+def test_an_instance_does_not_start_on_another_byte_store(tmp_path, monkeypatch):
+    from mycelium import media_bytes
+
+    with closing(media_store.connect(tmp_path / media_store.DB_NAME)) as conn:
+        media_store.migrate(conn)
+        media_store.check_store(conn, media_bytes.MemoryBlobs(), record=True)
+
+    with pytest.raises(media_store.StoreMismatch):
+        server.init(tmp_path)
