@@ -137,7 +137,7 @@ agents are decommissioned.
 
 ## Changing someone's role
 
-In the members table on **Settings → Users & invites**, the **Role**
+In the members table on **Settings → Members & invites**, the **Role**
 column is a dropdown. Change it; the update is immediate.
 
 Safety: Mycelium refuses to demote the **last active admin** — there
@@ -177,7 +177,7 @@ remove someone for good.
 
 ## Managing your own tokens
 
-Every authenticated user has **Settings → MCP tokens** — list, create,
+Every authenticated user has **Settings → Account & tokens** — list, create,
 revoke. You can mint tokens with **any scope ≤ your own role**:
 
 - An admin can mint tokens of any role.
@@ -265,9 +265,9 @@ new service account, whichever you prefer). Hand that to the skill.
 The substrate is now write-protected against this client even though
 the underlying identity has write access.
 
-**"A laptop with a token was lost."** → Settings → MCP tokens →
+**"A laptop with a token was lost."** → Settings → Account & tokens →
 **Revoke** that one token. Everything else the user has stays valid.
 
 **"A team member is leaving."** → Suspend them on
-**Settings → Users & invites**. All their tokens die immediately. Keep
+**Settings → Members & invites**. All their tokens die immediately. Keep
 the user row so the attribution stays meaningful in the substrate.

@@ -54,21 +54,6 @@ The system SHALL review a grounded agent document against the template and the a
 - **WHEN** review is `server` and the reviewer passes an agent's grounded document
 - **THEN** the submission returns `accepted` and the run reports `document_written`
 
-### Requirement: Reviewer independence
-The system MUST never offer a `document_review` task to the principal that submitted the document it reviews, a `draft_review` task to the principal that created the draft, nor a `plan_review` task to the agent that made the plan it reviews. A claim that withheld such tasks SHALL say so in its `note`, and a submission by the draft's creator SHALL be refused naming the reason and the task returned to the queue.
-
-#### Scenario: Another agent reviews
-- **WHEN** documentation review is set to `agent` and writer A's document passes the emit gate
-- **THEN** A's submission returns `in_review`, A is not offered the review, and writer B's passing review saves the document
-
-#### Scenario: A drafter claims its own draft's review
-- **WHEN** the only waiting `draft_review` task is for a draft writer A created and A claims `draft_review`
-- **THEN** A gets no task and a `note` saying the waiting task is its own draft
-
-#### Scenario: The planner claims its plan's review
-- **WHEN** agent A made a plan and the only waiting `plan_review` task reviews it
-- **THEN** A gets no task and a `note` saying the waiting task is a plan it made, and agent B is given it
-
 ### Requirement: Failed reviews return to the writer once
 The system SHALL return the writing task to the queue with a failed review's findings once; a second failed review records the run as nothing written with the refused draft.
 
@@ -202,28 +187,17 @@ The system SHALL brief a `plan_review` task with the profile's audience, templat
 - **THEN** the item stays dismissed and no run starts for it
 
 ### Requirement: Grant review batches
-The system SHALL make `audience_review` batches when an agent claims, from the waiting external grants then, one labeller's grants per batch at the labelling batch size, and SHALL not put a grant in an open batch into another.
+The system SHALL make `audience_review` batches when an agent claims, from the waiting external grants then, at the labelling batch size, and SHALL not put a grant in an open batch into another.
 
 #### Scenario: Grant review batch at claim time
 - **WHEN** audience labelling is set to External agent, AI grant review is on and an agent claims `audience_review` work
-- **THEN** a batch of waiting grants from one labeller is queued and leased to that agent
-
-### Requirement: Grant reviewer independence
-The system MUST never offer an `audience_review` task to the agent that labelled its grants or kept grants, or, for edited curator labels, to the curator who set the label, SHALL say so in the claim's `note` when it withheld one, and SHALL skip any item the submitting agent labelled.
-
-#### Scenario: A labeller claims the review of its grants
-- **WHEN** the only waiting grants were labelled by agent A and A claims `audience_review`
-- **THEN** A gets no task and a `note` saying the waiting task holds grants it labelled
-
-#### Scenario: Curator claims the review of their label
-- **WHEN** the only edited curator label was set by agent A and A claims `audience_review`
-- **THEN** A gets no task
+- **THEN** a batch of waiting grants is queued and leased to that agent
 
 ### Requirement: Label review batches
-The system SHALL make `audience_review` batches of one subject each (waiting grants, edited curator labels or kept grants) at the labelling batch size, from one labeller's or curator's items, carrying the subject in the task state, and SHALL take a decision per statement (`statement_id`, `decision` `confirm` or `reject`, `reason`) for label and kept-grant batches. Task state saved before subjects existed SHALL read as a waiting-grant batch.
+The system SHALL make `audience_review` batches of one subject each (waiting grants, edited curator labels or kept grants) at the labelling batch size, carrying the subject in the task state, and SHALL take a decision per statement (`statement_id`, `decision` `confirm` or `reject`, `reason`) for label and kept-grant batches. Task state saved before subjects existed SHALL read as a waiting-grant batch.
 
 #### Scenario: Edited curator label batch
-- **WHEN** `ai_label_decisions` is on, labelling is External agent and another agent claims `audience_review`
+- **WHEN** `ai_label_decisions` is on, labelling is External agent and an agent claims `audience_review`
 - **THEN** the task names the edited curator labels it holds and takes one decision per statement
 
 ### Requirement: Agent plans over several calls
@@ -250,3 +224,51 @@ The system SHALL count each lease that runs out and each `release_agent_task` to
 #### Scenario: Give-back keeps its reason
 - **WHEN** an agent gives a task back with a reason and the task is within its limit
 - **THEN** the next claimant receives the task with that `release_reason` and `releases` 1
+
+### Requirement: Review tasks are open to the maker's account
+The system SHALL offer a `document_review`, `plan_review`, `draft_review` or `audience_review` task to any real writer or admin, including the principal that submitted the document, made the plan, created the draft, or labelled the grants or set the curator label under review, and SHALL act on that principal's submission as on any other reviewer's. A claim SHALL carry no `note`.
+
+#### Scenario: The writer's account reviews its document
+- **WHEN** documentation review is set to `agent`, writer A's submission returned `in_review` and A claims `document_review`
+- **THEN** A is given the review, and A's passing review saves the document
+
+#### Scenario: The planner's account reviews its plan
+- **WHEN** agent A made a plan for a profile whose plan review is `ai`, and A claims `plan_review` and decides every item
+- **THEN** the approved items start their runs and each decision names A as the reviewer
+
+#### Scenario: The creator's account reviews its draft
+- **WHEN** draft review runs on an external agent in `review-and-apply` with the application gate on, writer A submitted a draft, and A claims its `draft_review` and approves it
+- **THEN** the draft is approved and applied with A as the reviewer
+
+#### Scenario: The labeller's account reviews its grants
+- **WHEN** agent A labelled the waiting external grants and A claims `audience_review` and decides each
+- **THEN** each confirmation and rejection is recorded with A as the one who decided
+
+### Requirement: Agent documents carry flows and concept links
+The system SHALL list `preview_flow` among a `documentation` task's `read_tools`, served through `read_for_agent_task` inside the task's audience, and SHALL accept `flows` in a `documentation` submission, drawing, checking and storing them and resolving the body's concept links as for a server run. A refusal SHALL name every problem with the flows at once.
+
+#### Scenario: An agent places a flow
+- **WHEN** an agent previews a flow with `read_for_agent_task`, submits it in `flows` and places it in the body
+- **THEN** the submission is accepted and the saved document holds the drawn flow
+
+### Requirement: Agent results name unmatched links and reviews show flows
+The `message` of an accepted or `in_review` documentation result SHALL name concept links that matched no concept. A `document_review` task's brief SHALL show what each placed flow draws.
+
+#### Scenario: An unmatched link
+- **WHEN** an agent's accepted document holds `[[Ledgr]]`, which matches no concept
+- **THEN** the result's `message` names `[[Ledgr]]` as reading as plain text
+
+#### Scenario: Reviewing an agent's flow
+- **WHEN** an agent claims the `document_review` task of a document that places a flow
+- **THEN** the brief's input lists that flow's steps as text
+
+### Requirement: A returned submission comes back with the document
+The system SHALL, when a `documentation` submission is refused or its review sends the document back, add to the task's brief the title and body last submitted, the flows submitted with their drawings where they could be drawn, the statement ids it cited, and the findings, with the instruction to revise that text instead of starting over. The brief of a task that revises a saved document SHALL hold the document's current text, flows and cited statement ids.
+
+#### Scenario: Sent back by review
+- **WHEN** an agent's document with one flow is refused by its review and an agent claims the task again
+- **THEN** the brief holds the submitted body, the flow's definition and steps, the cited statement ids and the review's findings
+
+#### Scenario: Refused at submission
+- **WHEN** a submission is refused for a flow that is never placed and the agent reads the task again
+- **THEN** the brief holds the body it submitted and the refusal as a finding
