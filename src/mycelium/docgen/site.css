@@ -616,7 +616,7 @@ figure.image-wanted {
   text-transform: uppercase;
 }
 figure.image-wanted figcaption { font-size: 0.92rem; }
-img { max-width: 100%; height: auto; border-radius: var(--radius); border: 1px solid var(--line); }
+img, video { max-width: 100%; height: auto; border-radius: var(--radius); border: 1px solid var(--line); }
 
 /* ---- footer of a page ---- */
 

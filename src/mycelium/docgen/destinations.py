@@ -40,7 +40,8 @@ class DestinationConfig:
 
 @dataclass(frozen=True)
 class MediaFile:
-    """An image the document places as `media:<id>`, to publish beside it."""
+    """An image or recording the document places as `media:<id>`, to publish
+    beside it."""
 
     id: str
     version: int

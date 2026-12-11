@@ -651,6 +651,7 @@ def _render(
     links: Mapping[str, LinkTarget] | None,
     flows: Mapping[str, StoredFlow] | None,
     media_urls: Mapping[str, str] | None,
+    recordings: Collection[str],
     concept_names: Collection[str] | None,
 ) -> tuple[str, str]:
     """The lead and the sections of a body as HTML."""
@@ -703,6 +704,11 @@ def _render(
         )
         if url is None:
             return alt
+        if found.group(1) in recordings:
+            return (
+                f'<video src="{escapeHtml(url)}" aria-label="{alt}" controls '
+                'preload="metadata"></video>'
+            )
         return f'<img src="{escapeHtml(url)}" alt="{alt}" loading="lazy">'
 
     def concept_link(
@@ -774,6 +780,7 @@ def render_markdown(
     links: Mapping[str, LinkTarget] | None = None,
     flows: Mapping[str, StoredFlow] | None = None,
     media_urls: Mapping[str, str] | None = None,
+    recordings: Collection[str] = (),
     concept_names: Collection[str] | None = None,
 ) -> str:
     """Safe HTML for a document body. The only images are media references;
@@ -788,7 +795,8 @@ def render_markdown(
 
     Without `media_urls` an image is served by Mycelium under the reader's own
     audience check. With it, an image's address is looked up by media id, and
-    one that is absent becomes its alt text.
+    one that is absent becomes its alt text. The media ids in `recordings`
+    are rendered as a video player instead of an image.
 
     A condition in a flow starts lower case after its "when" unless it starts
     with an acronym or a concept name: one of `concept_names`, or without
@@ -798,6 +806,7 @@ def render_markdown(
         links=links,
         flows=flows,
         media_urls=media_urls,
+        recordings=recordings,
         concept_names=concept_names,
     )
     return lead + sections
@@ -809,6 +818,7 @@ def render_frame(
     links: Mapping[str, LinkTarget] | None = None,
     flows: Mapping[str, StoredFlow] | None = None,
     media_urls: Mapping[str, str] | None = None,
+    recordings: Collection[str] = (),
     concept_names: Collection[str] | None = None,
 ) -> tuple[str, str]:
     """`render_markdown` in two parts: the lead and the sections, so a page can
@@ -818,5 +828,6 @@ def render_frame(
         links=links,
         flows=flows,
         media_urls=media_urls,
+        recordings=recordings,
         concept_names=concept_names,
     )

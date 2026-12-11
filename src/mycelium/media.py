@@ -765,6 +765,22 @@ def published_files(
     return files
 
 
+def is_recording(content_type: str) -> bool:
+    return content_type.startswith("video/")
+
+
+def recordings(body: str) -> set[str]:
+    """The media a document body places that are recordings."""
+    wanted = referenced(body)
+    if not wanted:
+        return set()
+    return {
+        str(row["id"])
+        for row in media_store.get_many(_conn(), wanted)
+        if is_recording(str(row["content_type"]))
+    }
+
+
 def referenced(body: str) -> list[str]:
     """Media ids a document body places, in order of first appearance."""
     return list(dict.fromkeys(REFERENCE.findall(body)))

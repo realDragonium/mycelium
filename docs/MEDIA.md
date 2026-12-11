@@ -152,10 +152,14 @@ alt text that does not say what the image shows or an image that does not fit
 its text, and exposure for alt text or a caption that reveals what the
 audience must not get.
 
-The document view renders a `media:` image from Mycelium's content route; any
-other image in a document is shown as its alt text. Publishing to GitHub commits each image beside the
+A recording is placed the same way as an image.
+
+The document view renders a `media:` image from Mycelium's content route, and
+a recording as a video player with controls, labelled by its alt text; any
+other image in a document is shown as its alt text. Publishing to GitHub commits each image or recording beside the
 Markdown as `<file stem>-media/<id>-v<version>.<ext>` and links it by that
-relative path. Publishing
+relative path: an image as an image, a recording as a plain link, because an
+image link to a video shows as broken wherever the Markdown is rendered. Publishing
 refuses a document placing media that was deleted or that its audience may no
 longer see.
 

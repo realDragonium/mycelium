@@ -170,15 +170,17 @@ def media_db() -> Iterator[sqlite3.Connection]:
     conn.close()
 
 
-def _image(conn: sqlite3.Connection, media_id: str) -> None:
+def _image(
+    conn: sqlite3.Connection, media_id: str, content_type: str = "image/png"
+) -> None:
     at = "2026-08-01T00:00:00.000Z"
     data = media_samples.png()
     key = media_bytes.BlobKey(media_id, hashlib.sha256(data).hexdigest())
     conn.execute(
         "INSERT INTO media_items (id, content_type, byte_size, sha256, "
         "content_updated_at, origin, created_at, updated_at) "
-        "VALUES (?, 'image/png', ?, ?, ?, 'uploaded', ?, ?)",
-        (media_id, len(data), key.sha256, at, at, at),
+        "VALUES (?, ?, ?, ?, ?, 'uploaded', ?, ?)",
+        (media_id, content_type, len(data), key.sha256, at, at, at),
     )
     media_store.blobs().put(key, data)
     conn.commit()
@@ -647,6 +649,26 @@ def test_placed_media_is_copied_and_referenced_beside_the_pages(
     ).read_bytes() == media_samples.png()
     assert (
         '<img src="../media/med_000000000001.png" alt="The dialog" loading="lazy">'
+        in (tmp_path / "site" / PAGE / "dialog.html").read_text()
+    )
+
+
+def test_a_placed_recording_is_a_player_on_its_page(
+    db,  # noqa: F811
+    docs,
+    media_db,
+    tmp_path,
+):
+    corpus = _corpus(db)
+    _image(media_db, "med_000000000001", "video/mp4")
+    _document(docs, corpus, "Dialog", "![Exporting](media:med_000000000001)\n")
+
+    written = _export(db, docs, tmp_path / "site")
+
+    assert "media/med_000000000001.mp4" in written.files
+    assert (
+        '<video src="../media/med_000000000001.mp4" aria-label="Exporting" '
+        'controls preload="metadata"></video>'
         in (tmp_path / "site" / PAGE / "dialog.html").read_text()
     )
 

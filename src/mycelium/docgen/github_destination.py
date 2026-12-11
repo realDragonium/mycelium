@@ -2,7 +2,8 @@
 
 Images a document places as `media:<id>` are committed beside the Markdown, in
 `<file stem>-media/<id>-v<version>.<ext>`, and the body links them by that
-relative path. The version is in the name, so a replaced image changes the
+relative path. A recording is linked as a plain link: an image link to a
+video shows as broken wherever the Markdown is rendered. The version is in the name, so a replaced image changes the
 body and therefore its blob. Reading the file back turns those links into
 `media:` references again, so a revision starts from the text it wrote.
 """
@@ -54,6 +55,8 @@ JsonValue: TypeAlias = (
 JsonObject: TypeAlias = dict[str, JsonValue]
 JsonList: TypeAlias = list[JsonValue]
 _MEDIA_LINK_RE = re.compile(r"\]\(media:(med_[0-9a-f]{12})\)")
+_IMAGE_LINK_RE = re.compile(r"!(\[[^\]\n]*\]\(([^)\n]+)\))")
+_RECORDINGS = frozenset({"mp4", "webm"})
 
 
 class _Response(BaseModel):
@@ -260,6 +263,15 @@ def _with_media_files(
             f"]({names[match.group(1)]})" if match.group(1) in names else match.group(0)
         ),
         document.body,
+    )
+    recordings = {
+        names[item.id] for item in document.media if item.extension in _RECORDINGS
+    }
+    body = _IMAGE_LINK_RE.sub(
+        lambda match: (
+            match.group(1) if match.group(2) in recordings else match.group(0)
+        ),
+        body,
     )
     folder = PurePosixPath(path).parent
     files = [(str(folder / names[item.id]), item) for item in document.media]

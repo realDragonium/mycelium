@@ -147,7 +147,8 @@ attached to the statements or concept it returned, already cleared for this \
 document's audience, each with an id, alt text and caption. You cannot see \
 them; the alt text says what they show. Place one where it shows a screen or \
 step the text describes, as `![alt text](media:med_...)` on its own line; the \
-server turns the reference into the image. Alt text says what the image shows \
+server turns the reference into the image, or into a player for a recording. \
+Alt text says what it shows \
 for a reader who cannot see it. A template may mark an image slot as \
 `{Image: what it should show}`: fill it with an offered item that shows that, \
 or leave the slot out. Never describe a screenshot you were not offered, and \
@@ -230,7 +231,8 @@ The reader never sees the knowledge base behind the document. Fail EXPOSURE, \
 or CONFORMANCE when there is no exposure check, for text that talks about it: \
 "substrate", statements, statement or entity ids, tool names, or what the \
 knowledge base holds, where the reader needs only the product.
-Images appear in the body as `![alt text](media:med_...)`, and PLACED MEDIA \
+Images and recordings appear in the body as `![alt text](media:med_...)`, and \
+PLACED MEDIA \
 says what each shows; you cannot see the pixels. Fail CONFORMANCE for an image \
 whose alt text does not say what it shows, or one that, by its alt text and \
 caption, does not show what the surrounding text describes. Fail EXPOSURE for \

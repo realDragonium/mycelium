@@ -324,6 +324,35 @@ def test_blob_id_uses_utf8_byte_length():
     assert delivery.content_revision == expected_sha
 
 
+def test_a_placed_recording_is_linked_instead_of_embedded():
+    from mycelium.docgen import github_destination
+
+    document = replace(
+        _document(),
+        body=(
+            "![The SSO page](media:med_000000000001)\n\n"
+            "![Turning SSO on](media:med_000000000002)\n"
+        ),
+        media=(
+            destinations.MediaFile("med_000000000001", 2, "png", b"image"),
+            destinations.MediaFile("med_000000000002", 1, "mp4", b"video"),
+        ),
+    )
+
+    committed, files = github_destination._with_media_files(
+        document, "docs/configuring-sso.md"
+    )
+
+    assert committed.body == (
+        "![The SSO page](configuring-sso-media/med_000000000001-v2.png)\n\n"
+        "[Turning SSO on](configuring-sso-media/med_000000000002-v1.mp4)\n"
+    )
+    assert [path for path, _item in files] == [
+        "docs/configuring-sso-media/med_000000000001-v2.png",
+        "docs/configuring-sso-media/med_000000000002-v1.mp4",
+    ]
+
+
 def test_placed_images_are_committed_beside_the_document():
     image = b"\x89PNG fake bytes"
     image_sha = hashlib.sha1(
