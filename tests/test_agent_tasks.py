@@ -837,6 +837,48 @@ def test_an_agent_ingests_text_through_the_loops_floor(client):  # noqa: F811
     assert stranger.status_code != 200
 
 
+def test_an_agent_is_told_when_the_draft_registry_fails(client, monkeypatch):  # noqa: F811
+    import json
+
+    from mycelium import server
+
+    admin = _bearer("admin")
+    _corpus(client, admin)
+    _select_agent(client, admin, "ingest")
+    agent = _bearer("writer")
+    _call(client, agent, "ingest", text="A workspace export can be scheduled.")
+    [task] = _call(client, agent, "claim_agent_task", kind="ingest")["tasks"]
+    payload = {"kind": "capability", "text": "a workspace export can be scheduled"}
+    emit = {
+        "ops": [
+            {
+                "op": "upsert_statement",
+                "payload_json": json.dumps(payload),
+                "rationale": "new",
+                "targets_existing": [],
+            }
+        ],
+        "ledger": [_row("a workspace export can be scheduled", "new", ["stm_x"])],
+        "flagged": [],
+        "skipped_duplicates": [],
+    }
+    monkeypatch.delitem(server._ORIG_SIGNATURES, "upsert_statement")
+
+    def submit() -> dict:
+        return _call(
+            client, agent, "submit_agent_task", task_id=task["id"], result=emit
+        )
+
+    while (last := submit())["status"] == "refused":
+        pass
+
+    followed = _call(client, agent, "get_agent_task", task_id=task["id"])
+    assert followed["status"] == "failed"
+    assert "registry could not be read" in json.dumps(last)
+    assert "registry could not be read" in json.dumps(followed)
+    assert "upsert_statement" not in json.dumps(followed)
+
+
 def test_an_agent_connect_pass_records_what_it_looked_at(client):  # noqa: F811
     from mycelium.server import runtime
 

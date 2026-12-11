@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import json
 import shutil
 import sqlite3
 import threading
 import zlib
+from collections.abc import Iterator
 from pathlib import Path
 
 import numpy as np
@@ -12,8 +15,10 @@ import pytest
 
 from mycelium import embed, phrasing, server, store
 from mycelium.server import indexes, runtime
+from thread_helpers import Worker
 
 _DATABASES = ("mycelium.db", "mycelium-history.db")
+_TIMEOUT = 5
 
 
 def _embed(text: str) -> list[float]:
@@ -61,6 +66,15 @@ def _assert_index_matches_database() -> None:
         np.testing.assert_allclose(
             stored, expected / np.linalg.norm(expected), atol=1e-5
         )
+
+
+def _index_files_lock_is_held(data_dir: Path) -> bool:
+    with open(data_dir / indexes._FILES_LOCK, "a") as probe:
+        try:
+            fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        return False
 
 
 def _restore(snapshot: Path, databases: Path, target: Path) -> None:
@@ -119,25 +133,40 @@ def test_snapshot_waits_for_an_index_write_in_flight(
     text = "an invoice export is queued"
     written = threading.Event()
     release = threading.Event()
+    snapshot_at_lock = threading.Event()
+    lock_held_when_snapshot_asked: list[bool] = []
+    take_lock = indexes._flock
 
     def write() -> None:
         with indexes._persisted_index_write(statements=True):
             server.upsert_statement(kind="event", text=text, links=[])
             written.set()
-            release.wait()
+            assert release.wait(_TIMEOUT)
 
-    writer = threading.Thread(target=write)
-    writer.start()
-    written.wait()
-    snapshotter = threading.Thread(
-        target=indexes.snapshot_indexes, args=(data_dir, tmp_path / "snapshot")
+    @contextlib.contextmanager
+    def observed_lock(directory: Path) -> Iterator[None]:
+        lock_held_when_snapshot_asked.append(_index_files_lock_is_held(directory))
+        snapshot_at_lock.set()
+        with take_lock(directory):
+            yield
+
+    writer = Worker(write)
+    snapshotter = Worker(
+        lambda: indexes.snapshot_indexes(data_dir, tmp_path / "snapshot")
     )
-    snapshotter.start()
-    snapshotter.join(timeout=0.2)
-    assert snapshotter.is_alive()
-    release.set()
-    writer.join()
-    snapshotter.join()
+    writer.start()
+    try:
+        assert written.wait(_TIMEOUT)
+        with monkeypatch.context() as patch:
+            patch.setattr(indexes, "_flock", observed_lock)
+            snapshotter.start()
+            assert snapshot_at_lock.wait(_TIMEOUT)
+        assert lock_held_when_snapshot_asked == [True]
+    finally:
+        release.set()
+        writer.finish(_TIMEOUT)
+        if snapshotter.ident is not None:
+            snapshotter.finish(_TIMEOUT)
     _copy_databases(data_dir, tmp_path / "databases")
     monkeypatch.setattr(embed, "embed", _unexpected_embed)
 
