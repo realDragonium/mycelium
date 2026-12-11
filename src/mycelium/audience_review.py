@@ -672,12 +672,11 @@ def _fail(
     reason: str,
     retries: int,
 ) -> int:
-    """Count a failure for every item; returns how many stopped."""
+    """Count one failure for every distinct item; returns how many stopped."""
     now = datetime.now(UTC)
     stopped = 0
     with store.transaction(conn):
-        for item in items:
-            item_id, inputs = _stop(subject, item)
+        for item_id, inputs in dict.fromkeys(_stop(subject, item) for item in items):
             stopped += automation_stops.fail(
                 conn,
                 "audience_review",
