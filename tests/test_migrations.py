@@ -201,3 +201,20 @@ def test_every_command_on_an_instance_below_the_floor_prints_the_refusal(
     )
     assert {path.name: path.read_bytes() for path in data_dir.glob("*.db")} == before
     assert sorted(path.name for path in tmp_path.iterdir()) == ["data"]
+
+
+def test_layout_admits_the_database_it_reads_not_its_neighbour(tmp_path):
+    from mycelium import entity_layout
+
+    for name, version in (
+        ("mycelium.db", migrations.CURRENT_VERSION),
+        ("renamed.db", migrations.FLOOR_VERSION - 1),
+    ):
+        with closing(store.connect(tmp_path / name)) as conn:
+            store.migrate(conn)
+            conn.execute(f"PRAGMA user_version = {version}")
+
+    with pytest.raises(migrations.BelowUpgradeFloor):
+        entity_layout.main(["--db", str(tmp_path / "renamed.db")])
+
+    assert not (tmp_path / "entity-positions.json").exists()

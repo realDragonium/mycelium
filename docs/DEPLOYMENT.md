@@ -712,9 +712,9 @@ with that build, and import the new archive with the current build.
 An archive must come from an instance that reached ready on v0.8.4 or newer.
 The manifest records the build that exported, not the database it read, so
 an archive v0.8.4 exported from an instance that never finished starting on
-it says 32 and can still hold data in an older shape. Import builds the
-restored knowledge beside the target first and refuses, again before the
-target is touched, when a record does not fit this build's schema. That
+it says 32 and can still hold data in an older shape. Import loads the
+archive's knowledge into a scratch database first and refuses, again before
+the target is touched, when a record does not fit this build's schema. That
 catches some older shapes, not all of them: one whose records still fit is
 imported as it is. If in doubt, start the source instance once on v0.8.4
 until it is ready, then export again.
