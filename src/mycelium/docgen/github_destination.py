@@ -208,27 +208,6 @@ def coordinates(destination: DestinationConfig) -> dict[str, str]:
     }
 
 
-def validate_config_secrets(
-    destination: DestinationConfig, credentials: list[str]
-) -> None:
-    config = GitHubConfig.parse(destination)
-    public_values = (
-        destination.name,
-        destination.path_template,
-        config.host,
-        config.owner,
-        config.repo,
-        config.token_env or config.connection or "",
-        config.base_branch,
-    )
-    if any(
-        credential and credential in value
-        for credential in credentials
-        for value in public_values
-    ):
-        raise DestinationError("destination configuration contains a credential")
-
-
 def deliver(
     destination: DestinationConfig,
     document: DeliveryDocument,

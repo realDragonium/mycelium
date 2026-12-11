@@ -16,7 +16,7 @@ import pytest
 
 from mycelium import doc_runs, docs_store
 from mycelium.docgen import publication
-from product_settings_helpers import import_product_environment
+from product_settings_helpers import set_destination
 from settings_helpers import assume_configured_models
 
 
@@ -397,25 +397,14 @@ class FakeGitHub:
 def github(monkeypatch: pytest.MonkeyPatch) -> FakeGitHub:
     from mycelium.docgen import github_destination
 
-    monkeypatch.setenv(
-        "MYCELIUM_DOC_DESTINATIONS",
-        json.dumps(
-            {
-                "docs": {
-                    "type": "github",
-                    "path_template": "docs/{slug}.md",
-                    "config": {
-                        "owner": "acme",
-                        "repo": "handbook",
-                        "base_branch": "main",
-                        "token_env": "DOCS_TOKEN",
-                    },
-                }
-            }
-        ),
-    )
     monkeypatch.setenv("DOCS_TOKEN", "test-only-credential")
-    import_product_environment()
+    set_destination(
+        "docs",
+        owner="acme",
+        repo="handbook",
+        base_branch="main",
+        token_env="DOCS_TOKEN",
+    )
     fake = FakeGitHub()
     monkeypatch.setattr(
         github_destination,

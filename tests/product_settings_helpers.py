@@ -3,7 +3,7 @@
 import tempfile
 from pathlib import Path
 
-from mycelium import product_settings, prompt_store
+from mycelium import github_credentials, product_settings, prompt_store
 
 _directories: list[tempfile.TemporaryDirectory] = []
 
@@ -27,8 +27,33 @@ def set_product(body: product_settings.Body) -> None:
     )
 
 
-def import_product_environment() -> None:
+def set_destination(
+    name: str,
+    *,
+    owner: str,
+    repo: str,
+    base_branch: str,
+    token_env: str,
+    path_template: str = "docs/{slug}.md",
+) -> None:
+    """Save one GitHub documentation destination whose credential is the
+    token in the environment variable `token_env`."""
     conn = connection()
-    for default in product_settings.DEFAULTS:
-        body = product_settings._legacy(default, conn)
-        set_product(body)
+    conn.execute(
+        "INSERT OR REPLACE INTO github_credential_bindings VALUES (?, ?)",
+        (name, github_credentials.Binding(token_env=token_env).model_dump_json()),
+    )
+    set_product(
+        product_settings.DocumentationSettings(
+            destinations=(
+                product_settings.DestinationSettings(
+                    name=name,
+                    path_template=path_template,
+                    owner=owner,
+                    repo=repo,
+                    base_branch=base_branch,
+                    binding=name,
+                ),
+            )
+        )
+    )

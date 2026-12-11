@@ -2,7 +2,7 @@
 
 A destination is a reviewable place a generated document can be submitted to.
 Administrators configure repositories, branches, and path templates in saved
-settings. Explicit environment mappings are accepted by the legacy import parser.
+settings.
 
 The generic configuration carries destination-specific settings without
 interpreting them. Each implementation validates and uses its own settings.
@@ -26,7 +26,6 @@ class DestinationError(RuntimeError):
 
 
 _ALLOWED_FIELDS = frozenset({"slug", "guideline_set", "document_type"})
-_CONFIG_FIELDS = frozenset({"type", "path_template", "config"})
 
 
 @dataclass(frozen=True)
@@ -79,82 +78,11 @@ class Delivery:
         }
 
 
-def load_destinations(
-    env: Mapping[str, str] | None = None,
-) -> dict[str, DestinationConfig]:
-    if env is None:
-        from .. import product_settings
+def load_destinations() -> dict[str, DestinationConfig]:
+    from .. import product_settings
 
-        settings = product_settings.get(product_settings.DocumentationSettings)
-        return {item.name: item.destination() for item in settings.destinations}
-    e = env
-    raw = e.get("MYCELIUM_DOC_DESTINATIONS")
-    if not raw:
-        return {}
-
-    try:
-        parsed = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise DestinationError(
-            f"MYCELIUM_DOC_DESTINATIONS is not valid JSON: {exc.msg}"
-        ) from None
-    if not isinstance(parsed, dict):
-        raise DestinationError(
-            "MYCELIUM_DOC_DESTINATIONS must be a JSON object keyed by destination name"
-        )
-
-    from . import github_destination  # local import: it imports this module
-
-    secrets = _configured_credentials(parsed, e)
-    configured: dict[str, DestinationConfig] = {}
-    for raw_name, entry in parsed.items():
-        name = str(raw_name)
-        try:
-            config = _load_destination(name, entry)
-            github_destination.validate_config_secrets(config, secrets)
-        except DestinationError as exc:
-            raise DestinationError(_scrub(str(exc), secrets)) from None
-        configured[name] = config
-    return configured
-
-
-def _configured_credentials(
-    parsed: dict[object, object], env: Mapping[str, str]
-) -> list[str]:
-    credentials: list[str] = []
-    for entry in parsed.values():
-        if not isinstance(entry, dict):
-            continue
-        settings = entry.get("config")
-        if not isinstance(settings, dict):
-            continue
-        token_env = settings.get("token_env")
-        if isinstance(token_env, str) and token_env in env:
-            credentials.append(env[token_env])
-    return credentials
-
-
-def _load_destination(name: str, entry: object) -> DestinationConfig:
-    if not isinstance(entry, dict):
-        raise DestinationError(f"destination {name!r} must be a JSON object")
-    if set(entry) - _CONFIG_FIELDS:
-        raise DestinationError(f"destination {name!r} contains an unknown field")
-
-    destination_type = _optional_config_string(name, entry, "type", "github")
-    path_template = _required_string(name, entry, "path_template")
-    if "config" not in entry:
-        raise DestinationError(
-            f"destination {name!r} is missing required field 'config'"
-        )
-    _validate_path_template(name, path_template)
-    config = DestinationConfig(
-        name=name,
-        type=destination_type,
-        path_template=path_template,
-        settings=entry["config"],
-    )
-    _validate_github(config)
-    return config
+    settings = product_settings.get(product_settings.DocumentationSettings)
+    return {item.name: item.destination() for item in settings.destinations}
 
 
 def render_path(config: DestinationConfig, document: DeliveryDocument) -> str:
@@ -259,15 +187,6 @@ def _required_string(name: str, entry: dict[str, object], field: str) -> str:
         raise DestinationError(
             f"destination {name!r} is missing required field {field!r}"
         )
-    return value
-
-
-def _optional_config_string(
-    name: str, entry: dict[str, object], field: str, default: str
-) -> str:
-    value = entry.get(field, default)
-    if not isinstance(value, str) or not value.strip():
-        raise DestinationError(f"destination {name!r} has an invalid {field!r} value")
     return value
 
 
