@@ -1,27 +1,9 @@
-"""Tests for the async recompute worker's core (`mention_worker.drain`) and
-the one-shot backfill script. Both are pure store-level (no embedder), so
-they run without the server."""
+"""Tests for the async recompute worker's core (`mention_worker.drain`). It is
+pure store-level (no embedder), so it runs without the server."""
 
 from __future__ import annotations
 
-import importlib.util
-import sys
-from pathlib import Path
-
 from mycelium import mention_worker, store
-
-_SCRIPT = (
-    Path(__file__).resolve().parents[1] / "scripts" / "backfill_derived_mentions.py"
-)
-
-
-def _load_backfill_script():
-    """Load the one-shot backfill script by file path (scripts/ isn't a
-    package on sys.path)."""
-    spec = importlib.util.spec_from_file_location("backfill_derived_mentions", _SCRIPT)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
 
 
 def _fresh(tmp_path):
@@ -149,28 +131,3 @@ def test_a_failing_row_is_passed_over_and_stops_at_its_limit(tmp_path, monkeypat
     assert mention_worker.drain(conn) == 1
     assert store.count_open_recompute(conn) == 0
     assert automation_stops.stops(conn) == []
-
-
-# ─── backfill script ─────────────────────────────────────────────────────────
-
-
-def test_backfill_rebuilds_from_scratch(tmp_path, monkeypatch):
-    conn = _fresh(tmp_path)
-    _e1, _e2, s1, _s2 = _setup_corpus(conn)
-    # Plant a stale/garbage mention the matcher would NOT produce.
-    bad = store.create_entity(conn, None)
-    bad_name = store.create_name(conn, "unrelated thing", bad)
-    conn.execute(
-        "INSERT INTO statement_mentions (statement_id, name_id) VALUES (?, ?)",
-        (s1, bad_name),
-    )
-    conn.commit()
-    conn.close()
-
-    monkeypatch.setattr(sys, "argv", ["backfill", "--data-dir", str(tmp_path)])
-    bf = _load_backfill_script()
-    bf.main()
-
-    conn2 = store.connect(tmp_path / "mycelium.db")
-    # The garbage mention is gone; the real derived one remains.
-    assert [r["name"] for r in store.get_mentions(conn2, s1)] == ["dashboard"]
