@@ -686,58 +686,6 @@ def test_upsert_document_refuses_an_intent_that_names_the_wrong_document(tmp_pat
     assert len(docs_store.list_documents(conn)) == document_count
 
 
-def test_migrate_adds_review_to_an_existing_table_and_is_idempotent(tmp_path):
-    """Upgrading a database preserves old pages and marks their review as
-    unrecorded, while repeated startup migrations leave the schema usable."""
-    conn = docs_store.connect(tmp_path / "mycelium-drafts.db")
-    conn.execute(
-        """
-        CREATE TABLE generated_documents (
-            id            TEXT PRIMARY KEY,
-            slug          TEXT NOT NULL UNIQUE,
-            title         TEXT NOT NULL,
-            guideline_set TEXT,
-            document_type TEXT,
-            body          TEXT NOT NULL,
-            statement_ids TEXT NOT NULL DEFAULT '[]',
-            created_at    TEXT NOT NULL,
-            updated_at    TEXT NOT NULL,
-            last_run_id   TEXT
-        )
-        """
-    )
-    conn.execute(
-        "INSERT INTO generated_documents "
-        "(id, slug, title, body, statement_ids, created_at, updated_at) "
-        "VALUES ('gdc_old', 'old-page', 'Old page', 'Old body', '[]', "
-        "'2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')"
-    )
-    conn.commit()
-
-    docs_store.migrate(conn)
-    docs_store.migrate(conn)
-
-    columns = {
-        row["name"] for row in conn.execute("PRAGMA table_info(generated_documents)")
-    }
-    rows = docs_store.list_documents(conn)
-    assert "review" in columns
-    assert {
-        "delivery_destination",
-        "delivery_path",
-        "delivery_reference",
-        "delivery_content_revision",
-    } <= columns
-    assert len(rows) == 1
-    assert rows[0]["id"] == "gdc_old"
-    document = docs_store.serialize_document(rows[0])
-    assert document["review"] == {}
-    assert document["delivery_destination"] is None
-    assert document["delivery_path"] is None
-    assert document["delivery_reference"] is None
-    assert document["delivery_content_revision"] is None
-
-
 def test_record_delivery_updates_only_the_delivery_columns(tmp_path):
     conn = _conn(tmp_path)
     document_id = docs_store.upsert_document(
@@ -999,86 +947,6 @@ def test_upsert_document_still_updates_the_same_page_in_place(tmp_path):
     assert docs_store.get_document(conn, first)["body"] == "Second"
 
 
-def test_migrating_a_pre_rekey_database_keeps_its_pages_and_applies_the_new_key(
-    tmp_path,
-):
-    """The table this changes already exists in deployed databases, holding
-    rows under a UNIQUE(slug) it no longer has.
-
-    This is that table verbatim as the previous release created it, including
-    a page whose set and type were never resolved — the case a NULL-tolerant
-    unique key would quietly fail to constrain.
-    """
-    conn = docs_store.connect(tmp_path / "mycelium-drafts.db")
-    conn.executescript(
-        """
-        CREATE TABLE generated_documents (
-            id            TEXT PRIMARY KEY,
-            slug          TEXT NOT NULL UNIQUE,
-            title         TEXT NOT NULL,
-            guideline_set TEXT,
-            document_type TEXT,
-            body          TEXT NOT NULL,
-            statement_ids TEXT NOT NULL DEFAULT '[]',
-            review        TEXT NOT NULL DEFAULT '{}',
-            created_at    TEXT NOT NULL,
-            updated_at    TEXT NOT NULL,
-            last_run_id   TEXT
-        );
-        CREATE INDEX generated_documents_updated
-            ON generated_documents (updated_at);
-        INSERT INTO generated_documents
-            (id, slug, title, guideline_set, document_type, body, statement_ids,
-             review, created_at, updated_at, last_run_id)
-        VALUES
-            ('gdc_sso', 'configuring-sso', 'Configuring SSO', 'kb-authoring',
-             'how-to', '# SSO', '["stm_1"]', '{"passed": true}',
-             '2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z', 'drn_old'),
-            ('gdc_overview', 'overview', 'Overview', NULL, NULL,
-             'Legacy overview', '["stm_9"]', '{}',
-             '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', NULL);
-        """
-    )
-    conn.commit()
-
-    docs_store.migrate(conn)
-    docs_store.migrate(conn)
-
-    rows = {row["id"]: row for row in docs_store.list_documents(conn)}
-    assert set(rows) == {"gdc_sso", "gdc_overview"}
-    assert rows["gdc_sso"]["body"] == "# SSO"
-    assert rows["gdc_sso"]["created_at"] == "2026-01-01T00:00:00Z"
-    assert rows["gdc_sso"]["last_run_id"] == "drn_old"
-    assert docs_store.serialize_document(rows["gdc_sso"])["statement_ids"] == ["stm_1"]
-    assert rows["gdc_overview"]["body"] == "Legacy overview"
-
-    # The old page is still reachable and still updated in place by its own key.
-    assert (
-        docs_store.upsert_document(
-            conn,
-            slug="configuring-sso",
-            title="Configuring SSO",
-            body="# SSO\n\nRewritten",
-            guideline_set="kb-authoring",
-            document_type="how-to",
-            updates="gdc_sso",
-            replacing=docs_store.body_digest(rows["gdc_sso"]["body"]),
-        )
-        == "gdc_sso"
-    )
-    # And the slug alone no longer collapses two pages onto it.
-    other = docs_store.upsert_document(
-        conn,
-        slug="configuring-sso",
-        title="Configuring SSO",
-        body="The tutorial",
-        guideline_set="kb-authoring",
-        document_type="tutorial",
-    )
-    assert other != "gdc_sso"
-    assert len(docs_store.list_documents(conn)) == 3
-
-
 def test_upsert_document_rejects_blank_slug_and_title(tmp_path):
     conn = _conn(tmp_path)
 
@@ -1109,50 +977,6 @@ def test_serialize_document_summary_omits_body_and_last_run_id(tmp_path):
     assert summary["chars"] == 4
     assert summary["statement_ids"] == ["stm_1"]
     assert summary["review"] == {"passed": True, "attempts": 1}
-
-
-def test_migrating_an_already_rekeyed_database_is_a_no_op(tmp_path):
-    """The origin-sensitive detection must not rebuild the replacement table
-    on every startup merely because its explicit identity index is unique."""
-    conn = _conn(tmp_path)
-    document_id = docs_store.upsert_document(
-        conn, slug="topic", title="Topic", body="Body"
-    )
-    before_row = dict(docs_store.get_document(conn, document_id))
-    before_schema = list(
-        conn.execute(
-            "SELECT type, name, sql FROM sqlite_master "
-            "WHERE tbl_name = 'generated_documents' ORDER BY type, name"
-        )
-    )
-
-    docs_store.migrate(conn)
-    docs_store.migrate(conn)
-
-    assert dict(docs_store.get_document(conn, document_id)) == before_row
-    assert (
-        list(
-            conn.execute(
-                "SELECT type, name, sql FROM sqlite_master "
-                "WHERE tbl_name = 'generated_documents' ORDER BY type, name"
-            )
-        )
-        == before_schema
-    )
-
-    identity_indexes = []
-    for index in conn.execute("PRAGMA index_list(generated_documents)"):
-        columns = [
-            row["name"] for row in conn.execute(f"PRAGMA index_info({index['name']})")
-        ]
-        if index["unique"] and columns == [
-            "guideline_set",
-            "document_type",
-            "slug",
-        ]:
-            identity_indexes.append((index["name"], index["origin"]))
-
-    assert identity_indexes == [("generated_documents_identity", "c")]
 
 
 def test_documentation_tools_are_registered_with_reader_role():

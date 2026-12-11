@@ -38,7 +38,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 import sqlite3
 import uuid as _uuid
 from collections.abc import Mapping, Sequence
@@ -63,7 +62,29 @@ CREATE TABLE IF NOT EXISTS documentation_runs (
     draft_body    TEXT,
     matched_document_id TEXT,
     provider      TEXT,
-    model         TEXT
+    model         TEXT,
+    reasoning_effort TEXT,
+    target_document_id TEXT,
+    target_revision INTEGER,
+    result_revision INTEGER,
+    profile_revisions TEXT NOT NULL DEFAULT '{}',
+    profile_snapshot TEXT NOT NULL DEFAULT '{}',
+    review_notes  TEXT,
+    anchor_entity_id TEXT,
+    -- Unused. Archives exported since v0.8.4 carry it, and a restore refuses
+    -- a column the table lacks.
+    revision_base TEXT CHECK (revision_base IN ('internal', 'destination')),
+    draft_concept_links TEXT,
+    draft_flows   TEXT,
+    summary       TEXT,
+    retry_of      TEXT,
+    attempt       INTEGER NOT NULL DEFAULT 0,
+    recovery      TEXT CHECK (recovery IN ('none', 'retried', 'gave_up')),
+    recovery_note TEXT,
+    delivery      TEXT CHECK (delivery IN ('none', 'publishing', 'published', 'failed')),
+    delivery_error TEXT,
+    delivery_attempts INTEGER NOT NULL DEFAULT 0,
+    restarts      INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS documentation_runs_created ON documentation_runs (created_at);
 CREATE INDEX IF NOT EXISTS documentation_runs_active ON documentation_runs (started_at) WHERE finished_at IS NULL;
@@ -87,11 +108,54 @@ CREATE TABLE IF NOT EXISTS generated_documents (
     revision_source_content_revision TEXT,
     created_at    TEXT NOT NULL,
     updated_at    TEXT NOT NULL,
-    last_run_id   TEXT
+    last_run_id   TEXT,
+    current_revision INTEGER NOT NULL DEFAULT 1,
+    published_revision INTEGER,
+    delivery_binding TEXT,
+    anchor_entity_id TEXT,
+    pull_request_number INTEGER,
+    pull_request_state TEXT CHECK (pull_request_state IN ('open', 'merged', 'closed')),
+    pull_request_refreshed_at TEXT
 );
 CREATE INDEX IF NOT EXISTS generated_documents_updated ON generated_documents (updated_at);
 CREATE UNIQUE INDEX IF NOT EXISTS generated_documents_identity
     ON generated_documents (guideline_set, document_type, slug);
+CREATE UNIQUE INDEX IF NOT EXISTS generated_documents_anchor
+    ON generated_documents (guideline_set, document_type, anchor_entity_id)
+    WHERE anchor_entity_id IS NOT NULL;
+"""
+
+DOCUMENT_REVISIONS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS generated_document_revisions (
+    document_id TEXT NOT NULL,
+    revision INTEGER NOT NULL CHECK (revision > 0),
+    parent_revision INTEGER,
+    slug TEXT NOT NULL,
+    title TEXT NOT NULL,
+    guideline_set TEXT NOT NULL,
+    document_type TEXT NOT NULL,
+    body TEXT NOT NULL,
+    statement_ids TEXT NOT NULL,
+    review TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    run_id TEXT,
+    cited_statements TEXT,
+    concept_links TEXT,
+    flows TEXT,
+    PRIMARY KEY (document_id, revision)
+);
+CREATE TABLE IF NOT EXISTS generated_document_deliveries (
+    document_id TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    destination TEXT NOT NULL,
+    binding TEXT,
+    target TEXT NOT NULL,
+    path TEXT NOT NULL,
+    reference TEXT NOT NULL,
+    content_revision TEXT NOT NULL,
+    created_at TEXT,
+    PRIMARY KEY (document_id, revision)
+);
 """
 
 OUTCOMES = ("document_written", "nothing_written", "failed")
@@ -116,104 +180,14 @@ def connect(db_path: Path | str) -> sqlite3.Connection:
 def migrate(conn: sqlite3.Connection) -> None:
     conn.executescript(DOCUMENTATION_RUNS_SCHEMA)
     conn.executescript(GENERATED_DOCUMENTS_SCHEMA)
-    _add_refused_draft_columns(conn)
-    _add_matched_document_column(conn)
-    _add_model_columns(conn)
-    _add_generated_document_review(conn)
-    _add_generated_document_delivery(conn)
-    _rekey_generated_documents(conn)
-    _add_document_revisions(conn)
-    _add_document_lifecycle(conn)
-    _add_cited_statements(conn)
-    _add_links_and_flows(conn)
-    _add_draft_links_and_flows(conn)
-    _add_run_summary(conn)
+    conn.executescript(DOCUMENT_REVISIONS_SCHEMA)
+    backfill_delivery_receipts(conn)
     doc_plans.migrate(conn)
     agent_tasks.migrate(conn)
     from . import document_maintenance  # local import: it builds on this module
 
     document_maintenance.migrate(conn)
-    _add_run_automation(conn)
-    _add_run_restarts(conn)
     conn.commit()
-
-
-def _add_run_restarts(conn: sqlite3.Connection) -> None:
-    """How many server starts found the run started and unfinished."""
-    columns = {
-        row["name"] for row in conn.execute("PRAGMA table_info(documentation_runs)")
-    }
-    if "restarts" not in columns:
-        conn.execute(
-            "ALTER TABLE documentation_runs "
-            "ADD COLUMN restarts INTEGER NOT NULL DEFAULT 0"
-        )
-
-
-def _add_run_automation(conn: sqlite3.Connection) -> None:
-    """What the maintenance sweep decided about a finished run: whether it
-    was retried (and which run it retries) and whether it was published.
-    Runs finished before this are marked decided, so turning on automatic
-    retry or delivery acts only on runs that finish afterwards; an automatic
-    revision still waiting for its publication keeps waiting."""
-    columns = {
-        row["name"] for row in conn.execute("PRAGMA table_info(documentation_runs)")
-    }
-    if "recovery" in columns:
-        return
-    for name, definition in (
-        ("retry_of", "TEXT"),
-        ("attempt", "INTEGER NOT NULL DEFAULT 0"),
-        ("recovery", "TEXT CHECK (recovery IN ('none', 'retried', 'gave_up'))"),
-        ("recovery_note", "TEXT"),
-        (
-            "delivery",
-            "TEXT CHECK (delivery IN ('none', 'publishing', 'published', 'failed'))",
-        ),
-        ("delivery_error", "TEXT"),
-        ("delivery_attempts", "INTEGER NOT NULL DEFAULT 0"),
-    ):
-        conn.execute(f"ALTER TABLE documentation_runs ADD COLUMN {name} {definition}")
-    conn.execute(
-        "UPDATE documentation_runs SET recovery = 'none', delivery = 'none' "
-        "WHERE finished_at IS NOT NULL AND id NOT IN (SELECT run_id FROM "
-        "document_maintenance WHERE run_id IS NOT NULL AND delivery IS NULL)"
-    )
-    conn.execute(
-        "UPDATE documentation_runs SET recovery = 'none' "
-        "WHERE finished_at IS NOT NULL AND recovery IS NULL"
-    )
-
-
-DOCUMENT_REVISIONS_SCHEMA = """
-CREATE TABLE IF NOT EXISTS generated_document_revisions (
-    document_id TEXT NOT NULL,
-    revision INTEGER NOT NULL CHECK (revision > 0),
-    parent_revision INTEGER,
-    slug TEXT NOT NULL,
-    title TEXT NOT NULL,
-    guideline_set TEXT NOT NULL,
-    document_type TEXT NOT NULL,
-    body TEXT NOT NULL,
-    statement_ids TEXT NOT NULL,
-    review TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    run_id TEXT,
-    PRIMARY KEY (document_id, revision)
-);
-CREATE TABLE IF NOT EXISTS generated_document_deliveries (
-    document_id TEXT NOT NULL,
-    revision INTEGER NOT NULL,
-    destination TEXT NOT NULL,
-    binding TEXT,
-    target TEXT NOT NULL,
-    path TEXT NOT NULL,
-    reference TEXT NOT NULL,
-    content_revision TEXT NOT NULL,
-    created_at TEXT,
-    PRIMARY KEY (document_id, revision)
-);
-"""
 
 
 class RevisionConflict(errors.Conflict):
@@ -221,161 +195,6 @@ class RevisionConflict(errors.Conflict):
 
 
 PULL_REQUEST_STATES = ("open", "merged", "closed")
-
-
-def _add_document_lifecycle(conn: sqlite3.Connection) -> None:
-    """Add anchor identity and pull request tracking; every column is nullable.
-
-    A document delivered before this reads its PR number back from the review
-    URL, which delivery validated as `.../pull/<number>`; its state stays
-    unknown until the next read refreshes it.
-    """
-    columns = {
-        row["name"] for row in conn.execute("PRAGMA table_info(generated_documents)")
-    }
-    backfill_numbers = "pull_request_number" not in columns
-    for name, definition in (
-        ("anchor_entity_id", "TEXT"),
-        ("pull_request_number", "INTEGER"),
-        (
-            "pull_request_state",
-            "TEXT CHECK (pull_request_state IN ('open', 'merged', 'closed'))",
-        ),
-        ("pull_request_refreshed_at", "TEXT"),
-    ):
-        if name not in columns:
-            conn.execute(
-                f"ALTER TABLE generated_documents ADD COLUMN {name} {definition}"
-            )
-    conn.execute(
-        "CREATE UNIQUE INDEX IF NOT EXISTS generated_documents_anchor "
-        "ON generated_documents (guideline_set, document_type, anchor_entity_id) "
-        "WHERE anchor_entity_id IS NOT NULL"
-    )
-    columns = {
-        row["name"] for row in conn.execute("PRAGMA table_info(documentation_runs)")
-    }
-    for name, definition in (
-        ("anchor_entity_id", "TEXT"),
-        ("revision_base", "TEXT CHECK (revision_base IN ('internal', 'destination'))"),
-    ):
-        if name not in columns:
-            conn.execute(
-                f"ALTER TABLE documentation_runs ADD COLUMN {name} {definition}"
-            )
-    if not backfill_numbers:
-        return
-    for row in conn.execute(
-        "SELECT id, delivery_reference FROM generated_documents "
-        "WHERE delivery_reference IS NOT NULL"
-    ).fetchall():
-        match = re.search(r"/pull/([0-9]+)\Z", str(row["delivery_reference"]))
-        if match:
-            conn.execute(
-                "UPDATE generated_documents SET pull_request_number = ? WHERE id = ?",
-                (int(match.group(1)), row["id"]),
-            )
-
-
-def _add_cited_statements(conn: sqlite3.Connection) -> None:
-    """Keep the text each revision's citations had when it was reviewed.
-
-    NULL for a revision saved before this: nothing recorded what its
-    statements said, so whether they changed since is unknown, not "no".
-    """
-    columns = {
-        row["name"]
-        for row in conn.execute("PRAGMA table_info(generated_document_revisions)")
-    }
-    if "cited_statements" not in columns:
-        conn.execute(
-            "ALTER TABLE generated_document_revisions ADD COLUMN cited_statements TEXT"
-        )
-
-
-def _add_links_and_flows(conn: sqlite3.Connection) -> None:
-    """Keep what each revision's body refers to beside it: the concept its
-    links matched and the flows it places, as drawn when it was submitted.
-
-    NULL for a revision saved before this, whose body has neither.
-    """
-    columns = {
-        row["name"]
-        for row in conn.execute("PRAGMA table_info(generated_document_revisions)")
-    }
-    for name in ("concept_links", "flows"):
-        if name not in columns:
-            conn.execute(
-                f"ALTER TABLE generated_document_revisions ADD COLUMN {name} TEXT"
-            )
-
-
-def _add_draft_links_and_flows(conn: sqlite3.Connection) -> None:
-    """Keep what a run's draft body refers to beside it, as a revision does:
-    what the writer of a refused draft submitted.
-
-    NULL for a run without a draft, and for a draft kept before this.
-    """
-    columns = {
-        row["name"] for row in conn.execute("PRAGMA table_info(documentation_runs)")
-    }
-    for name in ("draft_concept_links", "draft_flows"):
-        if name not in columns:
-            conn.execute(f"ALTER TABLE documentation_runs ADD COLUMN {name} TEXT")
-
-
-def _add_run_summary(conn: sqlite3.Connection) -> None:
-    """What each run spent and gathered. NULL for a run recorded before this,
-    and for one that never reached its first model turn."""
-    columns = {
-        row["name"] for row in conn.execute("PRAGMA table_info(documentation_runs)")
-    }
-    if "summary" not in columns:
-        conn.execute("ALTER TABLE documentation_runs ADD COLUMN summary TEXT")
-
-
-def _add_document_revisions(conn: sqlite3.Connection) -> None:
-    columns = {
-        row["name"] for row in conn.execute("PRAGMA table_info(generated_documents)")
-    }
-    for name, definition in (
-        ("current_revision", "INTEGER NOT NULL DEFAULT 1"),
-        ("published_revision", "INTEGER"),
-        ("delivery_binding", "TEXT"),
-    ):
-        if name not in columns:
-            conn.execute(
-                f"ALTER TABLE generated_documents ADD COLUMN {name} {definition}"
-            )
-    columns = {
-        row["name"] for row in conn.execute("PRAGMA table_info(documentation_runs)")
-    }
-    for name, definition in (
-        ("target_document_id", "TEXT"),
-        ("target_revision", "INTEGER"),
-        ("result_revision", "INTEGER"),
-        ("profile_revisions", "TEXT NOT NULL DEFAULT '{}'"),
-        ("profile_snapshot", "TEXT NOT NULL DEFAULT '{}'"),
-        ("review_notes", "TEXT"),
-    ):
-        if name not in columns:
-            conn.execute(
-                f"ALTER TABLE documentation_runs ADD COLUMN {name} {definition}"
-            )
-    conn.executescript(DOCUMENT_REVISIONS_SCHEMA)
-    conn.execute(
-        "INSERT OR IGNORE INTO generated_document_revisions "
-        "(document_id, revision, slug, title, guideline_set, document_type, body, "
-        "statement_ids, review, created_at, run_id) "
-        "SELECT id, current_revision, slug, title, guideline_set, document_type, body, "
-        "statement_ids, review, updated_at, last_run_id FROM generated_documents"
-    )
-    conn.execute(
-        "UPDATE documentation_runs SET result_revision = "
-        "(SELECT current_revision FROM generated_documents d WHERE d.id = documentation_runs.document_id AND d.last_run_id = documentation_runs.id) "
-        "WHERE result_revision IS NULL AND outcome = 'document_written'"
-    )
-    backfill_delivery_receipts(conn)
 
 
 def backfill_delivery_receipts(conn: sqlite3.Connection) -> None:
@@ -501,169 +320,6 @@ def _revision_metadata(row: sqlite3.Row) -> dict[str, object]:
         },
         "anchor_entity_id": row["anchor_entity_id"],
     }
-
-
-def _add_refused_draft_columns(conn: sqlite3.Connection) -> None:
-    """Add the refused-draft columns to a DB created before they existed.
-
-    The schema script only runs CREATE TABLE IF NOT EXISTS, so an existing
-    drafts DB keeps its old column set. Runs finished before the upgrade read
-    as having no draft, which is what they are: their text was discarded and
-    cannot be recovered.
-    """
-    columns = {
-        row["name"] for row in conn.execute("PRAGMA table_info(documentation_runs)")
-    }
-    for column in ("draft_title", "draft_body"):
-        if column not in columns:
-            conn.execute(f"ALTER TABLE documentation_runs ADD COLUMN {column} TEXT")
-
-
-def _add_matched_document_column(conn: sqlite3.Connection) -> None:
-    columns = {
-        row["name"] for row in conn.execute("PRAGMA table_info(documentation_runs)")
-    }
-    if "matched_document_id" not in columns:
-        conn.execute(
-            "ALTER TABLE documentation_runs ADD COLUMN matched_document_id TEXT"
-        )
-
-
-def _add_model_columns(conn: sqlite3.Connection) -> None:
-    columns = {
-        row["name"] for row in conn.execute("PRAGMA table_info(documentation_runs)")
-    }
-    for column in ("provider", "model", "reasoning_effort"):
-        if column not in columns:
-            conn.execute(f"ALTER TABLE documentation_runs ADD COLUMN {column} TEXT")
-
-
-def _add_generated_document_review(conn: sqlite3.Connection) -> None:
-    """Add `generated_documents.review` to a DB created before it existed.
-
-    The schema script only runs CREATE TABLE IF NOT EXISTS, so an existing
-    drafts DB keeps its old column set and every later document write would
-    fail despite the column appearing in the script.
-
-    Rows written before the upgrade read as `{}`: no review record was kept
-    for that page. This is deliberately not represented as a passing review.
-    """
-    columns = {
-        row["name"] for row in conn.execute("PRAGMA table_info(generated_documents)")
-    }
-    if "review" not in columns:
-        conn.execute(
-            "ALTER TABLE generated_documents "
-            "ADD COLUMN review TEXT NOT NULL DEFAULT '{}'"
-        )
-
-
-def _add_generated_document_delivery(conn: sqlite3.Connection) -> None:
-    """Add delivery fields to a DB created before delivery was available.
-
-    Rows written before the upgrade read as null in every field: the document
-    has no recorded destination. Each column is added independently so startup
-    remains idempotent after an interrupted schema migration.
-    """
-    columns = {
-        row["name"] for row in conn.execute("PRAGMA table_info(generated_documents)")
-    }
-    delivery_columns = (
-        "delivery_destination",
-        "delivery_target",
-        "delivery_path",
-        "delivery_reference",
-        "delivery_content_revision",
-        "revision_source_content_revision",
-    )
-    for column in delivery_columns:
-        if column not in columns:
-            conn.execute(f"ALTER TABLE generated_documents ADD COLUMN {column} TEXT")
-
-
-def _rekey_generated_documents(conn: sqlite3.Connection) -> None:
-    """Replace the old slug-only key with the document's full identity.
-
-    SQLite cannot remove the table-level UNIQUE constraint or make the two
-    identity columns non-null in place, so deployed tables need rebuilding.
-    The copy cannot encounter a duplicate under the new key: a triple is a
-    strictly finer identity than slug alone, and every legacy slug was unique.
-    """
-    slug_only_unique = False
-    for index in conn.execute("PRAGMA index_list(generated_documents)"):
-        if index["unique"] != 1 or index["origin"] != "u":
-            continue
-        index_name = '"' + index["name"].replace('"', '""') + '"'
-        columns = [
-            row["name"] for row in conn.execute(f"PRAGMA index_info({index_name})")
-        ]
-        if columns == ["slug"]:
-            slug_only_unique = True
-            break
-
-    # Matching only SQLite's table-constraint origin makes this idempotent:
-    # the replacement identity index is explicitly created and has origin 'c'.
-    if not slug_only_unique:
-        return
-
-    # sqlite3's legacy isolation level lets DDL autocommit unless a transaction
-    # is opened explicitly; losing the old table halfway through is not safe.
-    conn.execute("BEGIN IMMEDIATE")
-    try:
-        conn.execute(
-            """
-            CREATE TABLE generated_documents_rekeyed (
-                id            TEXT PRIMARY KEY,
-                slug          TEXT NOT NULL,
-                title         TEXT NOT NULL,
-                guideline_set TEXT NOT NULL DEFAULT '',
-                document_type TEXT NOT NULL DEFAULT '',
-                body          TEXT NOT NULL,
-                statement_ids TEXT NOT NULL DEFAULT '[]',
-                review        TEXT NOT NULL DEFAULT '{}',
-                delivery_destination TEXT,
-                delivery_target TEXT,
-                delivery_path        TEXT,
-                delivery_reference   TEXT,
-                delivery_content_revision TEXT,
-                revision_source_content_revision TEXT,
-                created_at    TEXT NOT NULL,
-                updated_at    TEXT NOT NULL,
-                last_run_id   TEXT
-            )
-            """
-        )
-        conn.execute(
-            """
-            INSERT INTO generated_documents_rekeyed
-                (id, slug, title, guideline_set, document_type, body,
-                statement_ids, review, delivery_destination, delivery_target, delivery_path,
-                delivery_reference, delivery_content_revision, created_at,
-                revision_source_content_revision, updated_at, last_run_id)
-            SELECT id, slug, title, COALESCE(guideline_set, ''),
-                   COALESCE(document_type, ''), body, statement_ids, review,
-                   delivery_destination, delivery_target, delivery_path, delivery_reference,
-                   delivery_content_revision, created_at,
-                   revision_source_content_revision, updated_at, last_run_id
-            FROM generated_documents
-            """
-        )
-        conn.execute("DROP TABLE generated_documents")
-        conn.execute(
-            "ALTER TABLE generated_documents_rekeyed RENAME TO generated_documents"
-        )
-        conn.execute(
-            "CREATE INDEX generated_documents_updated "
-            "ON generated_documents (updated_at)"
-        )
-        conn.execute(
-            "CREATE UNIQUE INDEX generated_documents_identity "
-            "ON generated_documents (guideline_set, document_type, slug)"
-        )
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
 
 
 def _document_superseded(row: sqlite3.Row) -> bool:

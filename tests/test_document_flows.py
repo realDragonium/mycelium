@@ -341,34 +341,6 @@ def test_links_and_flows_are_stored_with_their_revision_and_not_carried_on(
     drafts.close()
 
 
-def test_an_existing_database_gains_the_columns_and_its_revisions_read_empty(
-    tmp_path,
-):
-    drafts = docs_store.connect(tmp_path / "drafts.db")
-    docs_store.migrate(drafts)
-    for column in ("concept_links", "flows"):
-        drafts.execute(f"ALTER TABLE generated_document_revisions DROP COLUMN {column}")
-    drafts.execute(
-        "INSERT INTO generated_documents (id, slug, title, body, created_at, "
-        "updated_at) VALUES ('gdc_old', 'sso', 'SSO', 'Old body', 't', 't')"
-    )
-    drafts.execute(
-        "INSERT INTO generated_document_revisions (document_id, revision, slug, "
-        "title, guideline_set, document_type, body, statement_ids, review, "
-        "created_at) VALUES ('gdc_old', 1, 'sso', 'SSO', '', '', 'Old body', "
-        "'[]', '{}', 't')"
-    )
-    drafts.commit()
-
-    docs_store.migrate(drafts)
-
-    row = docs_store.get_revision(drafts, "gdc_old", 1)
-    assert row["body"] == "Old body"
-    assert schema.revision_flows(row) == [] == schema.revision_links(row)
-    assert docs_store.links_and_flows(row) == {"concept_links": [], "flows": []}
-    drafts.close()
-
-
 def test_a_drawing_survives_storage_unchanged(db):  # noqa: F811
     corpus = _corpus(db)
     stored = _stored(db, corpus)

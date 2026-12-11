@@ -557,24 +557,6 @@ def test_gpt_cannot_emit_unretrieved_knowledge(monkeypatch):
     assert not result.trace["reviews"]
 
 
-def test_migration_preserves_unknown_historical_model(tmp_path):
-    conn = docs_store.connect(tmp_path / "old.db")
-    conn.executescript(
-        docs_store.DOCUMENTATION_RUNS_SCHEMA.replace(
-            ",\n    provider      TEXT,\n    model         TEXT", ""
-        )
-    )
-    conn.execute(
-        "INSERT INTO documentation_runs(id,prompt,created_at) VALUES ('old', 'SSO', '2026-01-01')"
-    )
-    conn.commit()
-    docs_store.migrate(conn)
-    row = docs_store.serialize_run(docs_store.get_run(conn, "old"))
-    assert row["provider"] is None
-    assert row["model"] is None
-    conn.close()
-
-
 def test_broken_claude_profile_does_not_hide_configured_gpt(monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)

@@ -125,22 +125,6 @@ def test_revisions_preserve_bodies_and_prevent_aba_replacement(
     assert server.list_document_revisions(document_id)["revisions"]
 
 
-def test_backfill_does_not_invent_old_bodies_or_claim_stale_delivery(
-    db: sqlite3.Connection,
-) -> None:
-    document_id = document(db)
-    db.execute("DELETE FROM generated_document_revisions")
-    db.execute(
-        "UPDATE generated_documents SET delivery_destination='docs', delivery_content_revision='old-remote-body' WHERE id=?",
-        (document_id,),
-    )
-    db.commit()
-    docs_store.migrate(db)
-    docs_store.migrate(db)
-    assert len(docs_store.list_revisions(db, document_id)) == 1
-    assert docs_store.get_document(db, document_id)["published_revision"] is None
-
-
 def test_selected_internal_revision_is_captured_and_concurrent_edit_keeps_failed_body(
     db: sqlite3.Connection,
     monkeypatch: pytest.MonkeyPatch,
