@@ -48,7 +48,7 @@ def db(tmp_path: Path) -> Iterator[sqlite3.Connection]:
     drafts_store.configure(tmp_path / "drafts.db")
     drafts_store.use_connection(conn)
     yield conn
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
     drafts_store.reset()
     conn.close()
 
@@ -183,7 +183,7 @@ def test_selected_internal_revision_is_captured_and_concurrent_edit_keeps_failed
         revise(db, document_id, "Concurrent accepted revision", 1)
     finally:
         release.set()
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
     assert seen[0].current.body == "First body"
     assert seen[0].document.id == document_id
     run = docs_store.get_run(db, run_id)
@@ -236,7 +236,7 @@ def test_explicit_revision_preserves_identity_and_records_result_backlink(
         target_document_id=document_id,
         expected_revision=1,
     )
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
     row = docs_store.get_document(db, document_id)
     assert (
         row["slug"],
@@ -756,7 +756,7 @@ def test_a_refused_draft_keeps_the_links_and_flows_its_writer_submitted(
         created_by=None,
         conn=db,
     )
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
 
     detail = docs_store.serialize_run_detail(docs_store.get_run(db, run_id))
     assert (detail["draft_body"], detail["draft_flows"]) == (FLOW_BODY, [stored])
@@ -790,7 +790,7 @@ def test_a_retry_with_review_notes_hands_the_writer_the_refused_draft(
             retry_of=source,
             **extra,
         )
-        doc_runs.wait_all()
+        doc_runs.runs.wait_all()
 
     retry(review_notes=notes)
     assert seen["refused_draft"] == RefusedDraft(

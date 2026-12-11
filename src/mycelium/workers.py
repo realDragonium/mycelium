@@ -1,13 +1,18 @@
-"""Background workers: one daemon thread per periodic, wakeable job.
+"""Background threads: periodic workers and one-off runs.
 
-A `Worker` owns the thread, its lifecycle and error reporting; the feature
-module keeps what a pass does, its eligibility, claims and retry policy. A
-worker's `session` opens what its passes share (a connection of its own,
-opened on the worker thread) and closes it when the worker stops.
+A `Worker` owns the daemon thread of a periodic, wakeable job, its lifecycle
+and error reporting; the feature module keeps what a pass does, its
+eligibility, claims and retry policy. A worker's `session` opens what its
+passes share (a connection of its own, opened on the worker thread) and closes
+it when the worker stops.
+
+`Runs` tracks one-off runs, one daemon thread each; the feature module keeps
+admission and what a run does.
 """
 
 from __future__ import annotations
 
+import contextvars
 import logging
 import sqlite3
 import threading
@@ -70,6 +75,7 @@ class Worker(Generic[S]):
         if self._thread is not None and self._thread.is_alive():
             return
         self._stop.clear()
+        self._wake.clear()
         self._thread = threading.Thread(target=self._loop, name=self.name, daemon=True)
         self._thread.start()
 
@@ -113,3 +119,43 @@ class Worker(Generic[S]):
     def _pause(self) -> None:
         self._wake.wait(self.interval)
         self._wake.clear()
+
+
+class Runs:
+    """One daemon thread per run, each in a copy of the context that spawned
+    it. A run is tracked under its key until it returns or raises."""
+
+    def __init__(self, name: str) -> None:
+        self._name = name
+        self._threads: dict[str, threading.Thread] = {}
+
+    def spawn(self, key: str, run: Callable[[], object]) -> None:
+        context = contextvars.copy_context()
+
+        def tracked() -> None:
+            try:
+                context.run(run)
+            finally:
+                self._threads.pop(key, None)
+
+        thread = threading.Thread(
+            target=tracked, daemon=True, name=f"{self._name}-{key}"
+        )
+        self._threads[key] = thread
+        try:
+            thread.start()
+        except Exception:
+            del self._threads[key]
+            raise
+
+    def __contains__(self, key: str) -> bool:
+        return key in self._threads
+
+    def wait_all(self, timeout: float = 10.0) -> None:
+        """Wait for every run, including runs spawned meanwhile, giving up
+        when one outlasts `timeout`."""
+        while self._threads:
+            for thread in list(self._threads.values()):
+                thread.join(timeout)
+                if thread.is_alive():
+                    return
