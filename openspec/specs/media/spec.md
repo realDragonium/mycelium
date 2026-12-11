@@ -129,11 +129,19 @@ The system SHALL flag a labelled item with `content_changed_at` when its bytes a
 - **THEN** the label is unchanged and `content_changed_at` is cleared
 
 ### Requirement: Serving media bytes
-The system SHALL serve an item's bytes through `GET /api/media/{id}/content` to authenticated callers as its sniffed content type with `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Content-Disposition: inline; filename="<id>.<ext>"`, `Cache-Control: private, no-cache` and an ETag of its content hash, answering 304 to a matching `If-None-Match`.
+The system SHALL serve an item's bytes through `GET /api/media/{id}/content` to authenticated callers as its sniffed content type with `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Content-Disposition: inline; filename="<id>.<ext>"`, `Cache-Control: private, no-cache`, `Accept-Ranges: bytes` and an ETag of its content hash, answering 304 to a matching `If-None-Match`. A request with a single byte range SHALL get 206 with `Content-Range` and only those bytes, and a range outside the content SHALL get 416. A request naming several ranges SHALL get the whole content with 200.
 
 #### Scenario: Revalidating a cached image
 - **WHEN** a browser requests content with the current ETag in `If-None-Match`
 - **THEN** the response is 304 with no body
+
+#### Scenario: Seeking in a recording
+- **WHEN** a browser requests a 1,000,000-byte recording with `Range: bytes=500000-`
+- **THEN** the response is 206 with `Content-Range: bytes 500000-999999/1000000` and those 500,000 bytes
+
+#### Scenario: Range past the end
+- **WHEN** a client requests a 1,000,000-byte recording with `Range: bytes=2000000-`
+- **THEN** the response is 416 with `Content-Range: bytes */1000000`
 
 ### Requirement: Listing media for a statement or concept
 The system SHALL expose `list_media(statement_id?, entity_id?, media_id?, show="all")`, advertised over MCP, which takes at most one id. With a statement or concept it refuses one that does not exist or the caller may not see and returns the attached items the caller's audience may see; with `media_id` it returns that item; with none it returns the media library filtered by `show`. Each item comes with details, label, attachments, `stale` reasons and `url`.
@@ -175,25 +183,37 @@ The system SHALL, after each read a documentation run makes, offer the writer th
 - **THEN** the writer is told the screenshot's id, alt text and caption
 
 ### Requirement: Media placement gate
-The system MUST refuse a generated document that places media the run was not offered, an image with empty alt text, or a `media:` reference outside image syntax; a manual edit may place any item with alt text that the document's audience may see. The reviewer judges each placed image by its alt text and caption for fit and exposure.
+The system MUST refuse a generated document that places media the run was not offered, an image or recording with empty alt text, or a `media:` reference outside image syntax; a manual edit may place any item with alt text that the document's audience may see. A recording SHALL be placed with the same image syntax as an image. The reviewer judges each placed image or recording by its alt text and caption for fit and exposure.
 
 #### Scenario: Unoffered media
 - **WHEN** the writer places a media id it was never offered
 - **THEN** the emit is refused and the writer is told to place only offered media
 
+#### Scenario: Offered recording
+- **WHEN** the writer places an offered MP4 recording as `![Exporting invoices to CSV](media:med_0123456789ab)`
+- **THEN** the emit is accepted
+
 ### Requirement: Rendering media in documents
-The system SHALL render a `media:` image in a document's `body_html` as an image from the media content route, so each reader's own audience check applies, and render any other image in a document as its alt text only.
+The system SHALL render a `media:` image in a document's `body_html` from the media content route, so each reader's own audience check applies: an image as an image, and an MP4 or WebM recording as a video player with controls that does not start by itself and is labelled with the alt text. The system SHALL render any other image in a document as its alt text only.
 
 #### Scenario: External image link
 - **WHEN** a document body contains `![Logo](https://example.test/logo.png)`
 - **THEN** its `body_html` shows the text `Logo` and loads no external image
 
+#### Scenario: Placed recording
+- **WHEN** a document body places an MP4 recording with alt text `Exporting invoices to CSV`
+- **THEN** its `body_html` holds a video player with controls whose source is the item's content route and whose label is `Exporting invoices to CSV`
+
 ### Requirement: Media in published documents
-The system SHALL commit each image a published document places beside the Markdown as `<file stem>-media/<id>-v<version>.<ext>`, link it by that relative path, and map those links back to `media:` references when reading the published copy; publishing MUST be refused when a placed item was deleted, or its bytes are missing, or the audience the document was written for may no longer see it.
+The system SHALL commit each image or recording a published document places beside the Markdown as `<file stem>-media/<id>-v<version>.<ext>`, link an image by that relative path as an image and a recording as a plain link, and map those links back to `media:` references when reading the published copy; publishing MUST be refused when a placed item was deleted, or its bytes are missing, or the audience the document was written for may no longer see it.
 
 #### Scenario: Publishing a document with a screenshot
 - **WHEN** `docs/exporting-invoices.md` places media `med_0123456789ab` at `content_version` 2
 - **THEN** the pull request also adds `docs/exporting-invoices-media/med_0123456789ab-v2.png`
+
+#### Scenario: Publishing a document with a recording
+- **WHEN** `docs/exporting-invoices.md` places the MP4 recording `med_0123456789cd` at `content_version` 1 with alt text `Exporting invoices to CSV`
+- **THEN** the pull request adds `docs/exporting-invoices-media/med_0123456789cd-v1.mp4` and the Markdown holds `[Exporting invoices to CSV](exporting-invoices-media/med_0123456789cd-v1.mp4)`
 
 #### Scenario: Image relabelled away
 - **WHEN** a placed image is relabelled so the document's external audience may not see it
@@ -207,11 +227,15 @@ The system SHALL mark a document out of date when an image its current revision 
 - **THEN** the document's `stale.media_changes` lists it as `replaced` with its alt text
 
 ### Requirement: Media storage
-The system SHALL keep media items, bytes, attachments and pending upload links in their own `mycelium-media.db`, apart from the knowledge database, and include media in `mycelium export` unless `--no-media` is given (see the `storage-and-backup` capability).
+The system SHALL keep media items, attachments and pending upload links in their own `mycelium-media.db`, apart from the knowledge database, and the bytes in the instance's media byte store (see the `storage-and-backup` capability), and include media in `mycelium export` unless `--no-media` is given. Replacing an item's bytes or deleting the item SHALL remove the bytes it supersedes from the byte store.
 
 #### Scenario: Export without media
 - **WHEN** an operator runs `mycelium export --no-media`
 - **THEN** the archive carries no media items or bytes
+
+#### Scenario: Replaced screenshot
+- **WHEN** a writer replaces the bytes of a media item
+- **THEN** the byte store holds the new bytes for that item and no longer holds the old ones
 
 ### Requirement: Editing media over MCP
 The system SHALL advertise `edit_media(request)` to real writers and admins, which changes an item's details (alt text required), sets or clears its audience label, confirms a label after its content changed, attaches it to or detaches it from a statement or concept, or deletes it, which needs a real admin. `replace_content` SHALL return a single-use upload link, valid 15 minutes, whose accepted bytes become the item's new content, as replacing it in the web app does.
