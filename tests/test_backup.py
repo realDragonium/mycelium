@@ -9,10 +9,14 @@ happens when that part of the archive is missing or unreadable.
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import logging
+import shutil
 import sqlite3
 import tarfile
+import tempfile
 from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
@@ -24,11 +28,13 @@ from mycelium import (
     backup,
     docs_store,
     drafts_store,
+    media_bytes,
     media_store,
     prompt_store,
     store,
     vector,
 )
+from mycelium.media_bytes import BlobKey
 
 # Build the substrate via the same store helpers normal writes go
 # through, so audit columns and history events populate naturally.
@@ -238,19 +244,35 @@ def test_vector_identity_sidecars_round_trip(tmp_path):
         )
 
 
-def _seed_media(data_dir: Path) -> None:
-    conn = media_store.connect(data_dir / media_store.DB_NAME)
-    media_store.migrate(conn)
+_MEDIA_ID = "med_000000000001"
+
+
+def _seed_media_item(conn: sqlite3.Connection, data: bytes) -> BlobKey:
     at = "2026-08-01T00:00:00.000Z"
+    key = BlobKey(_MEDIA_ID, hashlib.sha256(data).hexdigest())
     conn.execute(
         "INSERT INTO media_items (id, content_type, byte_size, sha256, "
         "content_updated_at, origin, created_at, updated_at) "
-        "VALUES ('med_000000000001', 'image/png', 1, 'x', ?, 'uploaded', ?, ?)",
-        (at, at, at),
+        "VALUES (?, 'image/png', ?, ?, ?, 'uploaded', ?, ?)",
+        (key.media_id, len(data), key.sha256, at, at, at),
     )
-    media_store.blobs.put(conn, "med_000000000001", media_samples.png())
     conn.commit()
-    conn.close()
+    return key
+
+
+def _seed_media(data_dir: Path) -> BlobKey:
+    with closing(media_store.connect(data_dir / media_store.DB_NAME)) as conn:
+        media_store.migrate(conn)
+        key = _seed_media_item(conn, media_samples.png())
+    media_bytes.configured(data_dir).put(key, media_samples.png())
+    return key
+
+
+def _restored_media(data_dir: Path, key: BlobKey) -> tuple[int, bytes | None]:
+    with closing(media_store.connect(data_dir / media_store.DB_NAME)) as conn:
+        media_store.migrate(conn)
+        (items,) = conn.execute("SELECT COUNT(*) FROM media_items").fetchone()
+    return items, media_bytes.read(media_bytes.configured(data_dir), key)
 
 
 @pytest.mark.parametrize("include_media", [True, False])
@@ -258,18 +280,131 @@ def test_media_round_trips_unless_left_out(tmp_path, include_media):
     src = tmp_path / "src"
     src.mkdir()
     _seed_substrate(src)
-    _seed_media(src)
+    key = _seed_media(src)
     archive = tmp_path / "snap.tar.gz"
 
     manifest = backup.export_substrate(src, archive, include_media=include_media)
     backup.import_substrate(archive, tmp_path / "dst")
 
     assert manifest[backup.MEDIA_FLAG] is include_media
-    conn = media_store.connect(tmp_path / "dst" / media_store.DB_NAME)
-    media_store.migrate(conn)
-    restored = media_store.blobs.get(conn, "med_000000000001")
-    conn.close()
-    assert restored == (media_samples.png() if include_media else None)
+    assert _restored_media(tmp_path / "dst", key) == (
+        (1, media_samples.png()) if include_media else (0, None)
+    )
+
+
+def test_media_replaced_while_the_export_runs_refuses_the_archive(
+    tmp_path, monkeypatch
+):
+    src = tmp_path / "src"
+    src.mkdir()
+    _seed_substrate(src)
+    key = _seed_media(src)
+    write_section = backup._write_section
+
+    def write_then_replace(section, *rest):
+        write_section(section, *rest)
+        if section.manifest_flag == backup.MEDIA_FLAG:
+            with closing(sqlite3.connect(src / media_store.DB_NAME)) as live:
+                live.execute("UPDATE media_items SET sha256 = ?", ("0" * 64,))
+                live.commit()
+            media_bytes.configured(src).remove(key)
+
+    monkeypatch.setattr(backup, "_write_section", write_then_replace)
+
+    with pytest.raises(ValueError, match="while the export ran"):
+        backup.export_substrate(src, tmp_path / "snap.tar.gz")
+
+
+def _rewrite_archive(archive: Path, change: Callable[[Path], None]) -> None:
+    with tempfile.TemporaryDirectory() as staging_str:
+        staging = Path(staging_str)
+        with tarfile.open(archive, "r:gz") as tar:
+            tar.extractall(staging, filter="data")
+        change(staging)
+        with tarfile.open(archive, "w:gz") as tar:
+            for item in sorted(staging.rglob("*")):
+                if item.is_file():
+                    tar.add(item, arcname=str(item.relative_to(staging)))
+
+
+def test_an_archive_with_bytes_inside_media_jsonl_restores_them(tmp_path):
+    src = tmp_path / "src"
+    src.mkdir()
+    _seed_substrate(src)
+    key = _seed_media(src)
+    archive = tmp_path / "snap.tar.gz"
+    backup.export_substrate(src, archive)
+
+    def as_an_earlier_build_wrote_it(staging: Path) -> None:
+        shutil.rmtree(staging / "media")
+        record = {
+            "_kind": "media_blobs",
+            "media_id": key.media_id,
+            "data": {"$b64": base64.b64encode(media_samples.png()).decode()},
+        }
+        with (staging / "media.jsonl").open("a", encoding="utf-8") as fp:
+            fp.write(json.dumps(record) + "\n")
+
+    _rewrite_archive(archive, as_an_earlier_build_wrote_it)
+    backup.import_substrate(archive, tmp_path / "dst")
+
+    assert _restored_media(tmp_path / "dst", key) == (1, media_samples.png())
+
+
+def test_media_bytes_that_do_not_match_their_hash_refuse_the_restore(tmp_path):
+    src = tmp_path / "src"
+    src.mkdir()
+    _seed_substrate(src)
+    key = _seed_media(src)
+    archive = tmp_path / "snap.tar.gz"
+    backup.export_substrate(src, archive)
+    _rewrite_archive(
+        archive,
+        lambda staging: (staging / "media" / key.media_id / key.sha256).write_bytes(
+            b"other bytes"
+        ),
+    )
+
+    with pytest.raises(ValueError, match="do not match"):
+        backup.import_substrate(archive, tmp_path / "dst")
+
+    assert not (tmp_path / "dst" / "mycelium.db").exists()
+
+
+def test_a_forced_restore_without_media_keeps_the_media_already_there(tmp_path):
+    src = tmp_path / "src"
+    src.mkdir()
+    _seed_substrate(src)
+    archive = tmp_path / "snap.tar.gz"
+    backup.export_substrate(src, archive, include_media=False)
+    dst = tmp_path / "dst"
+    dst.mkdir()
+    _seed_substrate(dst)
+    key = _seed_media(dst)
+
+    backup.import_substrate(archive, dst, force=True)
+
+    assert _restored_media(dst, key) == (1, media_samples.png())
+
+
+def test_a_restore_refuses_a_byte_store_other_than_the_targets(tmp_path, monkeypatch):
+    src = tmp_path / "src"
+    src.mkdir()
+    _seed_substrate(src)
+    _seed_media(src)
+    archive = tmp_path / "snap.tar.gz"
+    backup.export_substrate(src, archive)
+    dst = tmp_path / "dst"
+    dst.mkdir()
+    _seed_substrate(dst)
+    with closing(media_store.connect(dst / media_store.DB_NAME)) as conn:
+        media_store.migrate(conn)
+        media_store.check_store(conn, media_bytes.MemoryBlobs(), record=True)
+
+    with pytest.raises(media_store.StoreMismatch):
+        backup.import_substrate(archive, dst, force=True)
+
+    assert (dst / "mycelium.db").exists()
 
 
 # --- import -----------------------------------------------------------------

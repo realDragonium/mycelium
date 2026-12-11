@@ -19,8 +19,8 @@ Archive layout
     drafts.jsonl               drafts, their ops, reviews, applications, runs,
                                and the AI usage ledger
     prompts.jsonl              editable prompt texts, every version
-    media.jsonl                media items, their bytes and attachments
-                               (omit with --no-media)
+    media.jsonl                media items and attachments (omit with --no-media)
+    media/<id>/<sha256>        the bytes of each media item
     shipped-prompt-texts.jsonl when each shipped prompt default was first seen
     documentation.json         generated documents, revisions, runs and deliveries
     draft-review-settings.json saved review controls (when configured)
@@ -60,6 +60,7 @@ an existing target. Older archives without those sections retain their defaults.
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import logging
 import os
@@ -75,6 +76,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, TextIO
 
 from . import auth, docs_store, documentation_archive, migrations, store
+from .media_bytes import BlobKey, Blobs
 
 logger = logging.getLogger(__name__)
 
@@ -130,6 +132,10 @@ PROMPTS_DB_NAME = "mycelium-prompts.db"
 
 
 MEDIA_FLAG = "includes_media"
+_MEDIA_MEMBER = "media.jsonl"
+_MEDIA_BYTES_DIR = "media"
+#: Where import unpacks the bytes an earlier build wrote inside `media.jsonl`.
+_LEGACY_MEDIA_BYTES_DIR = "media-legacy"
 
 # Tables exported in dependency order. The same order is used on import,
 # so foreign keys resolve naturally. Internal mechanism tables that
@@ -280,9 +286,9 @@ _SECTIONS: tuple[_Section, ...] = (
         "includes_shipped_prompt_texts",
     ),
     _Section(
-        "media.jsonl",
+        _MEDIA_MEMBER,
         "mycelium-media.db",
-        ("media_items", "media_blobs", "media_attachments"),
+        ("media_items", "media_attachments"),
         _migrate_media,
         MEDIA_FLAG,
     ),
@@ -303,6 +309,14 @@ UNARCHIVED_TABLES: dict[str, dict[str, str]] = {
     },
     "mycelium-media.db": {
         "media_uploads": ("single-use upload links that expire within fifteen minutes"),
+        "media_blobs": (
+            "bytes as builds before the byte store kept them; archived from "
+            "the byte store instead"
+        ),
+        "media_byte_store": (
+            "which byte store the instance uses; a restored instance records "
+            "the one it is configured for"
+        ),
     },
     "mycelium.db": {
         "curation_claims": (
@@ -387,6 +401,8 @@ def export_substrate(
                     section.migrate(snapshot)
                     _write_section(section, snapshot, staging, row_counts)
                     sections_included[section.manifest_flag] = True
+                    if section.manifest_flag == MEDIA_FLAG:
+                        _archive_media_bytes(snapshot, data_dir, staging)
                     if section.db_name == PROMPTS_DB_NAME:
                         prompts_count = _archive_prompts(
                             snapshot, staging / "prompts.jsonl"
@@ -487,6 +503,53 @@ def _write_section(
         _write_tables(
             conn, fp, section.tables, row_counts, {t: t for t in section.tables}
         )
+
+
+def _archive_media_bytes(
+    snapshot: sqlite3.Connection, data_dir: Path, staging: Path
+) -> None:
+    """Write each item's bytes as its own archive member, read from the
+    instance's byte store."""
+    from . import media_bytes, media_store
+
+    blobs = media_bytes.configured(data_dir)
+    media_store.check_store(snapshot, blobs, record=False)
+    absent: list[str] = []
+    for row in snapshot.execute("SELECT id, sha256 FROM media_items ORDER BY id"):
+        try:
+            key = media_store.key(row)
+        except ValueError:
+            absent.append(str(row["id"]))
+            continue
+        data = media_bytes.read(blobs, key)
+        if data is None and _media_changed(data_dir, key):
+            raise ValueError(
+                f"Media {key.media_id} was replaced or deleted while the export "
+                "ran, so the archive would miss its bytes. Run the export again."
+            )
+        if data is None:
+            absent.append(key.media_id)
+            continue
+        target = staging / _MEDIA_BYTES_DIR / key.media_id / key.sha256
+        target.parent.mkdir(parents=True)
+        target.write_bytes(data)
+    if absent:
+        logger.warning(
+            "the byte store holds no bytes for media %s; the archive carries "
+            "these items without them",
+            ", ".join(absent),
+        )
+
+
+def _media_changed(data_dir: Path, key: BlobKey) -> bool:
+    """Whether the live item no longer has the content the snapshot named."""
+    from . import media_store
+
+    with closing(sqlite3.connect(data_dir / media_store.DB_NAME)) as live:
+        now = live.execute(
+            "SELECT sha256 FROM media_items WHERE id = ?", (key.media_id,)
+        ).fetchone()
+    return now is None or now[0] != key.sha256
 
 
 def _write_history(conn: sqlite3.Connection, out_path: Path) -> int:
@@ -783,11 +846,20 @@ def import_substrate(
         _validate_legacy_link_archive(
             staging / "data.jsonl", manifest.get("row_counts")
         )
+        _unpack_legacy_media_bytes(staging)
         sections = {
             section: rows
             for section in _SECTIONS
             if (rows := _prepare_section(section, staging)) is not None
         }
+        media_restore = next(
+            (
+                _prepare_media_restore(staging, rows, data_dir)
+                for section, rows in sections.items()
+                if section.manifest_flag == MEDIA_FLAG
+            ),
+            None,
+        )
         _prepare_restore_target(data_dir, force=force)
         from . import prompt_store
 
@@ -838,6 +910,10 @@ def import_substrate(
         for section, rows in sections.items():
             with closing(_connect_auxiliary(data_dir / section.db_name)) as conn:
                 section.migrate(conn)
+                if section.manifest_flag == MEDIA_FLAG and media_restore is not None:
+                    # Before the rows that name them, so a restore that stops
+                    # here leaves no item without its bytes.
+                    media_restore.write(conn)
                 _replace_section_rows(conn, section, rows)
         documentation_archive.restore(data_dir, documentation)
 
@@ -945,6 +1021,106 @@ def _prepare_section(
         section.migrate(conn)
         _replace_section_rows(conn, section, rows)
     return rows
+
+
+def _unpack_legacy_media_bytes(staging: Path) -> None:
+    """Archives of earlier builds carry each item's bytes as a `media_blobs`
+    record of `media.jsonl`. Move those out to files, leaving the member with
+    the records this build restores into tables."""
+    from . import media_bytes
+
+    member = staging / _MEDIA_MEMBER
+    if not member.exists():
+        return
+    kept = staging / f"{_MEDIA_MEMBER}.kept"
+    with (
+        member.open(encoding="utf-8") as source,
+        kept.open("w", encoding="utf-8") as out,
+    ):
+        for line in source:
+            row = json.loads(line) if '"media_blobs"' in line else None
+            if not isinstance(row, dict) or row.get("_kind") != "media_blobs":
+                out.write(line)
+                continue
+            media_id = row.get("media_id")
+            data = _decode_blobs(row).get("data")
+            if (
+                not isinstance(media_id, str)
+                or not media_bytes.MEDIA_ID.fullmatch(media_id)
+                or not isinstance(data, bytes)
+            ):
+                raise ValueError(
+                    f"{_MEDIA_MEMBER} holds a malformed media_blobs record"
+                )
+            target = staging / _LEGACY_MEDIA_BYTES_DIR / media_id
+            target.parent.mkdir(exist_ok=True)
+            target.write_bytes(data)
+    kept.replace(member)
+
+
+@dataclass(frozen=True)
+class _MediaRestore:
+    """The archive's media bytes, checked, and the byte store they go to."""
+
+    blobs: Blobs
+    files: dict[BlobKey, Path]
+
+    def write(self, conn: sqlite3.Connection) -> None:
+        from . import media_store
+
+        media_store.check_store(conn, self.blobs, record=True)
+        for key, path in self.files.items():
+            self.blobs.put(key, path.read_bytes())
+
+
+def _prepare_media_restore(
+    staging: Path, rows: dict[str, list[dict[str, Any]]], data_dir: Path
+) -> _MediaRestore:
+    """Check every item's bytes against its content hash, and the target's
+    byte store against the one the target already uses, before a restore
+    changes anything."""
+    from . import media_bytes, media_store
+
+    blobs = media_bytes.configured(data_dir)
+    existing = data_dir / media_store.DB_NAME
+    if existing.exists():
+        with closing(media_store.connect(existing)) as conn:
+            media_store.check_store(conn, blobs, record=False)
+    files: dict[BlobKey, Path] = {}
+    absent: list[str] = []
+    for row in rows["media_items"]:
+        try:
+            key = BlobKey(str(row.get("id")), str(row.get("sha256")))
+        except ValueError:
+            absent.append(str(row.get("id")))
+            continue
+        found = next(
+            (
+                path
+                for path in (
+                    staging / _MEDIA_BYTES_DIR / key.media_id / key.sha256,
+                    staging / _LEGACY_MEDIA_BYTES_DIR / key.media_id,
+                )
+                if path.is_file()
+            ),
+            None,
+        )
+        if found is None:
+            absent.append(key.media_id)
+            continue
+        if hashlib.sha256(found.read_bytes()).hexdigest() != key.sha256:
+            raise ValueError(
+                f"the archive's bytes for media {key.media_id} do not match "
+                "its content hash"
+            )
+        files[key] = found
+    if absent:
+        logger.warning(
+            "the archive carries no bytes for media %s; these items are "
+            "restored without them",
+            ", ".join(absent),
+        )
+    return _MediaRestore(blobs, files)
 
 
 def _connect_auxiliary(path: Path | str) -> sqlite3.Connection:

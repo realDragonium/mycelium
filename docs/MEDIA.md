@@ -56,6 +56,8 @@ sent.
 `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none';
 sandbox`, `Content-Disposition: inline; filename="<id>.<ext>"`, and an ETag.
 The browser therefore never treats the bytes as a page from the app's origin.
+A request for one byte range gets that part with 206, so a browser can seek
+in a recording without fetching all of it.
 
 ## Audience labels
 
@@ -81,11 +83,16 @@ the run's audience. The check lives in `store.audience_labels.grants`, beside th
 
 ## Storage
 
-Items, their bytes, attachments and pending upload links live in
-`mycelium-media.db`, apart from the substrate, so the knowledge database stays
-small and a backup can leave media out. The bytes sit behind the `Blobs`
-interface in `media_store`; moving them to object storage replaces
-`SqliteBlobs` and nothing else.
+Items, attachments and pending upload links live in `mycelium-media.db`,
+apart from the substrate, so the knowledge database stays small and a backup
+can leave media out. The bytes are kept outside the databases: in the
+`media/` directory of the data directory, or in an S3-compatible bucket such
+as AWS S3 or Cloudflare R2. See
+[Deployment](DEPLOYMENT.md#media-bytes) for the settings.
+
+An item's bytes are stored under its id and content hash and never
+overwritten. Replacing an item's file or deleting the item removes the bytes
+it supersedes; earlier versions of a replaced file are not kept.
 
 Attachments name statements and concepts by id. Merging a statement or concept
 moves its attachments to the survivor, and deleting one removes them; the item
@@ -167,5 +174,5 @@ Its revision brief names the image and what to do.
 ## Out of scope
 
 Automated capture through a browser (the `captured` origin is its seam),
-automatic GIF recording, AI labelling or description of images, and object
-storage are not built.
+automatic GIF recording, AI labelling or description of images, public or
+presigned links to the bytes, thumbnails and transcoding are not built.

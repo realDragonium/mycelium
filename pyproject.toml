@@ -32,6 +32,11 @@ dependencies = [
     "uvicorn>=0.46.0",
 ]
 
+[project.optional-dependencies]
+# Media bytes in an S3-compatible bucket (MYCELIUM_MEDIA_STORE). The floor is
+# the first release with the request checksum settings media_bytes sets.
+s3 = ["boto3>=1.36"]
+
 [project.scripts]
 mycelium = "mycelium.__main__:main"
 mycelium-http = "mycelium.http:main"

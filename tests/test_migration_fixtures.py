@@ -74,6 +74,9 @@ REWRITES: dict[tuple[str, str], str] = {
         "startup lifts a saved ingest wall clock still at the old 120 s default "
         "and drops the removed AI budget section"
     ),
+    ("mycelium-media.db", "media_blobs"): (
+        "an archive's media bytes are restored into the byte store, not this table"
+    ),
     ("mycelium-drafts.db", "research_runs"): (
         "the drafts store drops the removed research feature's run history"
     ),
@@ -262,6 +265,7 @@ def test_fixture_upgrades_to_the_current_build(fixture, tmp_path, fresh_schema):
             assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
 
     _assert_rows_kept(before, data_dir)
+    _assert_media_bytes_kept(before, data_dir)
     _assert_serves(before["mycelium.db"]["statements"])
 
 
@@ -283,6 +287,7 @@ def test_fixture_archive_restores_into_a_fresh_instance(fixture, tmp_path):
         },
         restored,
     )
+    _assert_media_bytes_kept(before, restored)
     _assert_serves(before["mycelium.db"]["statements"])
 
 
@@ -312,6 +317,17 @@ def _assert_rows_kept(before: dict[str, dict[str, list[dict]]], data_dir: Path) 
                 f"{db_name}:{table} lost rows; if a migration rewrites them on "
                 f"purpose, declare it in REWRITES: {missing}"
             )
+
+
+def _assert_media_bytes_kept(
+    before: dict[str, dict[str, list[dict]]], data_dir: Path
+) -> None:
+    """Bytes a build kept in the media database are in the byte store."""
+    tables = before.get("mycelium-media.db", {})
+    hashes = {row["id"]: row["sha256"] for row in tables.get("media_items", [])}
+    for row in tables.get("media_blobs", []):
+        stored = data_dir / "media" / row["media_id"] / hashes[row["media_id"]]
+        assert stored.read_bytes() == row["data"]
 
 
 def _assert_serves(statements: list[dict]) -> None:

@@ -12,6 +12,7 @@ from mycelium import (
     docs_store,
     document_freshness,
     drafts_store,
+    media_bytes,
     media_store,
     store,
 )
@@ -183,6 +184,7 @@ def media_db():
     conn = media_store.connect(":memory:")
     media_store.migrate(conn)
     media_store.use_connection(conn)
+    media_store.use_blobs(media_bytes.MemoryBlobs())
     yield conn
     media_store.reset()
     conn.close()

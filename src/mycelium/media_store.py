@@ -5,19 +5,27 @@ backup can leave media out. Attachments name statements and concepts by id,
 as anchors in the drafts database do; the server moves or clears them when a
 statement or concept is merged or deleted.
 
-The bytes sit behind `Blobs`, so moving them to object storage replaces
-`SqliteBlobs` and nothing else.
+The bytes are not here: they are in the instance's byte store
+(`media_bytes`), and this database records which store that is. Builds that
+kept the bytes in a `media_blobs` table leave it behind; `move_legacy_bytes`
+empties it into the byte store at startup.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
+import logging
 import sqlite3
 from collections.abc import Iterable, Sequence
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import Literal
 
+from . import media_bytes
 from .connections import ConnectionProvider
+from .media_bytes import BlobKey, Blobs
+
+logger = logging.getLogger(__name__)
 
 DB_NAME = "mycelium-media.db"
 
@@ -47,6 +55,8 @@ CREATE TABLE IF NOT EXISTS media_items (
     updated_at          TEXT NOT NULL,
     updated_by          TEXT
 );
+-- Where builds before the byte store kept the bytes. Nothing is written
+-- here, and startup empties it into the byte store.
 CREATE TABLE IF NOT EXISTS media_blobs (
     media_id TEXT PRIMARY KEY REFERENCES media_items(id) ON DELETE CASCADE,
     data     BLOB NOT NULL
@@ -68,7 +78,13 @@ CREATE TABLE IF NOT EXISTS media_uploads (
     created_at    TEXT NOT NULL,
     expires_at    TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS media_byte_store (
+    id       INTEGER PRIMARY KEY CHECK (id = 1),
+    identity TEXT NOT NULL
+);
 """
+
+_LEGACY_BYTES = "media_blobs"
 
 
 def connect(db_path: Path | str) -> sqlite3.Connection:
@@ -103,6 +119,7 @@ def use_connection(conn: sqlite3.Connection) -> None:
 
 def reset() -> None:
     _provider.reset()
+    use_blobs(None)
 
 
 def migrate(conn: sqlite3.Connection) -> None:
@@ -110,31 +127,105 @@ def migrate(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
-class Blobs(Protocol):
-    def put(self, conn: sqlite3.Connection, media_id: str, data: bytes) -> None: ...
-
-    def get(self, conn: sqlite3.Connection, media_id: str) -> bytes | None: ...
+class StoreMismatch(RuntimeError):
+    pass
 
 
-class SqliteBlobs:
-    """Bytes in the media database itself, inside the caller's transaction.
-    Deleting an item cascades to its bytes."""
+_blobs: Blobs | None = None
 
-    def put(self, conn: sqlite3.Connection, media_id: str, data: bytes) -> None:
-        conn.execute(
-            "INSERT INTO media_blobs (media_id, data) VALUES (?, ?) "
-            "ON CONFLICT(media_id) DO UPDATE SET data = excluded.data",
-            (media_id, data),
+
+def use_blobs(store: Blobs | None) -> None:
+    global _blobs
+    _blobs = store
+
+
+def blobs() -> Blobs:
+    if _blobs is None:
+        raise RuntimeError("the media byte store is not configured")
+    return _blobs
+
+
+def recorded_store(conn: sqlite3.Connection) -> str | None:
+    """The byte store this database's items were written to, if any was
+    recorded. A database from before byte stores has no record."""
+    if not _has_table(conn, "media_byte_store"):
+        return None
+    row = conn.execute("SELECT identity FROM media_byte_store").fetchone()
+    return None if row is None else str(row["identity"])
+
+
+def check_store(conn: sqlite3.Connection, store: Blobs, *, record: bool) -> None:
+    """Refuse a byte store other than the one this instance's media is in.
+    With `record`, an instance that has none yet takes this one."""
+    recorded = recorded_store(conn)
+    if recorded is None:
+        if record:
+            conn.execute(
+                "INSERT INTO media_byte_store (id, identity) VALUES (1, ?)",
+                (store.identity,),
+            )
+            conn.commit()
+        return
+    if recorded != store.identity:
+        raise StoreMismatch(
+            f"This instance keeps its media bytes in {_described(recorded)}, but "
+            f"it is configured for {_described(store.identity)}. Set "
+            f"{media_bytes.STORE_VARIABLE} (and {media_bytes.ENDPOINT_VARIABLE}) "
+            "back, or move the instance with `mycelium export` and `import`."
         )
 
-    def get(self, conn: sqlite3.Connection, media_id: str) -> bytes | None:
-        row = conn.execute(
-            "SELECT data FROM media_blobs WHERE media_id = ?", (media_id,)
+
+def _described(identity: str) -> str:
+    if identity == media_bytes.DIRECTORY_IDENTITY:
+        return "the data directory"
+    return identity
+
+
+def _has_table(conn: sqlite3.Connection, name: str) -> bool:
+    return (
+        conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)
         ).fetchone()
-        return None if row is None else bytes(row["data"])
+        is not None
+    )
 
 
-blobs: Blobs = SqliteBlobs()
+def key(row: sqlite3.Row) -> BlobKey:
+    return BlobKey(str(row["id"]), str(row["sha256"]))
+
+
+def move_legacy_bytes(conn: sqlite3.Connection, store: Blobs) -> int:
+    """Move bytes an earlier build kept in this database to the byte store.
+    Returns how many items were moved.
+
+    An item whose bytes do not match its recorded hash is logged and left in
+    the table: its content is not served."""
+    if not _has_table(conn, _LEGACY_BYTES):
+        return 0
+    items = conn.execute(
+        f"SELECT m.id, m.sha256 FROM media_items m JOIN {_LEGACY_BYTES} b "
+        "ON b.media_id = m.id ORDER BY m.id"
+    ).fetchall()
+    moved = 0
+    for item in items:
+        (held,) = conn.execute(
+            f"SELECT data FROM {_LEGACY_BYTES} WHERE media_id = ?", (item["id"],)
+        ).fetchone()
+        data = bytes(held)
+        if hashlib.sha256(data).hexdigest() != item["sha256"]:
+            logger.error(
+                "media %s: the bytes in the database do not match the item's "
+                "content hash; not moved to the byte store",
+                item["id"],
+            )
+            continue
+        store.put(key(item), data)
+        # One item at a time, so an interrupted start loses nothing and the
+        # next one carries on.
+        conn.execute(f"DELETE FROM {_LEGACY_BYTES} WHERE media_id = ?", (item["id"],))
+        conn.commit()
+        moved += 1
+    return moved
 
 
 def get(conn: sqlite3.Connection, media_id: str) -> sqlite3.Row | None:
