@@ -24,7 +24,7 @@ from .search import _statement_id_match, search_statements
 from .specs import ResultLimit, _check_limit
 
 
-@tool
+@tool(role="reader")
 def get_statements(ids: list[str]) -> dict[str, Any]:
     """Fetch one or more statements by id, each hydrated with mentions,
     both link directions, and reverse `when` references.
@@ -136,7 +136,7 @@ def retrieve_context(
     )
 
 
-@draft_listing_tool
+@draft_listing_tool(role="reader")
 def list_statements(
     limit: ResultLimit = 50,
     offset: int = 0,
@@ -215,7 +215,7 @@ def _rows(rows: Sequence[sqlite3.Row]) -> list[dict[str, Any]]:
     return out
 
 
-@tool
+@tool(role="reader")
 def grep_statements(
     query: str,
     case_sensitive: bool = False,

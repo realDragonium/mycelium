@@ -66,7 +66,7 @@ DocumentationList = Literal[
 ]
 
 
-@tool
+@tool(role="reader")
 def list_documentation(
     kind: DocumentationList = "documents",
 ) -> dict[str, object]:
@@ -141,7 +141,7 @@ def revision_diff(document_id: str, revision: int) -> RevisionDiff:
     )
 
 
-@tool
+@tool(role="reader")
 def get_document_history(
     document_id: str, revision: int | None = None, diff: bool = False
 ) -> dict[str, object]:

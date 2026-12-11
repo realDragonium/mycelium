@@ -750,3 +750,18 @@ def test_agent_can_reject_two_grants_on_the_same_label(db, prompts, tasks, monke
         EXTERNAL,
         OTHER_EXTERNAL,
     }
+
+
+def test_an_item_repeated_in_a_batch_fails_once(db):
+    item = audience_review.GrantState(
+        statement_id="stm_1",
+        audience_id=EXTERNAL,
+        text="Workspace owners can export invoices.",
+        labelled_at="2026-01-01T00:00:00+00:00",
+    )
+
+    stopped = audience_review._fail(db, "grants", [item] * 3, "It failed.", 2)
+
+    assert stopped == 0
+    [row] = db.execute("SELECT failures, stopped FROM automation_stops").fetchall()
+    assert (row["failures"], row["stopped"]) == (1, 0)

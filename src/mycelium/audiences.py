@@ -68,6 +68,16 @@ class Audience:
         """The audience ids whose grants this audience may see."""
         return frozenset((self.id, *self.reach))
 
+    def described(self) -> dict[str, object]:
+        """The audience as the labeller and its reviewer are shown it."""
+        return {
+            "id": self.id,
+            "name": self.name,
+            "scope": self.scope,
+            "description": self.description,
+            "includes": list(self.includes),
+        }
+
 
 #: The reader of a profile that writes from every statement. It is never
 #: among the live audiences: it cannot be edited, retired, labelled for or
@@ -377,9 +387,7 @@ def view(principal: auth.Principal, substrate: sqlite3.Connection) -> AudiencesV
             "(SELECT 1 FROM statement_audience_labels l WHERE l.statement_id = s.id)"
         ).fetchone()[0]
     )
-    from .grant_confirmation import pending_counts
-
-    pending = pending_counts(substrate)
+    pending = store.audience_labels.pending_counts(substrate)
     views: list[AudienceView] = []
     for audience in current:
         views.append(

@@ -136,7 +136,7 @@ def _regenerate_plurals(source_name_id: str, new_text: str) -> list[str]:
     return affected
 
 
-@tool
+@tool(role="reader")
 def get_mention_candidates(
     entity_id: str, after: int = 0, limit: int = 50
 ) -> dict[str, JsonValue]:
@@ -154,7 +154,7 @@ def get_mention_candidates(
     )
 
 
-@draftable_tool
+@draftable_tool(role="writer")
 def upsert_name(text: str, entity_id: str) -> dict[str, str]:
     """Attach an alias `text` to an existing entity.
 
@@ -180,7 +180,7 @@ def upsert_name(text: str, entity_id: str) -> dict[str, str]:
     return {"name_id": name_id}
 
 
-@draftable_tool
+@draftable_tool(role="writer")
 def move_name(name_id: str, to_entity_id: str) -> dict[str, str]:
     """Reassign a single name to a different entity.
 
@@ -227,7 +227,7 @@ def move_name(name_id: str, to_entity_id: str) -> dict[str, str]:
     return {"name_id": name_id, "entity_id": to_entity_id}
 
 
-@draftable_tool
+@draftable_tool(role="writer")
 def rename_name(name_id: str, new_text: str) -> dict[str, str]:
     """Correct a name's spelling while keeping its id and concept binding.
 
@@ -266,7 +266,7 @@ def rename_name(name_id: str, new_text: str) -> dict[str, str]:
     return {"name_id": name_id, "text": new_text}
 
 
-@draftable_tool
+@draftable_tool(role="admin")
 def delete_name(name_id: str) -> dict[str, Any]:
     """Delete a single name (alias) from its entity.
 
@@ -320,7 +320,7 @@ class DuplicatePage(TypedDict):
     total: int
 
 
-@tool
+@tool(role="reader")
 def find_entity_duplicates(
     threshold: float | None = None,
     limit: int = 50,

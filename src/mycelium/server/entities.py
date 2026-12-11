@@ -26,7 +26,7 @@ from .specs import EntityEdgeSpec, ResultLimit, _check_limit
 search_logger = logging.getLogger("mycelium.server.search")
 
 
-@draftable_tool
+@draftable_tool(role="writer")
 def upsert_entity(name: str, description: str) -> dict[str, str]:
     """Create or update an entity by name.
 
@@ -63,7 +63,7 @@ class EntityDeletion(TypedDict):
     documents_unanchored: int
 
 
-@draftable_tool
+@draftable_tool(role="admin")
 def merge_entities(from_entity_id: str, into_entity_id: str) -> EntityMerge:
     """Move every name from `from_entity_id` to `into_entity_id` and delete
     the source entity. Statements that mentioned the moved names continue
@@ -118,7 +118,7 @@ def merge_entities(from_entity_id: str, into_entity_id: str) -> EntityMerge:
     }
 
 
-@draftable_tool
+@draftable_tool(role="admin")
 def delete_entity(id: str) -> EntityDeletion:
     """Permanently delete an entity along with all its names.
 
@@ -195,7 +195,7 @@ def _delete_entity(id: str) -> EntityDeletion:
     }
 
 
-@tool
+@tool(role="reader")
 def get_entity(id: str) -> dict[str, Any]:
     """Fetch one entity by its id, hydrated with names and entity links.
 
@@ -239,7 +239,7 @@ def get_entity(id: str) -> dict[str, Any]:
     }
 
 
-@draft_listing_tool
+@draft_listing_tool(role="reader")
 def list_entities(
     prefix: str = "",
     limit: ResultLimit = 50,
@@ -274,7 +274,7 @@ def list_entities(
     }
 
 
-@tool
+@tool(role="reader")
 def search_entities(
     query: str,
     k: int = 10,
@@ -355,7 +355,7 @@ def search_entities(
     return {"entities": entities}
 
 
-@draftable_tool
+@draftable_tool(role="writer")
 def add_entity_links(links: list[EntityEdgeSpec]) -> dict[str, int]:
     """Bulk-insert directed entity→entity edges.
 
@@ -402,7 +402,7 @@ def add_entity_links(links: list[EntityEdgeSpec]) -> dict[str, int]:
     return {"inserted": inserted}
 
 
-@draftable_tool
+@draftable_tool(role="writer")
 def remove_entity_links(links: list[EntityEdgeSpec]) -> dict[str, int]:
     """Bulk-delete directed entity→entity edges.
 

@@ -28,7 +28,7 @@ from mycelium import (
     store,
 )
 from mycelium.audiences import Audience
-from mycelium.docgen import autolink, flows, reads, render, site
+from mycelium.docgen import autolink, flows, reads, render, site, site_search
 from mycelium.docgen.schema import StoredFlow
 from mycelium.http import create_app
 from mycelium.http.authentication import AuthMiddleware
@@ -1249,11 +1249,7 @@ def test_every_link_of_every_page_leads_to_a_file_of_the_site(
 
 
 def _search_text(html: str) -> str:
-    reader = site._Text()
-    reader.feed(html)
-    reader.close()
-    (_anchor, _heading, text) = reader.sections[0]
-    return " ".join("".join(text).split())
+    return site_search.sections(html)[0]["text"]
 
 
 def test_search_text_ends_each_flow_statement_and_leaves_out_hidden_words():
