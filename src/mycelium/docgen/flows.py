@@ -21,7 +21,7 @@ from collections.abc import (
     Sequence,
 )
 from dataclasses import dataclass
-from typing import Any, Literal, NamedTuple, Protocol
+from typing import Literal, NamedTuple, Protocol
 
 from pydantic import BaseModel, ConfigDict
 
@@ -33,7 +33,7 @@ MAX_VISITED = 60
 #: The most statements a step names that a limit left out of the drawing.
 MAX_CUT = 3
 
-WhenTree = dict[str, Any]
+WhenTree = when_expression.WhenExpression
 
 Role = Literal[
     "next",

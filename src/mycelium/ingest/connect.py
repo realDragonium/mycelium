@@ -302,10 +302,9 @@ def _conditions(when: object) -> set[str]:
     if not isinstance(when, dict):
         return set()
     try:
-        when_expression.validate(when)
+        return when_expression.leaves(when_expression.validate(when))
     except ValueError:
         return set()
-    return when_expression.leaves(when)
 
 
 @dataclass(frozen=True)
