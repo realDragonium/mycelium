@@ -34,7 +34,7 @@ admin, as the web app does.
 ## Web app parity
 
 Every action a person can take on the knowledge base in the web app is also an
-MCP tool. `mycelium.http.mcp_parity` names, for every HTTP route, the tool that
+MCP tool. `tests/mcp_parity.py` names, for every HTTP route, the tool that
 offers its action, or why it has none: the action is about operating the server
 (signing in, OAuth, users and tokens, provider and model choices, limits, the
 setup checklist, traces, the GitHub app connection), it is no action a person
@@ -182,7 +182,7 @@ the server the agent is connected to. See [Media](MEDIA.md).
 
 These tools are covered by a tool above, are review machinery, or are composites
 the in-process loops need. They remain registered functions, and
-`mycelium.http.mcp_parity` names the tool that covers each one's route or why
+`tests/mcp_parity.py` names the tool that covers each one's route or why
 none does. Leaving MCP is reversible: add the name back to `MCP_TOOLS`.
 
 | Tool | Why it is not on MCP |
