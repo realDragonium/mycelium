@@ -54,6 +54,31 @@ def test_a_delayed_worker_stopped_before_its_first_interval_runs_no_pass():
     assert passes == []
 
 
+def test_a_worker_started_after_an_idle_stop_waits_out_a_failed_pass():
+    pending_wakes: list[bool] = []
+    paused = threading.Event()
+
+    class RecordingWake(threading.Event):
+        def wait(self, timeout: float | None = None) -> bool:
+            pending_wakes.append(self.is_set())
+            paused.set()
+            return super().wait(timeout)
+
+    def run_pass(_: None) -> None:
+        raise RuntimeError("Provider unavailable.")
+
+    worker = workers.Worker(
+        "test-worker", run_pass, interval=60, session=workers.no_session
+    )
+    worker._wake = RecordingWake()
+    worker.stop()
+    worker.start()
+    assert paused.wait(2)
+    worker.stop()
+
+    assert pending_wakes == [False]
+
+
 def test_a_run_sees_the_spawning_context_and_is_tracked_until_it_ends():
     actor: contextvars.ContextVar[str] = contextvars.ContextVar("actor")
     release = threading.Event()
