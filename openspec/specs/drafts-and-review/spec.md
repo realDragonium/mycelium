@@ -649,11 +649,15 @@ The system SHALL run a started backlog review in one background job, held in the
 - **THEN** the job finishes with `reviewed: 3` and `used_tokens: 3000`
 
 ### Requirement: Attempts an earlier budget paused
-The system SHALL, at startup and when restoring an archive, record an attempt an earlier version's monthly AI budget left `paused` as `failed`. The retry sweep SHALL NOT start it again; its draft counts as backlog.
+The system SHALL, at startup and when restoring an archive, record an attempt an earlier version's monthly AI budget left `paused` as `failed`, after which it SHALL be treated as any other failed attempt.
 
 #### Scenario: Upgrading with a paused review
 - **WHEN** an instance upgrades with a submitted draft whose latest attempt is `paused`
-- **THEN** the attempt is `failed` and the draft waits for the backlog review
+- **THEN** the attempt is `failed`
+
+#### Scenario: Restoring an archive with a paused review
+- **WHEN** an archive whose drafts hold a `paused` attempt is restored
+- **THEN** the restored attempt reads as `failed` without a restart
 
 ### Requirement: Reviewer alias decisions
 While `alias_decisions` is on and review is not `off`, the system SHALL review drafts of only alias suggestions on submission. Each assessment SHALL carry `alias_decisions`: one per pending `alias_suggestion` operation of its part unless the label is `needs_context`, each `accept` or `reject` with a `quote` found in the suggestion's source text and a `reason`. Breaking these rules SHALL fail a model attempt or refuse an agent's submission with findings.

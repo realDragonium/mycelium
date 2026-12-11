@@ -200,8 +200,8 @@ def migrate(conn: sqlite3.Connection) -> None:
 
 def _fail_paused_runs(conn: sqlite3.Connection) -> None:
     """v0.3.0 and v0.4.0 paused a review at the monthly AI budget. Such a run
-    becomes a failed one, which leaves its draft to the backlog review. Delete
-    when the upgrade floor passes the first release holding this rewrite."""
+    becomes an ordinary failed one. Delete when the upgrade floor passes the
+    first release holding this rewrite."""
     conn.execute(
         "UPDATE draft_review_runs SET status = 'failed', "
         "body_json = json_set(body_json, '$.status', 'failed') "

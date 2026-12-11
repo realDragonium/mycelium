@@ -1105,6 +1105,7 @@ def test_upgrade_fails_a_review_an_earlier_budget_paused(review_server):
     draft_id = _draft()
     conn = server._drafts_db()
     run = draft_review_store.new(draft_id, "review-and-apply", 1)
+    run.finished_at = run.started_at
     body = run.model_dump_json().replace('"status":"running"', '"status":"paused"')
     with store.transaction(conn):
         conn.execute(
@@ -1121,7 +1122,6 @@ def test_upgrade_fails_a_review_an_earlier_budget_paused(review_server):
 
     assert draft_review_store.get(conn, run.run_id).status == "failed"
     assert draft_review_store.latest(conn, draft_id).status == "failed"
-    assert draft_id in draft_review_runs.backlog()
 
 
 def test_new_statement_context_includes_its_closest_live_statements(
