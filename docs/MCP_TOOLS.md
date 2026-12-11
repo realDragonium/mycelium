@@ -1,7 +1,7 @@
 # MCP tool manifest
 
 Every MCP client receives every advertised tool schema before it asks its first
-question. Mycelium therefore advertises 84 of its 117 registered tools over MCP. Every
+question. Mycelium therefore advertises 84 of its 116 registered tools over MCP. Every
 registered tool keeps its HTTP route (`POST /<kebab-name>`, or `GET` when a read
 tool takes no arguments) and stays available to the in-process loops (Ask, Ingest,
 Documentation) and internal draft review. Removing a tool from MCP removes only
@@ -215,7 +215,6 @@ none does. Leaving MCP is reversible: add the name back to `MCP_TOOLS`.
 | `find_my_draft_by_source` | Looks up a draft by CI provenance. Pipeline steps call it over HTTP. |
 | `revise_draft_operation` | Curator correction. Internal review calls it in-process; over MCP, `review_draft` corrections change operations. |
 | `strike_draft_operation` | Curator correction. Internal review calls it in-process; over MCP, a `strike` correction in `review_draft` removes one. |
-| `get_draft_review_run` | Review internals. `get_draft` already carries the latest assessment. |
 | `inspect_draft_review` | Review machinery. Internal review calls it in-process. |
 | `append_draft_correction` | Review machinery. Internal review calls it in-process. |
 | `record_draft_review` | Review machinery. Internal review calls it in-process. |

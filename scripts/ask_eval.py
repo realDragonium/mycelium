@@ -218,7 +218,6 @@ def run_case(case: scoring.Case, run_dir: Path, model: str, depth: str) -> None:
             model=model,
             reasoning_effort=None,
             trace_log_path=None,
-            trace_dir="",
         ),
         depth,
     )

@@ -219,7 +219,6 @@ def run_one(
             model=model,
             reasoning_effort=effort,
             trace_log_path=None,
-            trace_dir="",
         )
         started = time.monotonic()
         result = run_ingest(case.prose, config=config)

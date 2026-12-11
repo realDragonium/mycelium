@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import math
 import re
-from typing import Protocol
 
 #: Function words that carry no retrieval signal on their own. A sub-query
 #: made up entirely of these (or of single-char fragments) is dropped by
@@ -129,20 +128,6 @@ STOPWORDS = frozenset(
 _SPLIT_RE = re.compile(r"[;,?\n&/]|\band\b|\bor\b|\bvs\b|\bversus\b", re.IGNORECASE)
 
 _WORD_RE = re.compile(r"[a-z0-9]+")
-
-
-class Decomposer(Protocol):
-    """The swap point for decomposition strategy.
-
-    Any callable `str -> list[str]` satisfies it, so implementations are
-    plain functions — no class hierarchy. `decompose` below is the v1
-    default. A richer linguistic decomposer (e.g. spaCy noun-chunking via
-    the `en_core_web_sm` model already loaded for phrasing validation in
-    `phrasing.get_nlp`) can be swapped in later if traces show the cheap
-    clause split misses parts — without touching `server.search`.
-    """
-
-    def __call__(self, query: str) -> list[str]: ...
 
 
 def decompose(query: str) -> list[str]:

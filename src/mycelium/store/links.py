@@ -284,20 +284,6 @@ def get_when_references(
 # --- links: merge support ---------------------------------------------------
 
 
-def merge_mentions_into(conn: sqlite3.Connection, from_id: str, into_id: str) -> int:
-    """Move all mention rows from `from_id` onto `into_id`, deduped on
-    name_id. Returns rows actually inserted (excluding dupes that were
-    already on `into_id`). Removes `from_id`'s mention rows."""
-    cur = conn.execute(
-        "INSERT OR IGNORE INTO statement_mentions (statement_id, name_id) "
-        "SELECT ?, name_id FROM statement_mentions WHERE statement_id = ?",
-        (into_id, from_id),
-    )
-    inserted = cur.rowcount
-    conn.execute("DELETE FROM statement_mentions WHERE statement_id = ?", (from_id,))
-    return inserted
-
-
 def _move_link_endpoint(
     conn: sqlite3.Connection,
     link_id: int,

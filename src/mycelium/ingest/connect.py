@@ -24,7 +24,6 @@ from .. import (
     mentions,
     model_settings,
     product_settings,
-    tracing,
     when_expression,
 )
 from ..ask.substrate import SubstrateReader
@@ -365,7 +364,6 @@ def config_from_settings() -> IngestConfig:
             limits.model_dump(include=set(product_settings.LoopLimits.model_fields))
         ),
         max_run_tokens=limits.max_run_tokens,
-        trace_dir=str(tracing.default_trace_dir()),
     )
 
 
