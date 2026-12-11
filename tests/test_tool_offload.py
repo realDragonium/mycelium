@@ -19,6 +19,7 @@ import pytest
 from mycelium import agent_tasks, auth, product_settings, server
 from mycelium.server import admission
 from product_settings_helpers import set_product
+from thread_helpers import Worker
 
 _TIMEOUT = 5
 
@@ -59,12 +60,32 @@ async def _callers_waiting_while_the_bound_is_full(
     the ones the limiter keeps waiting."""
     calls = [asyncio.ensure_future(call()) for _ in range(6)]
     try:
-        await anyio.to_thread.run_sync(loops.wait_until_inside, bound)
-        await anyio.wait_all_tasks_blocked()
+        async with asyncio.timeout(_TIMEOUT):
+            await anyio.to_thread.run_sync(loops.wait_until_inside, bound)
+            await anyio.wait_all_tasks_blocked()
         return admission._model_loop_limiter().statistics().tasks_waiting
     finally:
         loops.release()
-        await asyncio.gather(*calls)
+        finished, stuck = await asyncio.wait(calls, timeout=_TIMEOUT)
+        for caller in stuck:
+            caller.cancel()
+        await asyncio.gather(*stuck, return_exceptions=True)
+        for caller in finished:
+            caller.result()
+        assert not stuck, "calls were still waiting for the limiter"
+
+
+class _ObservedCondition(threading.Condition):
+    """Counts each caller as it starts to wait. `wait` runs with the condition
+    held, so a counted caller is parked before anyone can notify it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.waiting = threading.Semaphore(0)
+
+    def wait(self, timeout: float | None = None) -> bool:
+        self.waiting.release()
+        return super().wait(timeout)
 
 
 def test_offloaded_call_leaves_the_event_loop_free():
@@ -231,21 +252,25 @@ def test_background_runs_draw_on_the_same_budget_as_ask_and_ingest():
         with server.model_loop_slot():
             loops.hold()
 
+    budget_wait = _ObservedCondition()
+    admission._model_loop_budget()._condition = budget_wait
     # Mixed starters: some on worker threads (ask/ingest), some standing in for
     # a background run's own daemon thread. One budget covers both.
-    threads = [threading.Thread(target=model_loop) for _ in range(6)]
+    workers = [Worker(model_loop) for _ in range(6)]
     try:
-        for t in threads:
-            t.start()
+        for worker in workers:
+            worker.start()
         loops.wait_until_inside(2)
-        assert not admission._model_loop_budget().acquire(blocking=False)
+        for _ in range(4):
+            assert budget_wait.waiting.acquire(timeout=_TIMEOUT)
     finally:
         loops.release()
-        for t in threads:
-            t.join(_TIMEOUT)
-        admission._model_loop_budget.cache_clear()
+        try:
+            for worker in workers:
+                worker.finish(_TIMEOUT)
+        finally:
+            admission._model_loop_budget.cache_clear()
 
-    assert not any(t.is_alive() for t in threads)
     assert loops.peak == 2
 
 
