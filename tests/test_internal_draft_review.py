@@ -1061,27 +1061,22 @@ def test_rejected_draft_is_filed_as_gap(running_app, monkeypatch):
     assert row["draft_id"] == draft_id
 
 
-def _stored_by_an_earlier_release(conn, run, body):
-    status = json.loads(body)["status"]
-    with store.transaction(conn):
-        conn.execute(
-            "INSERT INTO draft_review_runs(id, draft_id, status, body_json) "
-            "VALUES (?, ?, ?, ?)",
-            (run.run_id, run.draft_id, status, body),
-        )
-        conn.execute(
-            "UPDATE drafts SET review_assessment_json = ? WHERE id = ?",
-            (body, run.draft_id),
-        )
-
-
 def test_upgrade_fails_a_review_an_earlier_budget_paused(review_server):
     draft_id = _draft()
     conn = server._drafts_db()
     run = draft_review_store.new(draft_id, "review-and-apply", 1)
     run.finished_at = run.started_at
     body = run.model_dump_json().replace('"status":"running"', '"status":"paused"')
-    _stored_by_an_earlier_release(conn, run, body)
+    with store.transaction(conn):
+        conn.execute(
+            "INSERT INTO draft_review_runs(id, draft_id, status, body_json) "
+            "VALUES (?, ?, 'paused', ?)",
+            (run.run_id, draft_id, body),
+        )
+        conn.execute(
+            "UPDATE drafts SET review_assessment_json = ? WHERE id = ?",
+            (body, draft_id),
+        )
 
     drafts_store.migrate(conn)
 
@@ -1089,16 +1084,11 @@ def test_upgrade_fails_a_review_an_earlier_budget_paused(review_server):
     assert draft_review_store.latest(conn, draft_id).status == "failed"
 
 
-def test_a_review_stored_with_its_attempt_number_still_reads(review_server):
-    draft_id = _draft()
-    conn = server._drafts_db()
-    run = draft_review_store.new(draft_id, "review-and-apply", 1)
-    run.status, run.retries, run.finished_at = "failed", 1, run.started_at
-    body = run.model_dump_json().replace('"retries":1', '"attempt":2,"retries":1')
-    _stored_by_an_earlier_release(conn, run, body)
+def test_a_review_stored_with_its_attempt_number_still_reads():
+    run = draft_review_store.new("drf_1", "review-and-apply", 1)
+    stored = run.model_dump_json().replace('"retries":0', '"attempt":2,"retries":0')
 
-    assert draft_review_store.get(conn, run.run_id).retries == 1
-    assert draft_review_store.latest(conn, draft_id).retries == 1
+    assert draft_review_store.ReviewRun.model_validate_json(stored) == run
 
 
 def test_new_statement_context_includes_its_closest_live_statements(

@@ -636,8 +636,8 @@ def test_sweep_does_not_supersede_a_run_that_finished_after_selection(
     retry_due = draft_review_runs._retry_due
     interleaved = []
 
-    def selection_then_manual_rerun(run, now, retries):
-        due = retry_due(run, now, retries)
+    def selection_then_manual_rerun(run, now):
+        due = retry_due(run, now)
         if due and not interleaved:
             interleaved.append(run.run_id)
             _asks_then_approves(monkeypatch)

@@ -311,34 +311,31 @@ def sweep(now: datetime | None = None) -> list[str]:
         )
     for row in submitted:
         run = draft_review_store.latest(conn, row["id"])
-        if run is None:
+        if run is None or not _retryable(run):
             continue
-        if _exhausted(run, retries):
-            if _stop_or_retried(substrate, run, now):
-                if _start_retry(run, now, retries=0):
-                    with store.transaction(substrate):
-                        automation_stops.clear(substrate, "draft_review", [row["id"]])
-                    started.append(row["id"])
-            continue
-        if not _retry_due(run, now, retries):
-            continue
-        if _start_retry(run, now, retries=run.retries + 1, limit=retries):
+        if run.retries < retries:
+            again = _retry_due(run, now) and _start_retry(run, run.retries + 1)
+        else:
+            again = _stop_or_retried(substrate, run, now) and _start_retry(run, 0)
+            if again:
+                with store.transaction(substrate):
+                    automation_stops.clear(substrate, "draft_review", [row["id"]])
+        if again:
             started.append(row["id"])
     return started
 
 
-def _start_retry(
-    run: ReviewRun, now: datetime, *, retries: int, limit: int | None = None
-) -> bool:
-    """`limit` None: an admin retried the run, so it starts whatever its
-    timing."""
+def _start_retry(run: ReviewRun, retries: int) -> bool:
+    def admit(latest: ReviewRun | None) -> bool:
+        return latest is not None and latest.run_id == run.run_id and _retryable(latest)
+
     try:
         start(
             run.draft_id,
             rerun=True,
             retries=retries,
             previous_failure=run.detail,
-            admit=_still_due(run, now, limit),
+            admit=admit,
         )
     except NotAdmitted:
         return False
@@ -346,20 +343,6 @@ def _start_retry(
         logger.exception("could not retry review of %s", run.draft_id)
         return False
     return True
-
-
-def _still_due(
-    seen: ReviewRun, now: datetime, limit: int | None
-) -> Callable[[ReviewRun | None], bool]:
-    def admit(latest: ReviewRun | None) -> bool:
-        return (
-            latest is not None
-            and latest.run_id == seen.run_id
-            and latest.status == seen.status
-            and (limit is None or _retry_due(latest, now, limit))
-        )
-
-    return admit
 
 
 def _retryable(run: ReviewRun) -> bool:
@@ -370,12 +353,8 @@ def _retryable(run: ReviewRun) -> bool:
     )
 
 
-def _exhausted(run: ReviewRun, retries: int) -> bool:
-    return _retryable(run) and run.retries >= retries
-
-
-def _retry_due(run: ReviewRun, now: datetime, retries: int) -> bool:
-    if not _retryable(run) or run.retries >= retries or run.finished_at is None:
+def _retry_due(run: ReviewRun, now: datetime) -> bool:
+    if run.finished_at is None:
         return False
     finished = datetime.fromisoformat(run.finished_at)
     backoff = RETRY_BACKOFF * (1 << run.retries)
