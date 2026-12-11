@@ -33,6 +33,10 @@ from pydantic import JsonValue
 from .. import drafts_store, store
 
 
+class RegistryError(RuntimeError):
+    """The emitter cannot say what a registered draft op accepts."""
+
+
 class DraftEmitter(Protocol):
     """The seam the loop depends on for the (only) write path. Injectable so
     the loop is exercisable with a plain fake — no server, no DB."""
@@ -76,9 +80,9 @@ class InProcessDraftEmitter:
     def valid_kinds(self) -> set[str]:
         """The registered substrate tool function names. A draft op's kind must
         be one of these or curator replay can never run it."""
-        return {
-            getattr(w, "__name__", "") for w in getattr(self._server, "TOOLS", [])
-        } | {"alias_suggestion"}
+        return {getattr(w, "__name__", "") for w in self._server.TOOLS} | {
+            "alias_suggestion"
+        }
 
     def allowed_keys(self, kind: str) -> set[str]:
         """The kwarg names the real `kind` tool accepts at curator replay.
@@ -90,17 +94,16 @@ class InProcessDraftEmitter:
         aborts the whole all-or-nothing draft — the loop uses this to reject
         such ops before they are queued.
 
-        SAFE FALLBACK: if `_ORIG_SIGNATURES` is missing or `kind` is not in it,
-        return the empty set, which the loop reads as "unknown — do not filter",
-        so we never over-drop a legitimate op. Mirrors `valid_kinds()`."""
+        A registered kind without a signature is a broken registry, so it
+        raises: the loop could not tell which keys replay would accept."""
         if kind == "alias_suggestion":
             from ..alias_suggestions import Proposal
 
             return set(Proposal.model_fields)
-        sigs = getattr(self._server, "_ORIG_SIGNATURES", None)
-        if not sigs or kind not in sigs:
-            return set()
-        return set(sigs[kind].parameters)
+        signature = self._server._ORIG_SIGNATURES.get(kind)
+        if signature is None:
+            raise RegistryError(f"draft op '{kind}' has no registered signature")
+        return set(signature.parameters)
 
     def create(
         self,

@@ -146,7 +146,7 @@ def test_a_document_without_flows_or_links_reads_nothing_more(db):  # noqa: F811
     )
     assert loop._resolve_links(ctx, body) == ([], [])
     assert parse_emit_flows({"title": "Exports", "body": body}) == []
-    assert ctx.trace.notes == []
+    assert ctx.trace.run.notes == []
 
 
 def test_a_malformed_flows_value_is_a_malformed_submission():
@@ -181,7 +181,7 @@ def test_concept_links_resolve_ignoring_case_inside_the_audience(db):  # noqa: F
         ("Worker B", worker),
     ]
     assert unmatched == ["Billing run"]
-    assert internal.trace.notes == [
+    assert internal.trace.run.notes == [
         "concept links that match no concept, or more than one, and read as "
         "plain text: [[Billing run]]"
     ]

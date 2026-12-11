@@ -11,7 +11,8 @@ returns against that boundary and the profile before keeping an item.
 Three things need no model: a document that is out of date is an update to
 make, a concept with many visible statements and no document of the profile
 is a coverage gap, and a visible statement no document of the profile cites
-is uncovered. All are computed when the plan is read. Each plan is also given
+is uncovered. All are computed when the plan is read
+(`documentation_plan_view`). Each plan is also given
 a bounded batch of the uncovered statements to place, in an existing
 document or in new ones.
 """
@@ -25,7 +26,7 @@ import sqlite3
 import threading
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence, Set
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from pydantic import (
@@ -33,7 +34,6 @@ from pydantic import (
     ConfigDict,
     Field,
     JsonValue,
-    TypeAdapter,
     ValidationError,
 )
 
@@ -57,7 +57,6 @@ from .audiences import Audience
 from .doc_plans import Item
 
 logger = logging.getLogger(__name__)
-_json = TypeAdapter(dict[str, JsonValue])
 
 DEFAULT_INSTRUCTIONS = """Plan the documentation one writing profile should have for its audience.
 Propose the documents a real reader of that audience would look for: the tasks
@@ -97,12 +96,10 @@ Return at most the requested number of items, most valuable first."""
 KEY_KINDS = ("capability", "procedure")
 _TEMPLATE_CHARS = 800
 _DESCRIPTION_CHARS = 300
-_STATEMENT_CHARS = 300
+STATEMENT_CHARS = 300
 #: An anchored item drawing on fewer statements is topped up from its concept.
 _MIN_ITEM_STATEMENTS = 3
 _MAX_ITEM_STATEMENTS = 15
-_COVERAGE_ROWS = 25
-_UNCOVERED_ROWS = 50
 _SUMMARY_CHARS = 300
 
 
@@ -126,11 +123,6 @@ class ProposedItem(BaseModel):
 class Proposal(BaseModel):
     model_config = ConfigDict(extra="forbid")
     items: list[ProposedItem]
-
-
-Call = Callable[
-    [ai.StructuredTask[Proposal], ai.ModelConfig], tuple[Proposal, ai.Usage]
-]
 
 
 def _call(
@@ -163,37 +155,26 @@ class Overview:
     uncovered: tuple[dict[str, object], ...] = ()
 
 
-@dataclass(frozen=True)
-class Batch:
-    """Which uncovered statements a plan places: at most `size`, those no
-    plan was offered before first."""
-
-    uncovered: frozenset[str] = frozenset()
-    offered: Set[str] = frozenset()
-    size: int = 0
-
-
 def read_overview(
     conn: sqlite3.Connection,
     scope: audience_scope.Scope,
-    *,
-    max_entities: int,
-    max_capabilities: int,
-    batch: Batch | None = None,
+    limits: product_settings.DocumentationPlanningSettings,
+    open_statements: frozenset[str],
+    offered: Set[str],
 ) -> Overview:
-    """What `scope`'s audience may see, read through the audience boundary."""
+    """What `scope`'s audience may see, read through the audience boundary,
+    with the batch of `open_statements` this call places: at most
+    `limits.max_uncovered`, those no plan was `offered` before first."""
     with audience_scope.applied(conn, scope):
-        return _overview(
-            conn, scope.statement_ids, max_entities, max_capabilities, batch or Batch()
-        )
+        return _overview(conn, scope.statement_ids, limits, open_statements, offered)
 
 
 def _overview(
     conn: sqlite3.Connection,
     visible: frozenset[str],
-    max_entities: int,
-    max_capabilities: int,
-    batch: Batch,
+    limits: product_settings.DocumentationPlanningSettings,
+    open_statements: frozenset[str],
+    offered: Set[str],
 ) -> Overview:
     # Runs inside the scope: every table below is the audience's view.
     statements = {
@@ -233,12 +214,12 @@ def _overview(
     ranked = sorted(
         (entity for entity in mentions if entity in names),
         key=lambda entity: (-len(mentions[entity]), names[entity][0].lower()),
-    )[:max_entities]
+    )[: limits.max_entities]
     concepts = {
         entity: Concept(
             id=entity,
             name=names[entity][0],
-            description=_clip(names[entity][1], _DESCRIPTION_CHARS),
+            description=clip(names[entity][1], _DESCRIPTION_CHARS),
             parent=parents.get(entity),
             statements=len(mentions[entity]),
             kinds=dict(
@@ -253,17 +234,17 @@ def _overview(
     key = sorted(
         (sid for sid, row in statements.items() if row["kind"] in KEY_KINDS),
         key=rank,
-    )[:max_capabilities]
+    )[: limits.max_capabilities]
     placing = sorted(
-        (sid for sid in batch.uncovered if sid in statements),
-        key=lambda sid: (sid in batch.offered, *rank(sid)),
-    )[: batch.size]
+        (sid for sid in open_statements if sid in statements),
+        key=lambda sid: (sid in offered, *rank(sid)),
+    )[: limits.max_uncovered]
 
     def quoted(sid: str) -> dict[str, object]:
         return {
             "id": sid,
             "kind": str(statements[sid]["kind"]),
-            "text": _clip(str(statements[sid]["text"]), _STATEMENT_CHARS),
+            "text": clip(str(statements[sid]["text"]), STATEMENT_CHARS),
             "concepts": sorted(by_statement.get(sid, set()) & concepts.keys()),
         }
 
@@ -275,7 +256,7 @@ def _overview(
     )
 
 
-def _clip(text: str | None, limit: int) -> str | None:
+def clip(text: str | None, limit: int) -> str | None:
     if text is None or len(text) <= limit:
         return text
     return text[: limit - 1] + "…"
@@ -303,7 +284,7 @@ def _opening(body: str) -> str | None:
     for paragraph in body.split("\n\n"):
         text = " ".join(paragraph.split())
         if text and not text.startswith("#"):
-            return _clip(text, _SUMMARY_CHARS)
+            return clip(text, _SUMMARY_CHARS)
     return None
 
 
@@ -367,6 +348,25 @@ def _cited_by_profile(drafts: sqlite3.Connection) -> dict[str, set[str]]:
     return cited
 
 
+def _dismissed_keys(drafts: sqlite3.Connection, guideline_set: str) -> set[str]:
+    return {str(row["key"]) for row in doc_plans.dismissed(drafts, guideline_set)}
+
+
+def _uncovered_for(
+    drafts: sqlite3.Connection,
+    substrate: sqlite3.Connection,
+    planned: Target,
+    cited: Mapping[str, set[str]],
+) -> frozenset[str]:
+    return uncovered(
+        store.visible_statement_ids(
+            substrate, planned.audience.sees, planned.audience.internal
+        ),
+        cited.get(planned.guideline_set, ()),
+        dismissed_statements(_dismissed_keys(drafts, planned.guideline_set)),
+    )
+
+
 def uncovered_counts(
     drafts: sqlite3.Connection, substrate: sqlite3.Connection
 ) -> dict[str, int]:
@@ -380,15 +380,7 @@ def uncovered_counts(
             planned = target(profile.name, snapshot)
         except Unavailable:
             continue
-        visible = store.visible_statement_ids(
-            substrate, planned.audience.sees, planned.audience.internal
-        )
-        dismissed = dismissed_statements(
-            str(row["key"]) for row in doc_plans.dismissed(drafts, profile.name)
-        )
-        counts[profile.name] = len(
-            uncovered(visible, cited.get(profile.name, ()), dismissed)
-        )
+        counts[profile.name] = len(_uncovered_for(drafts, substrate, planned, cited))
     return counts
 
 
@@ -617,9 +609,9 @@ def prompt_for(
     overview: Overview,
     documents: list[ExistingDocument],
     dismissed: list[sqlite3.Row],
-    given_up: Iterable[GivenUp] = (),
+    given_up: Iterable[GivenUp],
     max_items: int,
-    proposed: Iterable[Item] = (),
+    proposed: Iterable[Item],
 ) -> str:
     earlier = [
         {
@@ -641,7 +633,7 @@ def prompt_for(
             "document_types": [
                 {
                     "name": item.name,
-                    "template": _clip(item.prompt.text, _TEMPLATE_CHARS),
+                    "template": clip(item.prompt.text, _TEMPLATE_CHARS),
                 }
                 for item in templates
             ],
@@ -704,12 +696,18 @@ class Target:
     templates: tuple[documentation_profiles.TemplateSnapshot, ...]
 
 
+def _profile(
+    snapshot: documentation_profiles.CatalogueSnapshot, guideline_set: str
+) -> documentation_profiles.ProfileSnapshot | None:
+    return next(
+        (item for item in snapshot.profiles if item.name == guideline_set), None
+    )
+
+
 def target(
     guideline_set: str, snapshot: documentation_profiles.CatalogueSnapshot
 ) -> Target:
-    profile = next(
-        (item for item in snapshot.profiles if item.name == guideline_set), None
-    )
+    profile = _profile(snapshot, guideline_set)
     if profile is None:
         raise Unavailable(f"No writing profile is named '{guideline_set}'.")
     if not profile.templates:
@@ -726,10 +724,9 @@ def target(
 class _Inputs:
     """What one planning call reads, for a model or an outside agent."""
 
-    scope: audience_scope.Scope
     overview: Overview
     documents: list[ExistingDocument]
-    dismissed: list[sqlite3.Row]
+    dismissed: set[str]
     given_up: dict[str, GivenUp]
     declined: list[Declined]
     task: ai.StructuredTask[Proposal]
@@ -740,18 +737,16 @@ class _Inputs:
     offered: frozenset[str]
 
 
-@dataclass
-class _Progress:
+class _Progress(BaseModel):
     """What the calls of one plan kept so far. A plan makes several calls
     while statements no plan was offered remain, up to `max_calls`; between
     an outside agent's calls it rides in the next task's state."""
 
-    items: list[Item] = field(default_factory=list)
-    offered: list[str] = field(default_factory=list)
+    items: list[Item] = []
+    offered: list[str] = []
     proposed: int = 0
-    dropped: Counter[str] = field(default_factory=Counter)
+    dropped: Counter[str] = Counter()
     calls: int = 0
-    tokens: Counter[str] = field(default_factory=Counter)
 
     def add(self, inputs: _Inputs, proposal: Proposal, kept: Accepted) -> None:
         """Keep a call's items; an update of a document an earlier call
@@ -787,36 +782,6 @@ class _Progress:
             inputs.open_statements - inputs.offered - set(self.offered)
         )
 
-    def state(self) -> dict[str, JsonValue]:
-        return _json.validate_python(
-            {
-                "items": _items.dump_python(self.items, mode="json"),
-                "offered": self.offered,
-                "proposed": self.proposed,
-                "dropped": dict(self.dropped),
-                "calls": self.calls,
-            }
-        )
-
-    @classmethod
-    def of(cls, state: dict[str, JsonValue]) -> _Progress:
-        items = state.get("items")
-        if not isinstance(items, list):
-            return cls()
-        return cls(
-            items=_items.validate_python(items),
-            offered=_strings.validate_python(state["offered"]),
-            proposed=_count.validate_python(state["proposed"]),
-            dropped=Counter(_counts.validate_python(state["dropped"])),
-            calls=_count.validate_python(state["calls"]),
-        )
-
-
-_items = TypeAdapter(list[Item])
-_strings = TypeAdapter(list[str])
-_count = TypeAdapter(int)
-_counts = TypeAdapter(dict[str, int])
-
 
 def _inputs(
     drafts: sqlite3.Connection,
@@ -830,21 +795,16 @@ def _inputs(
     scope = audience_scope.capture(substrate, planned.audience)
     documents = profile_documents(drafts, lambda: substrate, planned.guideline_set)
     dismissed = doc_plans.dismissed(drafts, planned.guideline_set)
+    dismissed_keys = {str(row["key"]) for row in dismissed}
     abandoned = given_up(drafts, planned.guideline_set) if automatic else {}
     open_statements = uncovered(
         scope.statement_ids,
         (sid for document in documents for sid in document.cited),
-        dismissed_statements(str(row["key"]) for row in dismissed),
+        dismissed_statements(dismissed_keys),
     )
     offered = frozenset(doc_plans.offered(drafts, planned.guideline_set))
     overview = read_overview(
-        substrate,
-        scope,
-        max_entities=limits.max_entities,
-        max_capabilities=limits.max_capabilities,
-        batch=Batch(
-            open_statements, offered | set(progress.offered), limits.max_uncovered
-        ),
+        substrate, scope, limits, open_statements, offered | set(progress.offered)
     )
     instructions = ai_prompts.resolve("documentation_planning")
     task = ai.StructuredTask(
@@ -863,17 +823,11 @@ def _inputs(
         output_type=Proposal,
     )
     return _Inputs(
-        scope,
         overview,
         documents,
-        dismissed,
+        dismissed_keys,
         abandoned,
-        declined_creates(
-            drafts,
-            planned.guideline_set,
-            {str(row["key"]) for row in dismissed},
-            abandoned,
-        ),
+        declined_creates(drafts, planned.guideline_set, dismissed_keys, abandoned),
         task,
         limits.max_items,
         open_statements,
@@ -887,7 +841,7 @@ def _accept(planned: Target, inputs: _Inputs, proposal: Proposal) -> Accepted:
         overview=inputs.overview,
         document_types=[item.name for item in planned.templates],
         documents=inputs.documents,
-        dismissed={str(row["key"]) for row in inputs.dismissed},
+        dismissed=inputs.dismissed,
         given_up={item.key for item in inputs.given_up.values()},
         declined=inputs.declined,
         max_items=inputs.max_items,
@@ -907,7 +861,7 @@ def _finish(
         plan_id,
         items=progress.items,
         summary={
-            "visible_statements": len(inputs.scope.statement_ids),
+            "visible_statements": len(inputs.overview.visible),
             "concepts": len(inputs.overview.concepts),
             "key_statements": len(inputs.overview.key_statements),
             "uncovered": progress.offered,
@@ -920,35 +874,40 @@ def _finish(
     )
 
 
+def model_config(
+    limits: product_settings.DocumentationPlanningSettings,
+) -> ai.ModelConfig:
+    """The model the planner and the plan's reviewer call."""
+    selected = model_settings.get("documentation_planning")
+    return ai.ModelConfig(
+        provider=selected.provider,
+        model=selected.model,
+        reasoning_effort=selected.reasoning_effort,
+        max_tokens=limits.max_tokens,
+        request_timeout_s=limits.request_timeout_s,
+        max_retries=limits.max_retries,
+    )
+
+
 @request_timing.tracked("background documentation plan")
 def plan(
     drafts: sqlite3.Connection,
     substrate: sqlite3.Connection,
     plan_id: str,
     planned: Target,
-    *,
-    call: Call | None = None,
 ) -> None:
     """Run the plan's planning calls and record what they kept. Never
     raises: a failure lands on the plan."""
-    call = call or _call
     try:
         plan_row = doc_plans.get_plan(drafts, plan_id)
         if plan_row is None:
             raise LookupError(f"documentation plan not found: {plan_id}")
         limits = product_settings.get(product_settings.DocumentationPlanningSettings)
-        selected = model_settings.get("documentation_planning")
-        config = ai.ModelConfig(
-            provider=selected.provider,
-            model=selected.model,
-            reasoning_effort=selected.reasoning_effort,
-            max_tokens=limits.max_tokens,
-            request_timeout_s=limits.request_timeout_s,
-            max_retries=limits.max_retries,
-        )
+        config = model_config(limits)
         from . import server  # local import: server owns the model-loop budget
 
         progress = _Progress()
+        tokens: Counter[str] = Counter()
         while True:
             doc_plans.record_activity(
                 drafts, plan_id, "Reading what the audience may see"
@@ -973,16 +932,16 @@ def plan(
                     if not progress.calls
                     else f"Placing more statements (call {progress.calls + 1})",
                 )
-                proposal, usage = call(inputs.task, config)
+                proposal, usage = _call(inputs.task, config)
             progress.add(inputs, proposal, _accept(planned, inputs, proposal))
-            progress.tokens.update(
+            tokens.update(
                 input=usage.input_tokens + usage.cache_creation_input_tokens,
                 cached=usage.cache_read_input_tokens,
                 output=usage.output_tokens,
             )
             if not progress.more(inputs, limits.max_calls):
                 break
-        _finish(drafts, plan_id, inputs, progress, tokens=dict(progress.tokens))
+        _finish(drafts, plan_id, inputs, progress, tokens=dict(tokens))
     except Exception as exc:
         logger.exception("documentation planning failed: %s", plan_id)
         doc_plans.finish_plan(drafts, plan_id, error=f"{type(exc).__name__}: {exc}")
@@ -1059,7 +1018,7 @@ def _prepare_agent_task(
             store.substrate_connection(),
             planned,
             product_settings.get(product_settings.DocumentationPlanningSettings),
-            _Progress.of(task.state),
+            _Progress.model_validate(task.state),
             automatic=bool(plan["automatic"]),
         )
     except Unavailable as exc:
@@ -1113,7 +1072,7 @@ def _submit_agent_task(
         )
     planned = _agent_target(task)
     limits = product_settings.get(product_settings.DocumentationPlanningSettings)
-    progress = _Progress.of(task.state)
+    progress = _Progress.model_validate(task.state)
     plan_row = doc_plans.get_plan(drafts, plan_id)
     if plan_row is None:
         return agent_tasks.closed(
@@ -1139,7 +1098,10 @@ def _submit_agent_task(
             drafts,
             "documentation_planning",
             subject_id=plan_id,
-            state={"guideline_set": planned.guideline_set, **progress.state()},
+            state={
+                "guideline_set": planned.guideline_set,
+                **progress.model_dump(mode="json"),
+            },
         )
         return agent_tasks.closed(
             drafts,
@@ -1193,8 +1155,8 @@ def _brief(row: sqlite3.Row, limit: int, additions: dict[str, str]) -> str:
         return text + sources
     if additions and len(sources) < limit:
         # What to add is the point of the update; the rationale gives way.
-        return ((_clip(text, limit - len(sources)) or "") + sources).strip()
-    return (_clip(text, limit) or "").strip()
+        return ((clip(text, limit - len(sources)) or "") + sources).strip()
+    return (clip(text, limit) or "").strip()
 
 
 def _additions(row: sqlite3.Row, document: sqlite3.Row) -> dict[str, str]:
@@ -1219,31 +1181,13 @@ def approve(item_id: str, *, decided_by: str | None) -> dict[str, object]:
     """Start the documentation run an item proposes and return its run row.
     The item stays approved with that run; a run that cannot start leaves
     it proposed."""
-    from . import server
     from .docgen.config import DocgenConfig
 
     drafts = drafts_store.connection()
     row = doc_plans.claim(drafts, item_id, decided_by)
     limit = DocgenConfig.from_env().limits.max_prompt_chars
     try:
-        if str(row["key"]).startswith("stale:"):
-            run = _bring_up_to_date(drafts, row)
-        elif row["action"] == "create":
-            run = server.request_documentation(
-                prompt=_brief(row, limit, {}),
-                guideline_set=str(row["guideline_set"]),
-                document_type=str(row["document_type"]),
-                anchor_entity_id=row["anchor_entity_id"],
-            )
-        else:
-            document = docs_store.get_document(drafts, str(row["document_id"]))
-            if document is None:
-                raise ValueError("The document this item updates no longer exists.")
-            run = server.revise_document(
-                str(row["document_id"]),
-                int(document["current_revision"]),
-                prompt=_brief(row, limit, _additions(row, document)),
-            )
+        run = _start_run(drafts, row, limit)
     except Exception:
         doc_plans.release(drafts, item_id)
         raise
@@ -1251,20 +1195,31 @@ def approve(item_id: str, *, decided_by: str | None) -> dict[str, object]:
     return run
 
 
-def _bring_up_to_date(
-    drafts: sqlite3.Connection, row: sqlite3.Row
+def _start_run(
+    drafts: sqlite3.Connection, row: sqlite3.Row, limit: int
 ) -> dict[str, object]:
-    """Revise the document a maintenance item names, briefed with what
-    changed by the time it is approved rather than when it was proposed."""
     from . import server
 
+    stale = str(row["key"]).startswith("stale:")
+    if row["action"] == "create" and not stale:
+        return server.request_documentation(
+            prompt=_brief(row, limit, {}),
+            guideline_set=str(row["guideline_set"]),
+            document_type=str(row["document_type"]),
+            anchor_entity_id=row["anchor_entity_id"],
+        )
     document = docs_store.get_document(drafts, str(row["document_id"]))
     if document is None:
         raise ValueError("The document this item updates no longer exists.")
-    revision = int(document["current_revision"])
-    if row["key"] != f"stale:{document['id']}:r{revision}":
+    document_id, revision = str(document["id"]), int(document["current_revision"])
+    if not stale:
+        return server.revise_document(
+            document_id, revision, prompt=_brief(row, limit, _additions(row, document))
+        )
+    if row["key"] != f"stale:{document_id}:r{revision}":
         raise ValueError("The document was revised since this item was proposed.")
-    return server.revise_document(str(document["id"]), revision, update_sources=True)
+    # Briefed with what changed by now, not when the item was proposed.
+    return server.revise_document(document_id, revision, update_sources=True)
 
 
 _retry_lock = threading.Lock()
@@ -1291,7 +1246,6 @@ def retry(item_id: str, *, with_review_notes: bool = False) -> dict[str, object]
 
 
 def dismiss_item(item_id: str, *, decided_by: str | None) -> None:
-
     drafts = drafts_store.connection()
     row = doc_plans.get_item(drafts, item_id)
     if row is None:
@@ -1338,7 +1292,6 @@ def dismiss_stale(
     guideline_set: str, document_id: str, revision: int, *, decided_by: str | None
 ) -> None:
     """Stop listing an out-of-date document as an update until its next revision."""
-
     drafts = drafts_store.connection()
     document = docs_store.get_document(drafts, document_id)
     if document is None or document["guideline_set"] != guideline_set:
@@ -1375,14 +1328,7 @@ def recovery_retries(
     snapshot: documentation_profiles.CatalogueSnapshot | None = None,
 ) -> int:
     """How often this kind of failed work is retried under `ai` recovery."""
-    profile = next(
-        (
-            item
-            for item in (snapshot or documentation_profiles.capture()).profiles
-            if item.name == guideline_set
-        ),
-        None,
-    )
+    profile = _profile(snapshot or documentation_profiles.capture(), guideline_set)
     if profile is None or profile.recovery != "ai":
         return 0
     limits = product_settings.get(product_settings.DocumentationPlanningSettings)
@@ -1483,7 +1429,7 @@ def plan_automatically(
                 and planned_row["automatic"]
                 and profile.plan_review == "person"
             ):
-                started += _start_items(drafts, planned_row, limits.approve_batch)
+                started += start_items(drafts, planned_row, limits.approve_batch)
             if _waiting(drafts, planned_row, snapshot):
                 continue
         if _fresh_uncovered(drafts, substrate, planned) < limits.replan_hint_statements:
@@ -1509,10 +1455,7 @@ def _waiting(
     not start or its review failed waits for no one; under person recovery
     it still holds up automatic planning."""
     abandoned = given_up(drafts, str(plan["guideline_set"]), snapshot)
-    profile = next(
-        (item for item in snapshot.profiles if item.name == plan["guideline_set"]),
-        None,
-    )
+    profile = _profile(snapshot, str(plan["guideline_set"]))
     for row in doc_plans.items(drafts, str(plan["id"])):
         item_id = str(row["id"])
         stopped = (
@@ -1531,19 +1474,13 @@ def _fresh_uncovered(
     drafts: sqlite3.Connection, substrate: sqlite3.Connection, planned: Target
 ) -> int:
     """Statements no document cites that no plan of the profile was offered."""
-    visible = store.visible_statement_ids(
-        substrate, planned.audience.sees, planned.audience.internal
-    )
-    dismissed = dismissed_statements(
-        str(row["key"]) for row in doc_plans.dismissed(drafts, planned.guideline_set)
-    )
-    open_statements = uncovered(
-        visible, _cited_by_profile(drafts).get(planned.guideline_set, ()), dismissed
+    open_statements = _uncovered_for(
+        drafts, substrate, planned, _cited_by_profile(drafts)
     )
     return len(open_statements - doc_plans.offered(drafts, planned.guideline_set))
 
 
-def _start_items(
+def start_items(
     drafts: sqlite3.Connection, plan: sqlite3.Row, batch: int, *, reviewed: bool = False
 ) -> list[str]:
     """Approve a plan's proposed items in order, within the batch and
@@ -1594,392 +1531,7 @@ def _start_items(
     return started
 
 
-# --- reading a profile's plan ----------------------------------------------------
-
-
-class RunState(BaseModel):
-    id: str
-    status: str
-    queue_position: int | None = None
-    document_id: str | None
-    #: The refusing review left findings a retry can brief the writer with.
-    review_notes: bool = False
-
-
-class ItemReview(BaseModel):
-    #: None when the review failed and the item waits for a person.
-    decision: Literal["approve", "dismiss"] | None
-    reason: str
-    #: The agent that reviewed it; None for the server's model.
-    reviewer: str | None
-    at: str
-    #: How often a review of the item failed.
-    failures: int = 0
-
-
-class PlanItem(BaseModel):
-    id: str
-    action: doc_plans.Action
-    title: str
-    document_type: str
-    anchor_entity_id: str | None
-    anchor_name: str | None
-    document_id: str | None
-    rationale: str
-    priority: doc_plans.Priority
-    statement_ids: list[str]
-    state: str
-    run: RunState | None
-    #: Proposed by the maintenance worker because cited statements changed,
-    #: rather than by the planner.
-    maintenance: bool = False
-    #: The AI reviewer's decision, when the profile's items are reviewed.
-    review: ItemReview | None = None
-    #: Why the sweep could not start the item's run, the last time it tried.
-    start_error: str | None = None
-    #: Why automatic recovery ended for this item.
-    given_up: str | None = None
-
-
-class StatementChange(BaseModel):
-    statement_id: str
-    change: str
-    old_text: str
-    new_text: str | None
-    merged_into: str | None
-
-
-class StaleItem(BaseModel):
-    document_id: str
-    title: str
-    document_type: str
-    revision: int
-    changes: list[StatementChange]
-
-
-class CoverageGap(BaseModel):
-    entity_id: str
-    name: str
-    statements: int
-
-
-class UncoveredStatement(BaseModel):
-    id: str
-    kind: str
-    text: str
-
-
-class PlanSummary(BaseModel):
-    id: str
-    created_at: str
-    finished_at: str | None
-    outcome: str | None
-    error: str | None
-    activity: str | None
-    provider: str | None
-    model: str | None
-    #: Every token the plan's model call used; None when an agent made it.
-    tokens: int | None
-    proposed: int | None
-    dropped: dict[str, int]
-    #: The task an outside agent makes the plan through, when one does.
-    agent_task: agent_tasks.View | None = None
-
-
-class AudienceRef(BaseModel):
-    id: str
-    name: str
-    scope: str
-
-
-class PlanView(BaseModel):
-    guideline_set: str
-    audience: AudienceRef | None
-    unavailable: str | None
-    latest: PlanSummary | None
-    items: list[PlanItem]
-    stale: list[StaleItem]
-    coverage: list[CoverageGap]
-    #: Visible statements no document of the profile cites, apart from those
-    #: dismissed for it; `uncovered` lists the first of them.
-    uncovered_statements: int
-    uncovered: list[UncoveredStatement]
-    dismissed_statements: int
-    #: The first statements dismissed for the profile the audience may still
-    #: see, which can be restored.
-    dismissed_uncovered: list[UncoveredStatement] = []
-    planning: documentation_profiles.Planning
-    plan_review: documentation_profiles.PlanReview
-    recovery: documentation_profiles.Recovery = "person"
-    #: What automatic planning does after its last plan failed.
-    recovery_note: str | None = None
-    #: The open task an outside agent reviews the items through, when one is.
-    review_task: agent_tasks.View | None = None
-    visible_statements: int
-    new_since_plan: int | None
-    replan_hint: bool
-    dismissed: int
-    approve_batch: int
-
-
-def _summary(row: sqlite3.Row, drafts: sqlite3.Connection) -> PlanSummary:
-    summary = json.loads(row["summary"]) if row["summary"] else {}
-    tokens = summary.get("tokens")
-    proposed = summary.get("proposed")
-    return PlanSummary(
-        id=str(row["id"]),
-        created_at=str(row["created_at"]),
-        finished_at=row["finished_at"],
-        outcome=row["outcome"],
-        error=row["error"],
-        activity=row["activity"],
-        provider=row["provider"],
-        model=row["model"],
-        tokens=sum(int(count) for count in tokens.values())
-        if isinstance(tokens, dict)
-        else None,
-        proposed=int(proposed) if proposed is not None else None,
-        dropped={str(k): int(v) for k, v in summary.get("dropped", {}).items()},
-        agent_task=None
-        if (task := agent_tasks.latest_for(drafts, str(row["id"]))) is None
-        else agent_tasks.view(task),
-    )
-
-
-def plan_summary(plan_id: str) -> PlanSummary:
-    drafts = drafts_store.connection()
-    row = doc_plans.get_plan(drafts, plan_id)
-    if row is None:
-        raise LookupError(f"documentation plan not found: {plan_id}")
-    return _summary(row, drafts)
-
-
-def _coverage_and_recency(
-    conn: sqlite3.Connection, scope: audience_scope.Scope, since: str | None
-) -> tuple[dict[str, tuple[str, int]], int | None]:
-    """Per concept its name and visible statement count, and how many visible
-    statements were written after `since` or, for an external audience,
-    labelled or had a grant confirmed after it, read in the scope. An internal
-    audience already sees unlabelled statements, so a label never makes one
-    newly visible to it."""
-    labelled = scope.audience.scope == "external"
-    sees = sorted(scope.audience.sees)
-    with audience_scope.applied(conn, scope):
-        counts = {
-            str(row["entity_id"]): (str(row["name"]), int(row["statements"]))
-            for row in conn.execute(
-                "SELECT n.entity_id, COUNT(DISTINCT m.statement_id) AS statements, "
-                "COALESCE((SELECT text FROM names WHERE id = e.preferred_name_id), "
-                "MIN(n.text)) AS name "
-                "FROM statement_mentions m JOIN names n ON n.id = m.name_id "
-                "JOIN entities e ON e.id = n.entity_id GROUP BY n.entity_id"
-            )
-        }
-        recent = (
-            int(
-                conn.execute(
-                    "SELECT COUNT(*) FROM statements s "
-                    "LEFT JOIN main.statement_audience_labels l ON l.statement_id = s.id "
-                    "WHERE s.created_at > ? OR (? AND (l.labelled_at > ? "
-                    "OR EXISTS (SELECT 1 FROM json_each(l.decisions) d "
-                    "WHERE d.key IN (SELECT value FROM json_each(?)) "
-                    "AND json_extract(d.value, '$.at') > ?)))",
-                    (since, labelled, since, json.dumps(sees), since),
-                ).fetchone()[0]
-            )
-            if since is not None
-            else None
-        )
-    return counts, recent
-
-
-def _uncovered_rows(
-    conn: sqlite3.Connection, ids: frozenset[str]
-) -> list[UncoveredStatement]:
-    """The first uncovered statements, as the planner ranks them: key kinds,
-    then the most connected."""
-    return [
-        UncoveredStatement(
-            id=str(row["id"]),
-            kind=str(row["kind"]),
-            text=_clip(str(row["text"]), _STATEMENT_CHARS) or "",
-        )
-        for row in conn.execute(
-            "SELECT s.id, s.kind, s.text FROM statements s "
-            "WHERE s.id IN (SELECT value FROM json_each(?)) "
-            "ORDER BY s.kind NOT IN (SELECT value FROM json_each(?)), "
-            "(SELECT COUNT(*) FROM statement_links l WHERE l.from_statement_id = s.id "
-            "OR l.to_statement_id = s.id) DESC, s.id LIMIT ?",
-            (json.dumps(sorted(ids)), json.dumps(KEY_KINDS), _UNCOVERED_ROWS),
-        )
-    ]
-
-
-def view(guideline_set: str) -> PlanView:
-    from . import server
-
-    drafts = drafts_store.connection()
-    limits = product_settings.get(product_settings.DocumentationPlanningSettings)
-    latest = doc_plans.latest_plan(drafts, guideline_set)
-    planned_row = doc_plans.latest_planned(drafts, guideline_set)
-    snapshot = documentation_profiles.capture()
-    try:
-        planned: Target | None = target(guideline_set, snapshot)
-        unavailable = None
-    except Unavailable as exc:
-        planned, unavailable = None, str(exc)
-    documents = profile_documents(drafts, server._db, guideline_set)
-    dismissed = {str(row["key"]) for row in doc_plans.dismissed(drafts, guideline_set)}
-    statements_dismissed = dismissed_statements(dismissed)
-    counts: dict[str, tuple[str, int]] = {}
-    recent: int | None = None
-    visible = 0
-    open_statements: frozenset[str] = frozenset()
-    rows: list[UncoveredStatement] = []
-    restorable: list[UncoveredStatement] = []
-    if planned is not None:
-        substrate = store.substrate_connection()
-        scope = audience_scope.capture(substrate, planned.audience)
-        visible = len(scope.statement_ids)
-        counts, recent = _coverage_and_recency(
-            substrate, scope, planned_row["created_at"] if planned_row else None
-        )
-        open_statements = uncovered(
-            scope.statement_ids,
-            (sid for document in documents for sid in document.cited),
-            statements_dismissed,
-        )
-        rows = _uncovered_rows(substrate, open_statements)
-        restorable = _uncovered_rows(
-            substrate, frozenset(statements_dismissed & scope.statement_ids)
-        )
-    anchored = {document.anchor_entity_id for document in documents}
-    items = doc_plans.items(drafts, str(planned_row["id"])) if planned_row else []
-    maintained = _maintenance_items(drafts, guideline_set, documents)
-    all_plans = doc_plans.plans(drafts, guideline_set)
-    abandoned = given_up(drafts, guideline_set, snapshot)
-    shown_ids = {str(row["id"]) for row in [*items, *maintained]}
-    earlier_abandoned = [
-        row
-        for plan in all_plans
-        if plan["kind"] == "model"
-        for row in doc_plans.items(drafts, str(plan["id"]))
-        if str(row["id"]) in abandoned
-        and str(row["id"]) not in shown_ids
-        and _automation_gave_up(drafts, row)
-    ]
-    reviewed = {
-        item_id: review
-        for shown in all_plans
-        for item_id, review in doc_plans.reviews(shown).items()
-    }
-    failures = {
-        item_id: failure.error
-        for shown in all_plans
-        for item_id, failure in doc_plans.start_failures(shown).items()
-    }
-    profile = next((p for p in snapshot.profiles if p.name == guideline_set), None)
-    return PlanView(
-        guideline_set=guideline_set,
-        audience=AudienceRef(
-            id=planned.audience.id,
-            name=planned.audience.name,
-            scope=planned.audience.scope,
-        )
-        if planned is not None
-        else None,
-        unavailable=unavailable,
-        latest=_summary(latest, drafts) if latest is not None else None,
-        items=[
-            *(
-                _item(drafts, row, counts, reviewed, failures, abandoned)
-                for row in items
-            ),
-            *(
-                _item(drafts, row, counts, reviewed, failures, abandoned).model_copy(
-                    update={"maintenance": True}
-                )
-                for row in maintained
-            ),
-            *(
-                _item(drafts, row, counts, reviewed, failures, abandoned)
-                for row in earlier_abandoned
-            ),
-        ],
-        stale=[
-            StaleItem(
-                document_id=document.id,
-                title=document.title,
-                document_type=document.document_type,
-                revision=document.revision,
-                changes=[
-                    StatementChange(
-                        statement_id=change.statement_id,
-                        change=change.change,
-                        old_text=change.old_text,
-                        new_text=change.new_text,
-                        merged_into=change.merged_into,
-                    )
-                    for change in document.freshness.changes
-                ],
-            )
-            for document in documents
-            if document.freshness.status == "out_of_date"
-            and not declined_revision(document, dismissed)
-            and stale_key(document) not in {str(row["key"]) for row in maintained}
-        ],
-        coverage=[
-            CoverageGap(entity_id=entity, name=name, statements=count)
-            for entity, (name, count) in sorted(
-                counts.items(), key=lambda item: (-item[1][1], item[1][0].lower())
-            )
-            if count >= limits.coverage_min_statements and entity not in anchored
-        ][:_COVERAGE_ROWS],
-        uncovered_statements=len(open_statements),
-        uncovered=rows,
-        dismissed_statements=len(statements_dismissed),
-        dismissed_uncovered=restorable,
-        planning=profile.planning if profile is not None else "off",
-        plan_review=profile.plan_review if profile is not None else "person",
-        recovery=profile.recovery if profile is not None else "person",
-        recovery_note=_recovery_note(drafts, latest, guideline_set, snapshot),
-        review_task=next(
-            (
-                agent_tasks.view(task)
-                for task in agent_tasks.open_tasks(drafts, "plan_review")
-                if task.state.get("guideline_set") == guideline_set
-            ),
-            None,
-        ),
-        visible_statements=visible,
-        new_since_plan=recent,
-        replan_hint=recent is not None and recent >= limits.replan_hint_statements,
-        dismissed=len(dismissed) - len(statements_dismissed),
-        approve_batch=limits.approve_batch,
-    )
-
-
-def _recovery_note(
-    drafts: sqlite3.Connection,
-    latest: sqlite3.Row | None,
-    guideline_set: str,
-    snapshot: documentation_profiles.CatalogueSnapshot,
-) -> str | None:
-    if latest is None or not latest["automatic"] or latest["outcome"] != "failed":
-        return None
-    failed = doc_plans.failed_in_a_row(drafts, guideline_set)
-    retries = recovery_retries(guideline_set, "plan", snapshot)
-    if not retries:
-        return "Automatic planning waits until someone plans again."
-    if failed > retries:
-        return (
-            f"Automatic planning gave up after {failed} failed plans; it plans "
-            "by itself again once someone plans."
-        )
-    return f"Automatic planning tries again (retry {failed} of {retries})."
-
-
-def _maintenance_items(
+def maintenance_items(
     drafts: sqlite3.Connection, guideline_set: str, documents: list[ExistingDocument]
 ) -> list[sqlite3.Row]:
     """Maintenance items about a document's current revision: proposed while
@@ -2000,58 +1552,3 @@ def _maintenance_items(
             or (row["state"] == "proposed" and shown[str(row["key"])])
         )
     ]
-
-
-def _automation_gave_up(drafts: sqlite3.Connection, row: sqlite3.Row) -> bool:
-    """An earlier plan's item stays on the plan page when automatic work on
-    it ended: it was never started, or its run's retries were given up.
-    Runs that simply failed under a person's recovery stay in the history."""
-    if row["state"] == "proposed":
-        return True
-    run = docs_store.get_run(drafts, str(row["run_id"] or ""))
-    return run is not None and run["recovery"] == "gave_up"
-
-
-def _item(
-    drafts: sqlite3.Connection,
-    row: sqlite3.Row,
-    counts: dict[str, tuple[str, int]],
-    reviewed: dict[str, doc_plans.Review],
-    failures: dict[str, str],
-    abandoned: dict[str, GivenUp],
-) -> PlanItem:
-    run = docs_store.get_run(drafts, str(row["run_id"])) if row["run_id"] else None
-    anchor = row["anchor_entity_id"]
-    return PlanItem(
-        id=str(row["id"]),
-        action=row["action"],
-        title=str(row["title"]),
-        document_type=str(row["document_type"]),
-        anchor_entity_id=anchor,
-        anchor_name=counts[anchor][0] if anchor in counts else None,
-        document_id=row["document_id"],
-        rationale=str(row["rationale"]),
-        priority=row["priority"],
-        statement_ids=json.loads(row["statement_ids"]),
-        state=str(row["state"]),
-        review=ItemReview(**asdict(review))
-        if (review := reviewed.get(str(row["id"]))) is not None
-        else None,
-        run=RunState(
-            id=str(run["id"]),
-            status=docs_store.status_for(run),
-            queue_position=run["queue_position"],
-            document_id=run["document_id"],
-            review_notes=bool(
-                run["summary"] and json.loads(run["summary"]).get("review_findings")
-            ),
-        )
-        if run is not None
-        else None,
-        start_error=failures.get(str(row["id"]))
-        if row["state"] == "proposed"
-        else None,
-        given_up=abandoned[str(row["id"])].reason
-        if str(row["id"]) in abandoned
-        else None,
-    )

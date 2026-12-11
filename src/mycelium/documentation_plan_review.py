@@ -21,7 +21,6 @@ import json
 import logging
 import sqlite3
 import threading
-from collections.abc import Callable
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
@@ -75,11 +74,6 @@ class Verdicts(BaseModel):
     decisions: list[Decision]
 
 
-Call = Callable[
-    [ai.StructuredTask[Verdicts], ai.ModelConfig], tuple[Verdicts, ai.Usage]
-]
-
-
 def _call(
     task: ai.StructuredTask[Verdicts], config: ai.ModelConfig
 ) -> tuple[Verdicts, ai.Usage]:
@@ -98,7 +92,7 @@ def due(
     )
     shown = {
         str(row["id"])
-        for row in documentation_planning._maintenance_items(
+        for row in documentation_planning.maintenance_items(
             drafts, guideline_set, documents
         )
     }
@@ -178,6 +172,17 @@ def _task(
         ),
         output_type=Verdicts,
     )
+
+
+def _still_proposed(
+    drafts: sqlite3.Connection, item_ids: list[str]
+) -> list[sqlite3.Row]:
+    return [
+        row
+        for item_id in item_ids
+        if (row := doc_plans.get_item(drafts, item_id)) is not None
+        and row["state"] == "proposed"
+    ]
 
 
 def _findings(verdicts: Verdicts, item_ids: list[str]) -> list[agent_tasks.Finding]:
@@ -266,7 +271,7 @@ def start_approved(drafts: sqlite3.Connection, guideline_set: str) -> list[str]:
     ).approve_batch
     started: list[str] = []
     for plan in doc_plans.current_plans(drafts, guideline_set):
-        started += documentation_planning._start_items(
+        started += documentation_planning.start_items(
             drafts, plan, batch - len(started), reviewed=True
         )
     return started
@@ -285,7 +290,7 @@ def _open(drafts: sqlite3.Connection, guideline_set: str) -> bool:
     )
 
 
-def start(guideline_set: str, *, call: Call | None = None) -> bool:
+def start(guideline_set: str) -> bool:
     """Review the profile's undecided items unless a review of it is open:
     with a model in the background, or as a task for an outside agent while
     planning is set to External agent. Items whose review failed are
@@ -318,14 +323,12 @@ def start(guideline_set: str, *, call: Call | None = None) -> bool:
                 state={"guideline_set": guideline_set, "item_ids": list(item_ids)},
             )
             return True
-        runs.spawn(
-            guideline_set, lambda: review(guideline_set, item_ids, call=call or _call)
-        )
+        runs.spawn(guideline_set, lambda: review(guideline_set, item_ids))
     return True
 
 
 @request_timing.tracked("background documentation plan review")
-def review(guideline_set: str, item_ids: list[str], *, call: Call) -> None:
+def review(guideline_set: str, item_ids: list[str]) -> None:
     """One model call deciding the items. Never raises: a failure is kept on
     the items."""
     drafts = drafts_store.connection()
@@ -333,23 +336,11 @@ def review(guideline_set: str, item_ids: list[str], *, call: Call) -> None:
         planned = documentation_planning.target(
             guideline_set, documentation_profiles.capture()
         )
-        rows = [
-            row
-            for item_id in item_ids
-            if (row := doc_plans.get_item(drafts, item_id)) is not None
-            and row["state"] == "proposed"
-        ]
+        rows = _still_proposed(drafts, item_ids)
         if not rows:
             return
-        limits = product_settings.get(product_settings.DocumentationPlanningSettings)
-        selected = model_settings.get("documentation_planning")
-        config = ai.ModelConfig(
-            provider=selected.provider,
-            model=selected.model,
-            reasoning_effort=selected.reasoning_effort,
-            max_tokens=limits.max_tokens,
-            request_timeout_s=limits.request_timeout_s,
-            max_retries=limits.max_retries,
+        config = documentation_planning.model_config(
+            product_settings.get(product_settings.DocumentationPlanningSettings)
         )
         from . import server  # local import: server owns the model-loop budget
 
@@ -359,7 +350,7 @@ def review(guideline_set: str, item_ids: list[str], *, call: Call) -> None:
                 "documentation_planning", run_id=str(rows[0]["plan_id"])
             ),
         ):
-            verdicts, _usage = call(_task(drafts, planned, rows), config)
+            verdicts, _usage = _call(_task(drafts, planned, rows), config)
         if findings := _findings(verdicts, [str(row["id"]) for row in rows]):
             raise ValueError("; ".join(f"{f.where}: {f.problem}" for f in findings))
         apply(drafts, guideline_set, verdicts, reviewer=None)
@@ -415,12 +406,7 @@ def _prepare(task: agent_tasks.Task, _claimant: str) -> agent_tasks.Task | None:
     drafts = drafts_store.connection()
     if task.brief is not None:
         return task
-    rows = [
-        row
-        for item_id in _item_ids(task)
-        if (row := doc_plans.get_item(drafts, item_id)) is not None
-        and row["state"] == "proposed"
-    ]
+    rows = _still_proposed(drafts, _item_ids(task))
     try:
         planned = documentation_planning.target(
             _guideline_set(task), documentation_profiles.capture()
