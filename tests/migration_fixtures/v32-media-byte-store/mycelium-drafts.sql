@@ -23,7 +23,7 @@ CREATE TABLE agent_tasks (
     error             TEXT,
     result            TEXT
 );
-INSERT INTO "agent_tasks" VALUES('agt_423526188f134924','documentation','drn_9ac32bff07a2','waiting','{"instructions": "Write the page.", "input": "Sign-in"}','{"reader": "ada"}','[]',0,0,NULL,NULL,NULL,NULL,NULL,NULL,'2026-12-11T08:43:47.979Z','2026-12-11T08:43:47.979Z',NULL,NULL,NULL);
+INSERT INTO "agent_tasks" VALUES('agt_c983239274f7446c','documentation','drn_233346387dba','waiting','{"instructions": "Write the page.", "input": "Sign-in"}','{"reader": "ada"}','[]',0,0,NULL,NULL,NULL,NULL,NULL,NULL,'2026-12-11T19:54:21.444Z','2026-12-11T19:54:21.444Z',NULL,NULL,NULL);
 CREATE TABLE ai_usage (
     id                 INTEGER PRIMARY KEY,
     at                 TEXT NOT NULL,
@@ -40,7 +40,7 @@ CREATE TABLE ai_usage (
     run_id             TEXT,
     draft_id           TEXT
 );
-INSERT INTO "ai_usage" VALUES(1,'2026-12-11T08:43:47.975Z','draft_review','claude','claude-sonnet-5-5',1200,0,0,300,NULL,4100,1,NULL,'drf_3ece1fe5b89e');
+INSERT INTO "ai_usage" VALUES(1,'2026-12-11T19:54:21.440Z','draft_review','claude','claude-sonnet-5-5',1200,0,0,300,NULL,4100,1,NULL,'drf_82fa0f98c7f6');
 CREATE TABLE document_maintenance (
     document_id   TEXT NOT NULL,
     revision      INTEGER NOT NULL,
@@ -54,7 +54,7 @@ CREATE TABLE document_maintenance (
     delivery      TEXT CHECK (delivery IN ('none', 'publishing', 'published', 'failed')), attempts INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (document_id, revision)
 );
-INSERT INTO "document_maintenance" VALUES('gdc_5f48d5e9fd9a',1,'kb-authoring','[]','2026-01-01T00:00:00.000Z','auto-revise','2026-01-01T00:30:00.000Z','drn_9ac32bff07a2',NULL,'published',0);
+INSERT INTO "document_maintenance" VALUES('gdc_5c6c5d2ef2c3',1,'kb-authoring','[]','2026-01-01T00:00:00.000Z','auto-revise','2026-01-01T00:30:00.000Z','drn_233346387dba',NULL,'published',0);
 CREATE TABLE documentation_plan_dismissals (
     guideline_set TEXT NOT NULL,
     key           TEXT NOT NULL,
@@ -63,8 +63,8 @@ CREATE TABLE documentation_plan_dismissals (
     dismissed_by  TEXT,
     PRIMARY KEY (guideline_set, key)
 );
-INSERT INTO "documentation_plan_dismissals" VALUES('kb-authoring','create:reference:title:sso','SSO','2026-12-11T08:43:47.979Z','ada');
-INSERT INTO "documentation_plan_dismissals" VALUES('kb-authoring','statement:stm_sso','stm_sso','2026-12-11T08:43:47.979Z','ada');
+INSERT INTO "documentation_plan_dismissals" VALUES('kb-authoring','create:reference:title:sso','SSO','2026-12-11T19:54:21.443Z','ada');
+INSERT INTO "documentation_plan_dismissals" VALUES('kb-authoring','statement:stm_sso','stm_sso','2026-12-11T19:54:21.443Z','ada');
 CREATE TABLE documentation_plan_items (
     id                TEXT PRIMARY KEY,
     plan_id           TEXT NOT NULL REFERENCES documentation_plans(id),
@@ -84,7 +84,7 @@ CREATE TABLE documentation_plan_items (
     decided_by        TEXT,
     run_id            TEXT
 );
-INSERT INTO "documentation_plan_items" VALUES('dpi_5f0c06437e73435d','dpl_8007a1629efb4ea2',0,'create:how-to:title:reset-a-password','create','Reset a password','how-to',NULL,NULL,'Users forget passwords.','high','["stm_sign_in"]','approved','2026-12-11T08:43:47.978Z','ada','drn_9ac32bff07a2');
+INSERT INTO "documentation_plan_items" VALUES('dpi_7027548c8e4c4559','dpl_45c11d132a664bf2',0,'create:how-to:title:reset-a-password','create','Reset a password','how-to',NULL,NULL,'Users forget passwords.','high','["stm_sign_in"]','approved','2026-12-11T19:54:21.443Z','ada','drn_233346387dba');
 CREATE TABLE documentation_plans (
     id            TEXT PRIMARY KEY,
     guideline_set TEXT NOT NULL,
@@ -99,8 +99,8 @@ CREATE TABLE documentation_plans (
     model         TEXT,
     summary       TEXT
 , kind TEXT NOT NULL DEFAULT 'model' CHECK (kind IN ('model', 'maintenance')), automatic INTEGER NOT NULL DEFAULT 0);
-INSERT INTO "documentation_plans" VALUES('dpl_8007a1629efb4ea2','kb-authoring','external-technical','2026-12-11T08:43:47.978Z','ada','2026-12-11T08:43:47.978Z','planned',NULL,NULL,'claude','claude-sonnet-4-6','{"cost_usd": 0.01}','model',0);
-INSERT INTO "documentation_plans" VALUES('dpl_c7b668e27175421c','kb-authoring','external-technical','2026-12-11T08:43:47.979Z',NULL,'2026-12-11T08:43:47.979Z','planned',NULL,NULL,'claude','claude-sonnet-4-6','{"uncovered": ["stm_sign_in"], "proposed": 0}','model',1);
+INSERT INTO "documentation_plans" VALUES('dpl_45c11d132a664bf2','kb-authoring','external-technical','2026-12-11T19:54:21.442Z','ada','2026-12-11T19:54:21.443Z','planned',NULL,NULL,'claude','claude-sonnet-4-6','{"cost_usd": 0.01}','model',0);
+INSERT INTO "documentation_plans" VALUES('dpl_62658de5bb1843d7','kb-authoring','external-technical','2026-12-11T19:54:21.443Z',NULL,'2026-12-11T19:54:21.443Z','planned',NULL,NULL,'claude','claude-sonnet-4-6','{"uncovered": ["stm_sign_in"], "proposed": 0}','model',1);
 CREATE TABLE documentation_runs (
     id            TEXT PRIMARY KEY,
     prompt        TEXT NOT NULL,
@@ -119,7 +119,7 @@ CREATE TABLE documentation_runs (
     provider      TEXT,
     model         TEXT
 , reasoning_effort TEXT, target_document_id TEXT, target_revision INTEGER, result_revision INTEGER, profile_revisions TEXT NOT NULL DEFAULT '{}', profile_snapshot TEXT NOT NULL DEFAULT '{}', review_notes TEXT, anchor_entity_id TEXT, revision_base TEXT CHECK (revision_base IN ('internal', 'destination')), draft_concept_links TEXT, draft_flows TEXT, summary TEXT, retry_of TEXT, attempt INTEGER NOT NULL DEFAULT 0, recovery TEXT CHECK (recovery IN ('none', 'retried', 'gave_up')), recovery_note TEXT, delivery TEXT CHECK (delivery IN ('none', 'publishing', 'published', 'failed')), delivery_error TEXT, delivery_attempts INTEGER NOT NULL DEFAULT 0, restarts INTEGER NOT NULL DEFAULT 0);
-INSERT INTO "documentation_runs" VALUES('drn_9ac32bff07a2','Explain sign-in',NULL,NULL,'2026-12-11T08:43:47.976Z','ada',NULL,'2026-12-11T08:43:47.977Z','document_written','gdc_5f48d5e9fd9a',NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,1,'{}','{}',NULL,NULL,NULL,NULL,NULL,NULL,NULL,0,NULL,NULL,NULL,NULL,0,0);
+INSERT INTO "documentation_runs" VALUES('drn_233346387dba','Explain sign-in',NULL,NULL,'2026-12-11T19:54:21.441Z','ada',NULL,'2026-12-11T19:54:21.442Z','document_written','gdc_5c6c5d2ef2c3',NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,1,'{}','{}',NULL,NULL,NULL,NULL,NULL,NULL,NULL,0,NULL,NULL,NULL,NULL,0,0);
 CREATE TABLE draft_applications (
     id             TEXT PRIMARY KEY,
     draft_id       TEXT NOT NULL REFERENCES drafts(id) ON DELETE CASCADE,
@@ -131,7 +131,7 @@ CREATE TABLE draft_applications (
     result_json    TEXT,
     failure        TEXT
 );
-INSERT INTO "draft_applications" VALUES('app_31f3e5af4645','drf_3ece1fe5b89e','rev_66535f4121cc','committed','2026-12-11T08:43:47.974Z','2026-12-11T08:43:47.975Z','reviewer','{"applied": 1}',NULL);
+INSERT INTO "draft_applications" VALUES('app_2766f961795f','drf_82fa0f98c7f6','rev_4e9d4e1257eb','committed','2026-12-11T19:54:21.440Z','2026-12-11T19:54:21.440Z','reviewer','{"applied": 1}',NULL);
 CREATE TABLE draft_decisions (
     id               TEXT PRIMARY KEY,
     draft_id         TEXT NOT NULL REFERENCES drafts(id) ON DELETE CASCADE,
@@ -144,7 +144,7 @@ CREATE TABLE draft_decisions (
     evidence_json    TEXT NOT NULL,
     corrections_json TEXT NOT NULL
 );
-INSERT INTO "draft_decisions" VALUES('dec_3ef11411491a','drf_3ece1fe5b89e','approved','reviewer','2026-12-11T08:43:47.975Z','Matches the code.','[]','[]');
+INSERT INTO "draft_decisions" VALUES('dec_e0aaa8fb040b','drf_82fa0f98c7f6','approved','reviewer','2026-12-11T19:54:21.440Z','Matches the code.','[]','[]');
 CREATE TABLE draft_ops (
     id           TEXT PRIMARY KEY,
     draft_id     TEXT NOT NULL REFERENCES drafts(id) ON DELETE CASCADE,
@@ -157,14 +157,14 @@ CREATE TABLE draft_ops (
     created_by   TEXT,
     UNIQUE (draft_id, seq)
 );
-INSERT INTO "draft_ops" VALUES('op_f0e890ee414a','drf_3ece1fe5b89e',1,'upsert_statement','{"kind": "state", "text": "The account is unlocked.", "links": []}',NULL,NULL,'2026-12-11T08:43:47.974Z','local-admin');
+INSERT INTO "draft_ops" VALUES('op_21f1e26d08c6','drf_82fa0f98c7f6',1,'upsert_statement','{"kind": "state", "text": "The account is unlocked.", "links": []}',NULL,NULL,'2026-12-11T19:54:21.440Z','local-admin');
 CREATE TABLE draft_review_runs (
             id TEXT PRIMARY KEY,
             draft_id TEXT NOT NULL REFERENCES drafts(id) ON DELETE CASCADE,
             status TEXT NOT NULL,
             body_json TEXT NOT NULL
         );
-INSERT INTO "draft_review_runs" VALUES('drv_f7a30c0466c0','drf_3ece1fe5b89e','completed','{"run_id":"drv_f7a30c0466c0","draft_id":"drf_3ece1fe5b89e","status":"completed","mode":"review-only","draft_revision":1,"provider":null,"model":null,"prompt":null,"reasoning_effort":null,"reviewer_id":null,"settings_revision":null,"model_settings_revision":null,"review_id":null,"stale":false,"knowledge_preconditions":[],"label":"good","rationale":"Fits the graph.","questions":[],"alias_decisions":[],"corrections":[],"contradictions":[],"parts":[],"attempt":1,"retries":0,"refreshes":0,"previous_failure":null,"answers":[],"application":"unapplied","detail":null,"started_at":"2026-12-11T08:43:47.975Z","finished_at":null}');
+INSERT INTO "draft_review_runs" VALUES('drv_3026962d9dfd','drf_82fa0f98c7f6','completed','{"run_id":"drv_3026962d9dfd","draft_id":"drf_82fa0f98c7f6","status":"completed","mode":"review-only","draft_revision":1,"provider":null,"model":null,"prompt":null,"reasoning_effort":null,"reviewer_id":null,"settings_revision":null,"model_settings_revision":null,"review_id":null,"stale":false,"knowledge_preconditions":[],"label":"good","rationale":"Fits the graph.","questions":[],"alias_decisions":[],"corrections":[],"contradictions":[],"parts":[],"attempt":1,"retries":0,"refreshes":0,"previous_failure":null,"answers":[],"application":"unapplied","detail":null,"started_at":"2026-12-11T19:54:21.440Z","finished_at":null}');
 CREATE TABLE draft_reviews (
     id                 TEXT PRIMARY KEY,
     draft_id           TEXT NOT NULL REFERENCES drafts(id) ON DELETE CASCADE,
@@ -178,7 +178,7 @@ CREATE TABLE draft_reviews (
     reviewed_at        TEXT NOT NULL,
     reviewed_by        TEXT NOT NULL
 );
-INSERT INTO "draft_reviews" VALUES('rev_66535f4121cc','drf_3ece1fe5b89e','accepted','Consistent with existing knowledge.',1,'[]','[]','2026-12-11T08:43:47.974Z','reviewer');
+INSERT INTO "draft_reviews" VALUES('rev_4e9d4e1257eb','drf_82fa0f98c7f6','accepted','Consistent with existing knowledge.',1,'[]','[]','2026-12-11T19:54:21.440Z','reviewer');
 CREATE TABLE drafts (
     id           TEXT PRIMARY KEY,
     title        TEXT,
@@ -196,7 +196,7 @@ CREATE TABLE drafts (
     decided_by   TEXT,
     decision     TEXT CHECK (decision IN ('approved', 'rejected', 'withdrawn'))
 , review_assessment_json TEXT, review_evidence TEXT);
-INSERT INTO "drafts" VALUES('drf_3ece1fe5b89e','Lockout','2026-12-11T08:43:47.974Z','local-admin','s1',1,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,'{"run_id":"drv_f7a30c0466c0","draft_id":"drf_3ece1fe5b89e","status":"completed","mode":"review-only","draft_revision":1,"provider":null,"model":null,"prompt":null,"reasoning_effort":null,"reviewer_id":null,"settings_revision":null,"model_settings_revision":null,"review_id":null,"stale":false,"knowledge_preconditions":[],"label":"good","rationale":"Fits the graph.","questions":[],"alias_decisions":[],"corrections":[],"contradictions":[],"parts":[],"attempt":1,"retries":0,"refreshes":0,"previous_failure":null,"answers":[],"application":"unapplied","detail":null,"started_at":"2026-12-11T08:43:47.975Z","finished_at":null}',NULL);
+INSERT INTO "drafts" VALUES('drf_82fa0f98c7f6','Lockout','2026-12-11T19:54:21.440Z','local-admin','s1',1,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,'{"run_id":"drv_3026962d9dfd","draft_id":"drf_82fa0f98c7f6","status":"completed","mode":"review-only","draft_revision":1,"provider":null,"model":null,"prompt":null,"reasoning_effort":null,"reviewer_id":null,"settings_revision":null,"model_settings_revision":null,"review_id":null,"stale":false,"knowledge_preconditions":[],"label":"good","rationale":"Fits the graph.","questions":[],"alias_decisions":[],"corrections":[],"contradictions":[],"parts":[],"attempt":1,"retries":0,"refreshes":0,"previous_failure":null,"answers":[],"application":"unapplied","detail":null,"started_at":"2026-12-11T19:54:21.440Z","finished_at":null}',NULL);
 CREATE TABLE generated_document_deliveries (
     document_id TEXT NOT NULL,
     revision INTEGER NOT NULL,
@@ -209,7 +209,7 @@ CREATE TABLE generated_document_deliveries (
     created_at TEXT,
     PRIMARY KEY (document_id, revision)
 );
-INSERT INTO "generated_document_deliveries" VALUES('gdc_5f48d5e9fd9a',1,'docs','approved','{"host": "github.com", "owner": "example", "repo": "docs", "base_branch": "main"}','docs/sign-in.md','https://github.com/example/docs/pull/1','sha','2026-12-11T08:43:47.977Z');
+INSERT INTO "generated_document_deliveries" VALUES('gdc_5c6c5d2ef2c3',1,'docs','approved','{"host": "github.com", "owner": "example", "repo": "docs", "base_branch": "main"}','docs/sign-in.md','https://github.com/example/docs/pull/1','sha','2026-12-11T19:54:21.442Z');
 CREATE TABLE generated_document_revisions (
     document_id TEXT NOT NULL,
     revision INTEGER NOT NULL CHECK (revision > 0),
@@ -225,7 +225,7 @@ CREATE TABLE generated_document_revisions (
     run_id TEXT, cited_statements TEXT, concept_links TEXT, flows TEXT,
     PRIMARY KEY (document_id, revision)
 );
-INSERT INTO "generated_document_revisions" VALUES('gdc_5f48d5e9fd9a',1,NULL,'sign-in','Sign-in','','','How to sign in.','[]','{}','2026-12-11T08:43:47.977Z','drn_9ac32bff07a2','{"stm_sign_in": "A user signs in."}',NULL,NULL);
+INSERT INTO "generated_document_revisions" VALUES('gdc_5c6c5d2ef2c3',1,NULL,'sign-in','Sign-in','','','How to sign in.','[]','{}','2026-12-11T19:54:21.442Z','drn_233346387dba','{"stm_sign_in": "A user signs in."}',NULL,NULL);
 CREATE TABLE generated_documents (
     id            TEXT PRIMARY KEY,
     slug          TEXT NOT NULL,
@@ -245,7 +245,7 @@ CREATE TABLE generated_documents (
     updated_at    TEXT NOT NULL,
     last_run_id   TEXT
 , current_revision INTEGER NOT NULL DEFAULT 1, published_revision INTEGER, delivery_binding TEXT, anchor_entity_id TEXT, pull_request_number INTEGER, pull_request_state TEXT CHECK (pull_request_state IN ('open', 'merged', 'closed')), pull_request_refreshed_at TEXT);
-INSERT INTO "generated_documents" VALUES('gdc_5f48d5e9fd9a','sign-in','Sign-in','','','How to sign in.','[]','{}','docs','{"host": "github.com", "owner": "example", "repo": "docs", "base_branch": "main"}','docs/sign-in.md','https://github.com/example/docs/pull/1','sha',NULL,'2026-12-11T08:43:47.977Z','2026-12-11T08:43:47.977Z','drn_9ac32bff07a2',1,1,'approved',NULL,1,'open','2026-12-11T08:43:47.977Z');
+INSERT INTO "generated_documents" VALUES('gdc_5c6c5d2ef2c3','sign-in','Sign-in','','','How to sign in.','[]','{}','docs','{"host": "github.com", "owner": "example", "repo": "docs", "base_branch": "main"}','docs/sign-in.md','https://github.com/example/docs/pull/1','sha',NULL,'2026-12-11T19:54:21.442Z','2026-12-11T19:54:21.442Z','drn_233346387dba',1,1,'approved',NULL,1,'open','2026-12-11T19:54:21.442Z');
 CREATE INDEX drafts_session ON drafts (session_id);
 CREATE INDEX drafts_creator ON drafts (created_by);
 CREATE INDEX draft_ops_draft ON draft_ops (draft_id);

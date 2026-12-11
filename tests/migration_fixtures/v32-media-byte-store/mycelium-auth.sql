@@ -11,7 +11,7 @@ CREATE TABLE invites (
     accepted_at TEXT,
     accepted_by TEXT REFERENCES users(id)
 );
-INSERT INTO "invites" VALUES('5de88ad5-ea27-4264-8cbc-b1ef91ffb276','bea@example.com','writer','uqogj3Qg9CRmUVZK5bqpG5tA16_tpNhh','dac60c02-4f58-444f-8d0b-8f78d23b93be','2026-12-11T08:43:47.973061+00:00',NULL,NULL,NULL);
+INSERT INTO "invites" VALUES('8de95c56-6c2a-49f6-a804-5246e6da6dbf','bea@example.com','writer','4EZwNxVGru1_1P4Kkj5HftyXurp2_EQr','98154147-0493-43d8-81ff-7b3e40c211e7','2026-12-11T19:54:21.439082+00:00',NULL,NULL,NULL);
 CREATE TABLE mcp_tokens (
     id              TEXT PRIMARY KEY,
     user_id         TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -27,8 +27,8 @@ CREATE TABLE mcp_tokens (
     prev_hash       TEXT,
     prev_expires_at TEXT
 );
-INSERT INTO "mcp_tokens" VALUES('e170e02a-96c3-4347-ae94-8eaf4efa1206','dac60c02-4f58-444f-8d0b-8f78d23b93be','laptop','75912f','a52996f091ee6a053f0bc213a03e91db43c441cf1ab6395f1a9410f19987c904','writer','2026-12-11T08:43:47.972982+00:00',NULL,NULL,NULL,NULL,NULL,NULL);
-INSERT INTO "mcp_tokens" VALUES('1031ff96-5b03-48ce-a70b-cd6c37a4751e','dac60c02-4f58-444f-8d0b-8f78d23b93be','OAuth: Claude','57ab86','eddb30c8165299d936e52333313c8ff411cef1900050504e216543e24aea016b','admin','2026-12-11T08:43:47.973198+00:00',NULL,NULL,'client-1','2026-08-01T01:00:00+00:00',NULL,NULL);
+INSERT INTO "mcp_tokens" VALUES('234a3d0d-b155-4104-a147-e52d66bf9bb0','98154147-0493-43d8-81ff-7b3e40c211e7','laptop','731fc8','eb3cb17e9856a9db14676aaabc404f26628f011a5d8e5290d28b8f12c5c05f40','writer','2026-12-11T19:54:21.439019+00:00',NULL,NULL,NULL,NULL,NULL,NULL);
+INSERT INTO "mcp_tokens" VALUES('8fb9ba0d-2f89-4b01-b93a-a92cc35cf279','98154147-0493-43d8-81ff-7b3e40c211e7','OAuth: Claude','6003e3','653c01cfe5b5dd8c99e311b6102b34641afbce5e8c152897e0e9089cb12fccba','admin','2026-12-11T19:54:21.439185+00:00',NULL,NULL,'client-1','2026-08-01T01:00:00+00:00',NULL,NULL);
 CREATE TABLE oauth_clients (
     client_id     TEXT PRIMARY KEY,
     client_name   TEXT,
@@ -71,7 +71,7 @@ CREATE TABLE oauth_refresh_tokens (
     expires_at TEXT NOT NULL,
     used_at    TEXT
 );
-INSERT INTO "oauth_refresh_tokens" VALUES('e70c89db5c853604405bce9ee77e86161aa3daa3bae38cdd6d7cc12d6ee2a87e','1031ff96-5b03-48ce-a70b-cd6c37a4751e','2026-08-01T00:00:00+00:00','2026-08-31T00:00:00+00:00',NULL);
+INSERT INTO "oauth_refresh_tokens" VALUES('e70c89db5c853604405bce9ee77e86161aa3daa3bae38cdd6d7cc12d6ee2a87e','8fb9ba0d-2f89-4b01-b93a-a92cc35cf279','2026-08-01T00:00:00+00:00','2026-08-31T00:00:00+00:00',NULL);
 CREATE TABLE users (
     id            TEXT PRIMARY KEY,
     type          TEXT NOT NULL CHECK (type IN ('human', 'service')),
@@ -87,7 +87,7 @@ CREATE TABLE users (
     UNIQUE (oidc_issuer, oidc_subject),
     UNIQUE (email)
 );
-INSERT INTO "users" VALUES('dac60c02-4f58-444f-8d0b-8f78d23b93be','human','ada@example.com','Ada','admin','active',NULL,NULL,'2026-12-11T08:43:47.972857+00:00',NULL,NULL);
+INSERT INTO "users" VALUES('98154147-0493-43d8-81ff-7b3e40c211e7','human','ada@example.com','Ada','admin','active',NULL,NULL,'2026-12-11T19:54:21.438913+00:00',NULL,NULL);
 CREATE INDEX mcp_tokens_user   ON mcp_tokens (user_id);
 CREATE INDEX mcp_tokens_hash   ON mcp_tokens (hash);
 CREATE INDEX mcp_tokens_client ON mcp_tokens (client_id);

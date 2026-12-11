@@ -8,7 +8,7 @@ CREATE TABLE media_attachments (
     attached_by TEXT,
     PRIMARY KEY (media_id, target_kind, target_id)
 );
-INSERT INTO "media_attachments" VALUES('med_ae70ec6db2b7','statement','stm_620ad0c878564c57b2ea1889178358c1','2026-12-11T08:43:47.988Z','curator');
+INSERT INTO "media_attachments" VALUES('med_8f49701b6313','statement','stm_4fa6a0126ebc482b84574c8b8b73acf2','2026-12-11T19:54:21.450Z','curator');
 CREATE TABLE media_blobs (
     media_id TEXT PRIMARY KEY REFERENCES media_items(id) ON DELETE CASCADE,
     data     BLOB NOT NULL
@@ -40,7 +40,7 @@ CREATE TABLE media_items (
     updated_at          TEXT NOT NULL,
     updated_by          TEXT
 );
-INSERT INTO "media_items" VALUES('med_ae70ec6db2b7','image/png',67,'eaa4a94ea300e0d2c775968cbe42f0b5b51ceafdeb73d64e9efddf6d4e880865',1,'2026-12-11T08:43:47.988Z','The sign-in form','Signing in','uploaded',NULL,NULL,NULL,'["external-technical"]','curator','2026-12-11T08:43:47.990Z',NULL,'2026-12-11T08:43:47.988Z','curator','2026-12-11T08:43:47.988Z','curator');
+INSERT INTO "media_items" VALUES('med_8f49701b6313','image/png',67,'eaa4a94ea300e0d2c775968cbe42f0b5b51ceafdeb73d64e9efddf6d4e880865',1,'2026-12-11T19:54:21.450Z','The sign-in form','Signing in','uploaded',NULL,NULL,NULL,'["external-technical"]','curator','2026-12-11T19:54:21.451Z',NULL,'2026-12-11T19:54:21.450Z','curator','2026-12-11T19:54:21.450Z','curator');
 CREATE TABLE media_uploads (
     token_hash    TEXT PRIMARY KEY,
     metadata_json TEXT NOT NULL,

@@ -936,14 +936,7 @@ def import_substrate(
             _restore_review_settings(data_dir / PROMPTS_DB_NAME, review_settings)
         _restore_model_settings(data_dir / PROMPTS_DB_NAME, models)
         _restore_product_settings(data_dir / PROMPTS_DB_NAME, products)
-        for section, rows in sections.items():
-            with closing(_connect_auxiliary(data_dir / section.db_name)) as conn:
-                section.migrate(conn)
-                if section.manifest_flag == MEDIA_FLAG and media_restore is not None:
-                    # Before the rows that name them, so a restore that stops
-                    # here leaves no item without its bytes.
-                    media_restore.write(conn)
-                _replace_section_rows(conn, section, rows)
+        _restore_sections(data_dir, sections, media_restore)
         documentation_archive.restore(data_dir, documentation)
 
         settings_db = prompt_store.connect(data_dir / PROMPTS_DB_NAME)
@@ -1085,6 +1078,21 @@ def _unpack_legacy_media_bytes(staging: Path) -> None:
             target.parent.mkdir(exist_ok=True)
             target.write_bytes(data)
     kept.replace(member)
+
+
+def _restore_sections(
+    data_dir: Path,
+    sections: dict[_Section, dict[str, list[dict[str, Any]]]],
+    media_restore: _MediaRestore | None,
+) -> None:
+    for section, rows in sections.items():
+        with closing(_connect_auxiliary(data_dir / section.db_name)) as conn:
+            section.migrate(conn)
+            if section.manifest_flag == MEDIA_FLAG and media_restore is not None:
+                # Before the rows that name them, so a restore that stops
+                # here leaves no item without its bytes.
+                media_restore.write(conn)
+            _replace_section_rows(conn, section, rows)
 
 
 @dataclass(frozen=True)
