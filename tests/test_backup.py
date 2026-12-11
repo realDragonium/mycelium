@@ -371,6 +371,19 @@ def test_media_bytes_that_do_not_match_their_hash_refuse_the_restore(tmp_path):
     assert not (tmp_path / "dst" / "mycelium.db").exists()
 
 
+def test_export_refuses_while_bytes_still_wait_in_the_media_database(tmp_path):
+    src = tmp_path / "src"
+    src.mkdir()
+    _seed_substrate(src)
+    with closing(media_store.connect(src / media_store.DB_NAME)) as conn:
+        media_store.migrate(conn)
+        key = _seed_media_item(conn, media_samples.png())
+        media_samples.legacy_bytes_table(conn, {key.media_id: media_samples.png()})
+
+    with pytest.raises(ValueError, match="Start the instance once"):
+        backup.export_substrate(src, tmp_path / "snap.tar.gz")
+
+
 def test_a_forced_restore_without_media_keeps_the_media_already_there(tmp_path):
     src = tmp_path / "src"
     src.mkdir()

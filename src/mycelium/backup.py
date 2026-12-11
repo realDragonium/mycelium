@@ -527,6 +527,12 @@ def _archive_media_bytes(
                 f"Media {key.media_id} was replaced or deleted while the export "
                 "ran, so the archive would miss its bytes. Run the export again."
             )
+        if data is None and _awaits_move(snapshot, key):
+            raise ValueError(
+                f"The bytes of media {key.media_id} are still in the media "
+                "database, where an earlier build kept them. Start the instance "
+                "once on this build, which moves them, then export."
+            )
         if data is None:
             absent.append(key.media_id)
             continue
@@ -539,6 +545,15 @@ def _archive_media_bytes(
             "these items without them",
             ", ".join(absent),
         )
+
+
+def _awaits_move(snapshot: sqlite3.Connection, key: BlobKey) -> bool:
+    """Whether startup has yet to move the item's bytes to the byte store.
+    Bytes that do not match the item's hash are never moved."""
+    held = snapshot.execute(
+        "SELECT data FROM media_blobs WHERE media_id = ?", (key.media_id,)
+    ).fetchone()
+    return held is not None and hashlib.sha256(held[0]).hexdigest() == key.sha256
 
 
 def _media_changed(data_dir: Path, key: BlobKey) -> bool:

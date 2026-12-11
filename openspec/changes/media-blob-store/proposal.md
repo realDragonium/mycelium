@@ -18,7 +18,7 @@ Not part of this change: presigned or public URLs, a CDN, thumbnails, transcodin
 
 - **Upgrade:** the first start on this build moves existing media bytes out of the database. Take a backup first: the previous build finds no media bytes afterwards. The database file does not shrink until the later change that drops the old table.
 - **Rollback:** the previous build serves the media it stored itself. Media uploaded or replaced on this build has no bytes there.
-- **Backups by file copy** now need the `media/` directory beside the databases, copied after them.
+- **Backups by file copy** now need the `media/` directory beside the databases, taken with the server stopped.
 - **Deployments on ephemeral disk** must set `MYCELIUM_MEDIA_STORE` to a bucket; with the default, bytes are written to the disk that is lost.
 - **New dependency:** an S3 client, installed with the `s3` extra and included in the published server image.
 - A bucket with versioning keeps removed bytes as noncurrent versions until its lifecycle rules expire them; that is the operator's configuration.

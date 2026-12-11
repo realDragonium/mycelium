@@ -589,8 +589,12 @@ AWS_SECRET_ACCESS_KEY=<R2 secret access key>
   set: check it in the host's own entrypoint.
 - **A bucket with versioning** keeps removed bytes as noncurrent versions
   until its lifecycle rules expire them.
-- **Backing up by copying files:** copy the databases first, then `media/`,
-  so no copied item names bytes that the copy lacks.
+- **Backing up by copying files:** stop the server first. Media replaced or
+  deleted during the copy leaves an item whose bytes the copy lacks. Use
+  `mycelium export` to back up a running instance.
+- **Bucket credentials** need to list the bucket as well as get, put and
+  delete its objects. Without the list permission, S3 answers "access
+  denied" instead of "not found" for a missing object, and reads fail.
 
 An instance upgraded from a build that kept the bytes in `mycelium-media.db`
 moves them to the byte store at its first start and deletes them from the
@@ -600,8 +604,7 @@ database. Take a backup before upgrading:
   previous build finds no bytes in an upgraded database, and an archive
   written by this build restores there without media bytes.
 - **Start the upgraded instance once before exporting it.** Until then its
-  bytes are still in the database, and the archive carries the items without
-  them.
+  bytes are still in the database, and the export refuses.
 - **The database file keeps its size** until it is vacuumed.
 
 An export fails and asks to be run again when media is replaced or deleted

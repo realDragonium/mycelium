@@ -39,7 +39,7 @@
 - [x] 6.3 Import `media_blobs` records of earlier archives into the store
 - [x] 6.4 Keep the target's `media/` directory when an archive without media is force-imported
 - [x] 6.5 Test a round trip, an earlier archive, damaged bytes and a no-media restore
-- [x] 6.6 Fail an export when an item is replaced or deleted while it runs
+- [x] 6.6 Fail an export when an item is replaced or deleted while it runs, or when its bytes still wait in the media database
 
 ## 7. Documentation
 

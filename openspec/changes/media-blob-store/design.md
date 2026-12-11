@@ -43,7 +43,7 @@ Moving between stores is `mycelium export` then `import` into an instance config
 
 During the migration phase, each `media_blobs` row is written to the byte store and then deleted, one item at a time, so an interrupted start loses nothing and the next one carries on. Bytes that do not match the item's recorded hash are logged and left in the table: one damaged item should not keep the whole instance down. Nothing else reads the table.
 
-Keeping the rows for a rollback was rejected. It needed a fallback read in export and publishing, repeated the copy check at every start, and let an export archive bytes that do not match their hash. The cost of dropping it: going back to the previous build means restoring a backup taken before the upgrade, and an export archives media bytes only once the instance has started on this build. An archive written by this build is not for the previous build, which would restore its media items without bytes.
+Keeping the rows for a rollback was rejected. It needed a fallback read in export and publishing, repeated the copy check at every start, and let an export archive bytes that do not match their hash. The cost of dropping it: going back to the previous build means restoring a backup taken before the upgrade, and an export refuses until the instance has started on this build once. An archive written by this build is not for the previous build, which would restore its media items without bytes.
 
 The emptied table stays in the schema so that upgraded and fresh instances match; a later change drops it and reclaims the space.
 
