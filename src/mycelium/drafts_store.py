@@ -153,10 +153,8 @@ DRAFTS_SOURCE_INDEX = (
     "WHERE source_repository IS NOT NULL"
 )
 
-#: Op kinds that are records for the curator, not tool calls: replay skips them
-#: by membership rather than by name-matching scattered through the replayer.
+#: A record for the curator, not a tool call: replay skips it.
 ALIAS_SUGGESTION_KIND = "alias_suggestion"
-NON_REPLAYING_OP_KINDS = frozenset({"flag", ALIAS_SUGGESTION_KIND})
 
 
 class DraftSource(TypedDict):
@@ -621,151 +619,77 @@ def list_ops(conn: sqlite3.Connection, draft_id: str) -> list[sqlite3.Row]:
 def remove_op(
     conn: sqlite3.Connection,
     draft_id: str,
-    seq: int,
-    *,
-    expected_revision: int | None = None,
-) -> int | None:
-    _check_no_active_application(conn, draft_id)
-    revision_clause = "" if expected_revision is None else " AND revision = ?"
-    protected = conn.execute(
-        "SELECT kind FROM draft_ops WHERE draft_id = ? AND seq = ?", (draft_id, seq)
-    ).fetchone()
-    if protected is not None and protected["kind"] == ALIAS_SUGGESTION_KIND:
-        raise ValueError(
-            "Reject alias suggestions through the alias suggestion review screen."
-        )
-    params: tuple[object, ...] = (draft_id, seq, draft_id)
-    if expected_revision is not None:
-        params = (*params, expected_revision)
-    cur = conn.execute(
-        "DELETE FROM draft_ops WHERE draft_id = ? AND seq = ? AND EXISTS ("
-        "SELECT 1 FROM drafts WHERE id = ? AND decided_at IS NULL"
-        + revision_clause
-        + ")",
-        params,
-    )
-    if cur.rowcount == 0:
-        row = get_draft(conn, draft_id)
-        if row is not None and expected_revision is not None:
-            _check_revision(row, expected_revision)
-        return None
-    return current_revision(conn, draft_id)
-
-
-def remove_op_by_ref(
-    conn: sqlite3.Connection,
-    draft_id: str,
     operation_ref: str,
     *,
     expected_revision: int | None = None,
 ) -> int | None:
-    revision_clause = "" if expected_revision is None else " AND revision = ?"
-    protected = conn.execute(
-        "SELECT kind FROM draft_ops WHERE draft_id = ? AND id = ?",
-        (draft_id, operation_ref),
-    ).fetchone()
-    if protected is not None and protected["kind"] == ALIAS_SUGGESTION_KIND:
-        raise ValueError(
-            "Reject alias suggestions through the alias suggestion review screen."
-        )
-    params: tuple[object, ...] = (draft_id, operation_ref, draft_id)
-    if expected_revision is not None:
-        params = (*params, expected_revision)
-    cur = conn.execute(
-        "DELETE FROM draft_ops WHERE draft_id = ? AND id = ? AND EXISTS ("
-        "SELECT 1 FROM drafts WHERE id = ? AND decided_at IS NULL"
-        + revision_clause
-        + ")",
-        params,
+    """Remove one operation of an undecided draft. Returns the draft's new
+    revision, or None when the draft is decided or holds no such operation."""
+    _editable_op_kind(conn, draft_id, operation_ref)
+    return _change_op(
+        conn, "DELETE FROM draft_ops", (), draft_id, operation_ref, expected_revision
     )
-    if cur.rowcount == 0:
-        row = get_draft(conn, draft_id)
-        if row is not None and expected_revision is not None:
-            _check_revision(row, expected_revision)
-        return None
-    return current_revision(conn, draft_id)
 
 
 def update_op_payload(
     conn: sqlite3.Connection,
     draft_id: str,
-    seq: int,
-    payload: dict,
-    *,
-    expected_revision: int | None = None,
-) -> int | None:
-    _check_no_active_application(conn, draft_id)
-    row = conn.execute(
-        "SELECT kind FROM draft_ops WHERE draft_id = ? AND seq = ?",
-        (draft_id, seq),
-    ).fetchone()
-    if row is not None and row["kind"] == ALIAS_SUGGESTION_KIND:
-        raise ValueError(
-            "Use the alias suggestion review screen to change this operation."
-        )
-    if row is not None and row["kind"] == "add_links":
-        reject_entity_statement_additions(payload.get("links"))
-    revision_clause = "" if expected_revision is None else " AND revision = ?"
-    params: tuple[object, ...] = (_json.dumps(payload), draft_id, seq, draft_id)
-    if expected_revision is not None:
-        params = (*params, expected_revision)
-    cur = conn.execute(
-        "UPDATE draft_ops SET payload_json = ? WHERE draft_id = ? AND seq = ? "
-        "AND EXISTS (SELECT 1 FROM drafts WHERE id = ? AND decided_at IS NULL"
-        + revision_clause
-        + ")",
-        params,
-    )
-    if cur.rowcount == 0:
-        draft = get_draft(conn, draft_id)
-        if draft is not None and expected_revision is not None:
-            _check_revision(draft, expected_revision)
-        return None
-    return current_revision(conn, draft_id)
-
-
-def update_op_payload_by_ref(
-    conn: sqlite3.Connection,
-    draft_id: str,
     operation_ref: str,
     payload: dict,
     *,
     expected_revision: int | None = None,
 ) -> int | None:
+    """Replace one operation's payload on an undecided draft. Returns as
+    `remove_op` does."""
+    if _editable_op_kind(conn, draft_id, operation_ref) == "add_links":
+        reject_entity_statement_additions(payload.get("links"))
+    return _change_op(
+        conn,
+        "UPDATE draft_ops SET payload_json = ?",
+        (_json.dumps(payload),),
+        draft_id,
+        operation_ref,
+        expected_revision,
+    )
+
+
+def _editable_op_kind(
+    conn: sqlite3.Connection, draft_id: str, operation_ref: str
+) -> str | None:
+    _check_no_active_application(conn, draft_id)
     row = conn.execute(
         "SELECT kind FROM draft_ops WHERE draft_id = ? AND id = ?",
         (draft_id, operation_ref),
     ).fetchone()
     if row is None:
-        draft = get_draft(conn, draft_id)
-        if draft is not None:
-            _check_revision(draft, expected_revision)
         return None
     if row["kind"] == ALIAS_SUGGESTION_KIND:
         raise ValueError(
-            "Use the alias suggestion review screen to change this operation."
+            "Decide alias suggestions on the alias suggestion review screen."
         )
-    if row["kind"] == "add_links":
-        reject_entity_statement_additions(payload.get("links"))
+    return str(row["kind"])
+
+
+def _change_op(
+    conn: sqlite3.Connection,
+    statement: str,
+    values: tuple[object, ...],
+    draft_id: str,
+    operation_ref: str,
+    expected_revision: int | None,
+) -> int | None:
     revision_clause = "" if expected_revision is None else " AND revision = ?"
-    params: tuple[object, ...] = (
-        _json.dumps(payload),
-        draft_id,
-        operation_ref,
-        draft_id,
-    )
-    if expected_revision is not None:
-        params = (*params, expected_revision)
-    cur = conn.execute(
-        "UPDATE draft_ops SET payload_json = ? WHERE draft_id = ? AND id = ? "
-        "AND EXISTS (SELECT 1 FROM drafts WHERE id = ? AND decided_at IS NULL"
+    revision = () if expected_revision is None else (expected_revision,)
+    changed = conn.execute(
+        statement + " WHERE draft_id = ? AND id = ? AND EXISTS ("
+        "SELECT 1 FROM drafts WHERE id = ? AND decided_at IS NULL"
         + revision_clause
         + ")",
-        params,
-    )
-    if cur.rowcount == 0:
+        (*values, draft_id, operation_ref, draft_id, *revision),
+    ).rowcount
+    if not changed:
         draft = get_draft(conn, draft_id)
-        if draft is not None and expected_revision is not None:
+        if draft is not None:
             _check_revision(draft, expected_revision)
         return None
     return current_revision(conn, draft_id)
