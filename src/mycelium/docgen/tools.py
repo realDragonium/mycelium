@@ -30,6 +30,8 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
+from pydantic import JsonValue
+
 from ..agentloop import read_tool_defs
 from ..ask.substrate import ToolSpec
 from .schema import FLOW_DEFINITIONS, FlowDefinition, ReviewCheck, ReviewFinding
@@ -166,7 +168,7 @@ _GAP_SCHEMA: dict[str, Any] = {
 }
 
 
-def emit_tool_def() -> dict[str, Any]:
+def emit_tool_def() -> dict[str, object]:
     """The single terminal tool. `strict` guarantees schema-valid inputs."""
     return {
         "name": EMIT_TOOL,
@@ -183,7 +185,7 @@ def emit_tool_def() -> dict[str, Any]:
     }
 
 
-def gap_tool_def() -> dict[str, Any]:
+def gap_tool_def() -> dict[str, object]:
     """`report_knowledge_gap`, the one reader-role write the loop offers."""
     return {
         "name": GAP_TOOL,
@@ -202,7 +204,7 @@ def gap_tool_def() -> dict[str, Any]:
 
 def resolve_tool_def(
     catalogue: dict[str, list[str]], preferred: str | None
-) -> dict[str, Any]:
+) -> dict[str, object]:
     """The forced tool of the resolution turn, built from the live catalogue.
 
     The enums ARE the store's contents, so a set added in documentation
@@ -250,7 +252,7 @@ def resolve_tool_def(
     }
 
 
-def review_tool_def(*, check_exposure: bool) -> dict[str, Any]:
+def review_tool_def(*, check_exposure: bool) -> dict[str, object]:
     """The reviewer's one forced tool, shaped only for checks it can run.
 
     Omitting exposure altogether when the set has no rules makes
@@ -316,14 +318,16 @@ def review_tool_def(*, check_exposure: bool) -> dict[str, Any]:
     }
 
 
-def build_tools(read_specs: list[ToolSpec]) -> list[dict[str, Any]]:
+def build_tools(read_specs: list[ToolSpec]) -> list[dict[str, object]]:
     """Full tool list handed to the model: the allowed read primitives, the
     knowledge-gap report, and the emit terminal."""
     offered = [spec for spec in read_specs if spec.name in READ_TOOLS]
     return read_tool_defs(offered) + [gap_tool_def(), emit_tool_def()]
 
 
-def parse_emit_input(data: dict[str, Any]) -> tuple[str, str, list[str], list[str]]:
+def parse_emit_input(
+    data: dict[str, JsonValue],
+) -> tuple[str, str, list[str], list[str]]:
     """Parse an `emit_document` tool input into (title, body, ids, gaps).
 
     Wire shape only — raises `ValueError` for the loop's re-prompt path. What
@@ -345,7 +349,7 @@ def parse_emit_input(data: dict[str, Any]) -> tuple[str, str, list[str], list[st
     return title.strip(), body, ids, gaps
 
 
-def parse_emit_flows(data: dict[str, Any]) -> list[FlowDefinition]:
+def parse_emit_flows(data: dict[str, JsonValue]) -> list[FlowDefinition]:
     """The flows an `emit_document` input submits; none when it has no `flows`.
 
     Wire shape only, as `parse_emit_input`: whether a flow may stand is the
@@ -355,7 +359,7 @@ def parse_emit_flows(data: dict[str, Any]) -> list[FlowDefinition]:
 
 
 def parse_review_input(
-    data: dict[str, Any], *, check_exposure: bool
+    data: dict[str, JsonValue], *, check_exposure: bool
 ) -> tuple[ReviewCheck, ReviewCheck]:
     """Parse review wire input into ``(exposure, conformance)``.
 

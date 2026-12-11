@@ -11,8 +11,8 @@ loop keeps the core testable with plain data.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any
 
 from pydantic import JsonValue
 
@@ -25,7 +25,7 @@ class TraceBuilder:
     question: str
     run: RunTrace
     prompts: list[ai_prompts.Reference] = field(default_factory=list)
-    sub_question_ledger: list[dict[str, Any]] = field(default_factory=list)
+    sub_question_ledger: list[dict[str, object]] = field(default_factory=list)
     adjacency_note: str | None = None
     evidence_checks: list[dict[str, JsonValue]] = field(default_factory=list)
     combined_reads: list[JsonValue] = field(default_factory=list)
@@ -35,8 +35,8 @@ class TraceBuilder:
         *,
         outcome: str,
         latency_ms: float,
-        floor: dict[str, Any],
-    ) -> dict[str, Any]:
+        floor: Mapping[str, object],
+    ) -> dict[str, object]:
         run = self.run
         # Where the wall-clock went, persisted (not just in the flamegraph): the
         # collapsed per-phase totals, plus each model turn's own latency so an

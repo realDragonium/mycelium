@@ -14,8 +14,8 @@ loop keeps the core testable with plain data.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any
 
 from ..agentloop import RunTrace
 
@@ -26,9 +26,9 @@ class TraceBuilder:
     #: length of the input text actually processed (after any truncation).
     input_chars: int = 0
     #: the per-candidate reconcile ledger (list of dicts from CandidateLedger).
-    candidate_ledger: list[dict[str, Any]] = field(default_factory=list)
+    candidate_ledger: list[dict[str, object]] = field(default_factory=list)
     #: the ops queued into the draft (list of dicts from ProposedOp).
-    proposed_ops: list[dict[str, Any]] = field(default_factory=list)
+    proposed_ops: list[dict[str, object]] = field(default_factory=list)
     #: contradictions + hard-validation failures, with reasons.
     flagged: list[str] = field(default_factory=list)
     #: candidates skipped as duplicates ("candidate :: existing_id").
@@ -41,8 +41,8 @@ class TraceBuilder:
         *,
         outcome: str,
         latency_ms: float,
-        floor: dict[str, Any],
-    ) -> dict[str, Any]:
+        floor: Mapping[str, object],
+    ) -> dict[str, object]:
         run = self.run
         return {
             "model": run.model,

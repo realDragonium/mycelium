@@ -13,8 +13,9 @@ core testable with plain data.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any, Literal, NotRequired, TypedDict
+from typing import Literal, NotRequired, TypedDict
 
 from ..agentloop import RunTrace
 
@@ -69,7 +70,7 @@ class TraceBuilder:
     #: blank body). The anti-invention gate's own record.
     refused_emits: list[str] = field(default_factory=list)
     #: One entry per independent review. The reviewer gate's own record.
-    reviews: list[dict[str, Any]] = field(default_factory=list)
+    reviews: list[dict[str, object]] = field(default_factory=list)
     #: Concept links of the last submission that matched no single concept.
     unmatched_links: list[str] = field(default_factory=list)
 
@@ -95,9 +96,9 @@ class TraceBuilder:
         *,
         outcome: str,
         latency_ms: float,
-        grounding: dict[str, Any],
+        grounding: Mapping[str, int],
         cited: list[str],
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         run = self.run
         return {
             "run_id": self.run_id,

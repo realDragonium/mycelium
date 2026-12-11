@@ -23,13 +23,16 @@ from collections.abc import Iterable, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, NotRequired, Protocol, TypedDict
+from typing import TYPE_CHECKING, NotRequired, Protocol, TypedDict
 
 import httpx
 
 from . import ai
 from .product_settings import LoopLimits
 from .tracing import SpanRecorder
+
+if TYPE_CHECKING:
+    from .ask.substrate import SubstrateReader, ToolSpec
 
 _TRACE_WRITE_LOCK = threading.Lock()
 
@@ -124,7 +127,7 @@ def first_tool_use(resp: ai.ModelResponse) -> ai.ToolUse | None:
     return next(iter(tool_uses(resp)), None)
 
 
-def serialize(result: Any) -> str:
+def serialize(result: object) -> str:
     try:
         text = json.dumps(result, ensure_ascii=False, default=str)
     except Exception:  # noqa: BLE001
@@ -139,14 +142,14 @@ def serialize(result: Any) -> str:
     return text
 
 
-def substrate_has(substrate: Any, name: str) -> bool:
+def substrate_has(substrate: SubstrateReader, name: str) -> bool:
     has = getattr(substrate, "has", None)
     if callable(has):
         return bool(has(name))
     return any(spec.name == name for spec in substrate.tool_specs())
 
 
-def collect_statement_ids(obj: Any, acc: set[str]) -> None:
+def collect_statement_ids(obj: object, acc: set[str]) -> None:
     """Recursively gather statement ids (`stm_…`) out of a tool result.
 
     What a loop has actually seen, from arbitrarily-shaped read results.
@@ -172,7 +175,7 @@ def ids_present_in(text: str, ids: Iterable[str]) -> set[str]:
 
 
 def append_tool_result(
-    messages: list[dict[str, Any]], tool_use_id: str, content: str, *, is_error: bool
+    messages: list[dict[str, object]], tool_use_id: str, content: str, *, is_error: bool
 ) -> None:
     """Answer one tool_use with already-serialized text, keeping all results
     for one assistant turn in its following user message."""
@@ -198,7 +201,7 @@ def append_tool_result(
 
 
 def append_tool_error(
-    messages: list[dict[str, Any]], tool_use_id: str, message: str
+    messages: list[dict[str, object]], tool_use_id: str, message: str
 ) -> None:
     append_tool_result(messages, tool_use_id, message, is_error=True)
 
@@ -208,7 +211,7 @@ def append_tool_error(
 # --------------------------------------------------------------------------- #
 
 
-def read_tool_defs(specs: list[Any]) -> list[dict[str, Any]]:
+def read_tool_defs(specs: list[ToolSpec]) -> list[dict[str, object]]:
     """The read primitives, as tool defs for the model — the shared head of each
     package's `build_tools` (terminal tools are appended per package)."""
     return [
@@ -226,13 +229,13 @@ def read_tool_defs(specs: list[Any]) -> list[dict[str, Any]]:
 @dataclass
 class ToolCallRecord:
     name: str
-    arguments: dict[str, Any]
+    arguments: dict[str, object]
     result_size: int
     ok: bool
     counts_as_op: bool
     error: str | None = None
 
-    def as_dict(self) -> dict[str, Any]:
+    def as_dict(self) -> dict[str, object]:
         return {
             "name": self.name,
             "arguments": self.arguments,
@@ -243,7 +246,7 @@ class ToolCallRecord:
         }
 
 
-def _result_size(result: Any) -> int:
+def _result_size(result: object) -> int:
     """Cheap, robust size signal for a tool result (count of items, else chars)."""
     if result is None:
         return 0
@@ -311,8 +314,8 @@ class RunTrace:
     def record_tool_call(
         self,
         name: str,
-        arguments: dict[str, Any],
-        result: Any,
+        arguments: Mapping[str, object],
+        result: object,
         *,
         ok: bool,
         counts_as_op: bool,

@@ -310,7 +310,7 @@ class _RunContext:
     review_instructions: str
     messages: list[dict[str, Any]] = field(default_factory=list)
     system_prompt: str = ""
-    tools: list[dict[str, Any]] = field(default_factory=list)
+    tools: list[dict[str, object]] = field(default_factory=list)
     guideline_set: str | None = None
     document_type: str | None = None
     exposure: str | None = None
@@ -678,7 +678,7 @@ def _unresolvable(ctx: _RunContext, reason: str) -> None:
 
 
 def _resolution_turn(
-    ctx: _RunContext, messages: list[dict[str, Any]], tool: dict[str, Any]
+    ctx: _RunContext, messages: list[dict[str, object]], tool: dict[str, object]
 ) -> tuple[str, str, str, str] | None:
     """One forced `choose_guideline_set` call, as (tool_use_id, set, type,
     reason). None on an API or shape failure, with the reason noted."""
@@ -1550,7 +1550,9 @@ def _merged_gaps(ctx: _RunContext, declared: list[str]) -> list[str]:
     return out
 
 
-def _build_trace(ctx: _RunContext, outcome: str, *, cited: list[str]) -> dict[str, Any]:
+def _build_trace(
+    ctx: _RunContext, outcome: str, *, cited: list[str]
+) -> dict[str, object]:
     trace: TraceBuilder = ctx.trace
     latency_ms = (time.monotonic() - ctx.start) * 1000.0
     record = trace.build(

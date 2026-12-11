@@ -23,7 +23,7 @@ import json
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypedDict
 
 import httpx
 from pydantic import JsonValue, TypeAdapter
@@ -129,7 +129,7 @@ class _RunContext:
     client: ai.ClaudeClient | httpx.Client | None
     substrate: SubstrateReader
     config: AskConfig
-    tools: list[dict[str, Any]]
+    tools: list[dict[str, object]]
     messages: list[dict[str, object]]
     trace: TraceBuilder
     start: float
@@ -580,7 +580,7 @@ def _forced_finalize(reason: str, ctx: _RunContext) -> Answered:
 
 
 def _finish_answer(
-    tool_input: dict[str, Any],
+    tool_input: dict[str, JsonValue],
     ctx: _RunContext,
     *,
     degraded: bool,
@@ -588,43 +588,43 @@ def _finish_answer(
     trace: TraceBuilder = ctx.trace
     parsed = AnswerInput.model_validate(tool_input)
     expanded = ctx.evidence.expand(parsed.provenance)
-    tool_input = {**parsed.model_dump(), "provenance": expanded}
+    answer = {**parsed.model_dump(), "provenance": expanded}
     if ctx.evidence.omitted:
-        tool_input["gaps"] = [
+        answer["gaps"] = [
             *parsed.gaps,
             "Retrieved context exceeded configured limits; some evidence or relationships were omitted.",
         ]
         if parsed.confidence == "high":
-            tool_input["confidence"] = "medium"
+            answer["confidence"] = "medium"
     if not expanded:
-        tool_input["confidence"] = "low"
-        tool_input["gaps"] = [*tool_input["gaps"], "No statement evidence was cited."]
+        answer["confidence"] = "low"
+        answer["gaps"] = [*answer["gaps"], "No statement evidence was cited."]
     trace.sub_question_ledger = []
     trace.adjacency_note = f"{_floor_state(ctx)['adjacency_research']} grounded adjacency searches completed"
     if ctx.deltas.text and ctx.deltas.text != parsed.answer:
         ctx.deltas.reset()
     # After the streamed text is judged, so numbering refs never retracts it:
     # the completed result carries the corrected answer.
-    tool_input["answer"] = number_refs(parsed.answer, ctx.evidence.by_ref, expanded)
+    answer["answer"] = number_refs(parsed.answer, ctx.evidence.by_ref, expanded)
     if degraded:
-        tool_input["gaps"] = [
-            *tool_input["gaps"],
+        answer["gaps"] = [
+            *answer["gaps"],
             f"Finalization was forced ({trace.run.forced_finalize}); evidence checks or answer completion may be incomplete.",
         ]
         trace.run.degraded = True
         # A degraded finalize aborted the normal loop — the answer cannot be
         # high/medium confidence (acceptance: "degrade to a low-confidence
         # partial"). Enforce it in code, not just in the prompt.
-        if tool_input.get("confidence") != "low":
-            tool_input = dict(tool_input)
-            tool_input["confidence"] = "low"
+        if answer.get("confidence") != "low":
+            answer = dict(answer)
+            answer["confidence"] = "low"
             trace.run.notes.append("confidence floored to low on degraded finalize")
     trace_dict = _build_trace(ctx, "answered")
-    return answered_from_tool_input(tool_input, trace_dict)
+    return answered_from_tool_input(answer, ctx.question, trace_dict)
 
 
 def _finish_clarification(
-    tool_input: dict[str, Any], ctx: _RunContext
+    tool_input: dict[str, JsonValue], ctx: _RunContext
 ) -> NeedsClarification:
     trace_dict = _build_trace(ctx, "needs_clarification")
     return clarification_from_tool_input(tool_input, trace_dict)
@@ -658,7 +658,7 @@ def _fallback_answer(ctx: _RunContext, *, gap: str) -> Answered:
     )
 
 
-def _build_trace(ctx: _RunContext, outcome: str) -> dict[str, Any]:
+def _build_trace(ctx: _RunContext, outcome: str) -> dict[str, object]:
     trace: TraceBuilder = ctx.trace
     latency_ms = (time.monotonic() - ctx.start) * 1000.0
     record = trace.build(
@@ -686,7 +686,14 @@ def _build_trace(ctx: _RunContext, outcome: str) -> dict[str, Any]:
 # --------------------------------------------------------------------------- #
 
 
-def _floor_state(ctx: _RunContext) -> dict[str, Any]:
+class FloorState(TypedDict):
+    recon: bool
+    targeted_retrievals: int
+    adjacency_research: int
+    satisfied: bool
+
+
+def _floor_state(ctx: _RunContext) -> FloorState:
     targeted = len(ctx.ops_after_recon)
     adjacency = sum(check.adjacency for check in ctx.ops_after_recon)
     recon_ok = bool(ctx.trace.run.tool_calls and ctx.trace.run.tool_calls[0].ok)
@@ -708,7 +715,7 @@ def _eligible_sources(evidence: Evidence, targeted_ids: set[str]) -> str:
     return "Refs that qualify as adjacency_sources: " + ", ".join(refs) + "."
 
 
-def _floor_detail(floor: dict[str, Any]) -> str:
+def _floor_detail(floor: FloorState) -> str:
     return (
         f"So far: {floor['targeted_retrievals']} targeted retrieval(s) and "
         f"{floor['adjacency_research']} adjacency re-search(es) after recon."
