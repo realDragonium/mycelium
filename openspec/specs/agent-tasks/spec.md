@@ -147,7 +147,7 @@ The system SHALL let whoever queued a task, or an admin, call `get_agent_task(ta
 - **THEN** the task is `done` and its `result` names the created draft
 
 ### Requirement: External agent for every model action
-The system SHALL let an admin set any model action to External agent (`external_agent: true` on `PATCH /api/model-settings/{action}`, or on `PATCH /api/draft-review/settings` for draft review), after which its model work is queued as agent tasks, or for `ask` done by the caller's own agent, instead of calling a provider. `GET /api/model-settings` reports `external_agent`, `agent_review` and `agent_supported` per action.
+The system SHALL let an admin set any model action to External agent (`external_agent: true` on `PATCH /api/model-settings/{action}`, or on `PATCH /api/draft-review/settings` for draft review), after which its model work is queued as agent tasks, or for `ask` done by the caller's own agent, instead of calling a provider. `GET /api/model-settings` reports `external_agent` and `agent_review` per action.
 
 #### Scenario: Documentation set to External agent
 - **WHEN** documentation is set to External agent and a writer requests a document without a `provider`
