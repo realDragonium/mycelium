@@ -166,7 +166,7 @@ _EMIT_SCHEMA: dict[str, Any] = {
 }
 
 
-def emit_tool_def() -> dict:
+def emit_tool_def() -> dict[str, Any]:
     """The single terminal tool. `strict` guarantees schema-valid inputs."""
     return {
         "name": EMIT_TOOL,
@@ -185,12 +185,14 @@ def emit_tool_def() -> dict:
     }
 
 
-def build_tools(read_specs: list[ToolSpec]) -> list[dict]:
+def build_tools(read_specs: list[ToolSpec]) -> list[dict[str, Any]]:
     """Full tool list handed to the model: read primitives + the emit terminal."""
     return read_tool_defs(read_specs) + [emit_tool_def()]
 
 
-def parse_emit_input(data: dict) -> tuple[list[dict], list[dict], list[str], list[str]]:
+def parse_emit_input(
+    data: dict[str, Any],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str], list[str]]:
     """Parse an `emit_draft` tool input into (ops, ledger, flagged, skipped).
 
     Each op's `payload_json` string is parsed here into a `payload` dict, so the
@@ -209,7 +211,7 @@ def parse_emit_input(data: dict) -> tuple[list[dict], list[dict], list[str], lis
     if not isinstance(raw_ops, list):
         raise ValueError("ops must be an array")
 
-    ops: list[dict] = []
+    ops: list[dict[str, Any]] = []
     for i, raw in enumerate(raw_ops):
         if not isinstance(raw, dict):
             raise ValueError(f"ops[{i}] is not an object")
@@ -240,12 +242,12 @@ def parse_emit_input(data: dict) -> tuple[list[dict], list[dict], list[str], lis
     return ops, ledger, flagged, skipped
 
 
-def _parse_ledger(raw: Any) -> list[dict]:
+def _parse_ledger(raw: Any) -> list[dict[str, Any]]:
     if raw is None:
         return []
     if not isinstance(raw, list):
         raise ValueError("ledger must be an array")
-    out: list[dict] = []
+    out: list[dict[str, Any]] = []
     for i, row in enumerate(raw):
         if not isinstance(row, dict):
             raise ValueError(f"ledger[{i}] is not an object")

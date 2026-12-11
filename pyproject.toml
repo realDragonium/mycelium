@@ -82,21 +82,12 @@ untyped_calls_exclude = [
 # and delete the entry; never add a module to this list.
 [[tool.mypy.overrides]]
 module = [
-    "mycelium.agentloop",
-    "mycelium.ask.loop",
     "mycelium.ask.schema",
     "mycelium.ask.substrate",
-    "mycelium.ask.tools",
-    "mycelium.ask.trace",
-    "mycelium.docgen.loop",
     "mycelium.docgen.schema",
-    "mycelium.docgen.tools",
-    "mycelium.docgen.trace",
     "mycelium.drafts_store",
     "mycelium.ingest.loop",
     "mycelium.ingest.schema",
-    "mycelium.ingest.tools",
-    "mycelium.ingest.trace",
 ]
 disallow_any_generics = false
 

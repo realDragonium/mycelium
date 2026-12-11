@@ -13,7 +13,7 @@ evidence references. The harness supplies deterministic result metadata.
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -87,7 +87,7 @@ _SUBMIT_DESC_QUICK = (
 )
 
 
-def terminal_tool_defs(*, enforce_floor: bool = True) -> list[dict]:
+def terminal_tool_defs(*, enforce_floor: bool = True) -> list[dict[str, Any]]:
     """Describe the evidence gate for this depth; validate inputs locally too."""
     return [
         {
@@ -110,7 +110,9 @@ def terminal_tool_defs(*, enforce_floor: bool = True) -> list[dict]:
     ]
 
 
-def build_tools(specs: list[ToolSpec], *, enforce_floor: bool = True) -> list[dict]:
+def build_tools(
+    specs: list[ToolSpec], *, enforce_floor: bool = True
+) -> list[dict[str, Any]]:
     """Full tool list handed to the model: read primitives + terminal tools."""
     tools = read_tool_defs(specs)
     for tool in tools:
@@ -128,7 +130,7 @@ def build_tools(specs: list[ToolSpec], *, enforce_floor: bool = True) -> list[di
     return tools + terminal_tool_defs(enforce_floor=enforce_floor)
 
 
-def answered_from_tool_input(data: dict, trace: dict) -> Answered:
+def answered_from_tool_input(data: dict[str, Any], trace: dict[str, Any]) -> Answered:
     parsed = AnswerInput.model_validate(data)
     change = parsed.interpretation
     return Answered(
@@ -146,7 +148,9 @@ def answered_from_tool_input(data: dict, trace: dict) -> Answered:
     )
 
 
-def clarification_from_tool_input(data: dict, trace: dict) -> NeedsClarification:
+def clarification_from_tool_input(
+    data: dict[str, Any], trace: dict[str, Any]
+) -> NeedsClarification:
     parsed = ClarificationInput.model_validate(data)
     return NeedsClarification(
         question=parsed.question,
