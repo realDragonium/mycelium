@@ -70,8 +70,9 @@ The server remembers each statement the run reached, with its text and the
 statements it weighed, in the memory it shares with
 [outside agents](#curation-work-for-outside-agents). "Connect next N" sends
 the next N statements that are in no pending draft, that no agent holds, and
-that nobody looked at since they, a statement weighed for them, or a
-statement mentioning one of their concepts last changed. It takes first the
+that nobody looked at since they last changed. A statement without links
+is also offered again once a statement weighed for it, or a statement
+mentioning one of its concepts, changes. It takes first the
 statements whose concepts the most linked statements also name, since those
 sit beside connected knowledge; ties, and statements naming no concept, go in
 id order. A statement the run never reached (for example when a cap stopped
@@ -101,7 +102,10 @@ Its model calls are reported on the AI usage page as the connect pass.
 The server can also work the [curation lists](#curation-work-for-outside-agents)
 itself, as a curation agent named `model:<model>` on the Connecting statements
 model. Each step has its own switch in **Settings → Limits → Connecting
-statements**, all off by default (and off after an upgrade):
+statements**, all off by default (and off after an upgrade). Upgrading
+to the version that made short preferred names mentions switches **Connect
+statements automatically** off once, because the pass kept re-running statements
+it could not settle; switch it back on there if you want it:
 
 - **Connect statements automatically**: every minute, runs the connect pass on
   the next isolated statements (then the next statements naming no concept),
@@ -282,8 +286,9 @@ since their draft is still undecided.
 
    `proposed`, `no_link`, `answered`, `resolved` and `not_applicable` items
    are not offered again, to agents or the connect pass, until the
-   statement's text, a neighbour you were offered, or a statement naming
-   one of its concepts changes (for a gap: until its text or the statement
+   statement's text changes or, for a statement without links, a neighbour
+   you were offered or a statement naming one of its concepts changes (for
+   a gap: until its text or the statement
    it is about changes, or a person reopens a gap an agent closed). A reviewer that asks again files a new gap, which
    is a new item. `skipped` items are offered again at once, but each skip,
    and each claim of the item that ran out, counts: past **Retries of a

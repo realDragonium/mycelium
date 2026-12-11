@@ -64,11 +64,15 @@ The system SHALL mark a listed statement `in_pending_draft: true` when an undeci
 - **THEN** that statement's list item has `in_pending_draft: true`
 
 ### Requirement: Settled marking
-The system SHALL report `settled_at` on a listed statement as the time the connect pass or an outside agent last looked at it, while that look still holds: the outcome was not `skipped`, the statement's text is unchanged, no statement weighed for it has changed or been deleted since, and no other statement naming one of its concepts has been written since. Otherwise `settled_at` is null.
+The system SHALL report `settled_at` on a listed statement as the time the connect pass or an outside agent last looked at it, while that look still holds: the outcome was not `skipped` and the statement's text is unchanged; and, for a statement that no statement link leads from or to and no link's `when` condition names, no statement weighed for it has changed or been deleted since, and no other statement naming one of its concepts has been written since. Otherwise `settled_at` is null.
 
 #### Scenario: Neighbour changes after a look
-- **WHEN** the connect pass looked at a statement and a statement it weighed for it is later edited
+- **WHEN** the connect pass looked at a statement without links and a statement it weighed for it is later edited
 - **THEN** that statement's `settled_at` becomes null
+
+#### Scenario: Neighbour of a linked statement changes
+- **WHEN** the connect pass looked at a statement that has a link and names no concept, and a statement it weighed for it is later edited
+- **THEN** that statement keeps its `settled_at` and is not offered as a next statement to connect
 
 ### Requirement: Concept health lists
 The system SHALL page each concept list at `GET /api/knowledge-health/entities/{undescribed|unused}` in id order with `after` and `limit` (1 to 200, default 50), each item carrying `id`, `name` (the preferred name, else the first name) and `description`.
@@ -207,7 +211,7 @@ The system MUST require a `proposed` release to name a `draft_id` created by the
 - **THEN** the release is refused
 
 ### Requirement: Release memory
-The system SHALL remember each `proposed`, `no_link`, `answered`, `resolved` or `not_applicable` release, in the same memory the connect pass uses, so the item is not offered again (to agents or as a next statement to connect) until the statement's text, a neighbour the claim offered, or a statement naming one of its concepts changes, or for a gap until its text or the statement it is about changes or a person reopens a gap the release closed; a `skipped` item is offered again at once.
+The system SHALL remember each `proposed`, `no_link`, `answered`, `resolved` or `not_applicable` release, in the same memory the connect pass uses, so the item is not offered again (to agents or as a next statement to connect) until the statement's text changes or, for a statement without links, a neighbour the claim offered or a statement naming one of its concepts changes, or for a gap until its text or the statement it is about changes or a person reopens a gap the release closed; a `skipped` item is offered again at once.
 
 #### Scenario: Skipped item
 - **WHEN** a drafter releases an item as `skipped`
@@ -457,7 +461,7 @@ An `undescribed` item SHALL be a concept with a blank description, and an `unuse
 - **THEN** the concept is not offered again while the draft is undecided
 
 ### Requirement: AI curation pass
-The system SHALL run a background curation pass on the Connecting statements model as the curation agent `model:<model>`, only while that action runs on a server model with credentials, metering its calls as the connect action. Each step SHALL have its own setting, default off and read as off when unsaved: `decide_duplicates`, `describe_concepts`, `act_on_gaps` (rephrase gaps and gaps about drafts) and `connect_automatically` (the connect pass on the next isolated, then unnamed, statements).
+The system SHALL run a background curation pass on the Connecting statements model as the curation agent `model:<model>`, only while that action runs on a server model with credentials, metering its calls as the connect action. Each step SHALL have its own setting, default off and read as off when unsaved: `decide_duplicates`, `describe_concepts`, `act_on_gaps` (rephrase gaps and gaps about drafts) and `connect_automatically` (the connect pass on the next isolated, then unnamed, statements). An upgrade SHALL switch a saved `connect_automatically` off once, leaving the other steps as saved; an admin who switches it on afterwards keeps it on.
 
 #### Scenario: Toggles off
 - **WHEN** every curation toggle is off
@@ -474,6 +478,14 @@ The system SHALL run a background curation pass on the Connecting statements mod
 #### Scenario: External agent
 - **WHEN** Connecting statements runs on an External agent
 - **THEN** the pass does nothing and the items wait in the queue for agents
+
+#### Scenario: Upgrade with automatic connect on
+- **WHEN** an instance that saved `connect_automatically` on, with `decide_duplicates` on, is upgraded
+- **THEN** `connect_automatically` is off, `decide_duplicates` stays on, and the statements wait in the curation lists
+
+#### Scenario: Switched back on after the upgrade
+- **WHEN** an admin switches `connect_automatically` on after that upgrade and the server restarts
+- **THEN** it stays on
 
 ### Requirement: AI curation pass decisions
 The pass SHALL merge a duplicate through a draft or release it `not_applicable`, propose a concept description citing statements that name it, rephrase or keep a rephrase gap's statement, and for a gap about a draft propose a corrective draft from a fixed set of operations or close the gap. Its drafts SHALL carry statement evidence, have no creator account and be submitted while review is on. An item it cannot decide SHALL be released `skipped` and not offered to it again until the item changes.

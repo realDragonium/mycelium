@@ -3,6 +3,8 @@
 Entity names and aliases identify concepts. Statement text is matched against the
 known vocabulary. Distinctive matches form a recomputable discovery index;
 ambiguous matches (including short aliases such as SSO) remain possible matches.
+A concept's preferred name is a mention at any length, as is its generated plural;
+only a stop word or an "-ed" verb form stays ambiguous there.
 Neither shared names nor possible matches create semantic statement links.
 
 The former per-occurrence Mentions review screens and HTTP review endpoints are

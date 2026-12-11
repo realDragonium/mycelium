@@ -158,6 +158,24 @@ def test_is_suspect_name_predicate():
     assert is_suspect_name("android") is False  # 7 chars, over threshold
 
 
+def test_preferred_name_is_a_mention_at_any_length():
+    names = [("n1", "e1", "flow"), ("n2", "e2", "test")]
+    text = "the flow has a test"
+    assert match_text(text, build_index(names)).mentions == []
+    result = match_text(text, build_index(names, preferred={"n1"}))
+    assert [m.entity_id for m in result.mentions] == ["e1"]
+    assert [s.entity_id for s in result.suspects] == ["e2"]
+
+
+def test_preferred_ambiguous_word_stays_suspect():
+    names = [("n1", "e1", "rejected"), ("n2", "e2", "the")]
+    result = match_text(
+        "the webhook is rejected", build_index(names, preferred={"n1", "n2"})
+    )
+    assert result.mentions == []
+    assert {s.entity_id for s in result.suspects} == {"e1", "e2"}
+
+
 def test_is_suspect_name_flags_verb_participles():
     # Verb / past-participle names match the verb, not the entity — a status
     # "Rejected" hits "a webhook is rejected" — so they are suspect regardless
