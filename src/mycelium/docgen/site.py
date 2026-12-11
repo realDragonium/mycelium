@@ -1739,6 +1739,7 @@ def export_data_dir(
 ) -> Site:
     """`write_site` for the instance kept in `data_dir`, for the audience the
     profile writes for. Reads the databases as they are; it migrates nothing."""
+    databases.require_openable(data_dir)
     needed = (
         databases.SUBSTRATE,
         _DOCUMENTS_DATABASE,
@@ -1751,7 +1752,6 @@ def export_data_dir(
             f"{data_dir} has no {', '.join(missing)}. Point --data-dir at the "
             "data directory of an instance the server has run on."
         )
-    databases.require_openable(data_dir)
     prompt_store.configure(data_dir / _PROMPTS_DATABASE)
     media_store.configure(data_dir / media_store.DB_NAME)
     try:

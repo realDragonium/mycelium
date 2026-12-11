@@ -12,7 +12,7 @@ from contextlib import closing
 
 import pytest
 
-from mycelium import databases, migrations, store
+from mycelium import migrations, store
 
 
 def _user_version(conn):
@@ -172,8 +172,7 @@ def test_every_command_on_an_instance_below_the_floor_prints_the_refusal(
     with closing(store.connect(data_dir / "mycelium.db")) as conn:
         store.migrate(conn)
         conn.execute(f"PRAGMA user_version = {migrations.FLOOR_VERSION - 1}")
-    for name in databases.FILES:
-        (data_dir / name).touch()
+    (data_dir / "mycelium-auth.db").touch()
     before = {path.name: path.read_bytes() for path in data_dir.glob("*.db")}
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("sys.argv", ["mycelium", "--data-dir", str(data_dir), *command])
