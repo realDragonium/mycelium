@@ -33,6 +33,10 @@ from pydantic import JsonValue
 from .. import drafts_store, store
 
 
+class RegistryError(RuntimeError):
+    """The emitter cannot say what a registered draft op accepts."""
+
+
 class DraftEmitter(Protocol):
     """The seam the loop depends on for the (only) write path. Injectable so
     the loop is exercisable with a plain fake — no server, no DB."""
@@ -98,7 +102,7 @@ class InProcessDraftEmitter:
             return set(Proposal.model_fields)
         signature = self._server._ORIG_SIGNATURES.get(kind)
         if signature is None:
-            raise RuntimeError(f"draft op '{kind}' has no registered signature")
+            raise RegistryError(f"draft op '{kind}' has no registered signature")
         return set(signature.parameters)
 
     def create(

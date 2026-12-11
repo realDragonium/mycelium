@@ -27,6 +27,7 @@ from mycelium.ingest import (
     NothingToIngest,
     run_ingest,
 )
+from mycelium.ingest.draft import RegistryError
 from mycelium.ingest.tools import EMIT_TOOL, build_tools, parse_emit_input
 from mycelium.product_settings import IngestSettings
 
@@ -484,7 +485,7 @@ def test_op_with_kind_not_in_valid_kinds_is_flagged():
 
 class BrokenRegistry(FakeEmitter):
     def allowed_keys(self, kind: str) -> set[str]:
-        raise RuntimeError("tool registry unavailable")
+        raise RegistryError("tool registry unavailable")
 
 
 def test_a_registry_failure_surfaces_instead_of_disabling_validation():
@@ -495,7 +496,7 @@ def test_a_registry_failure_surfaces_instead_of_disabling_validation():
     )
     responses = _reconcile_then_adjacency() + [_message([_tool_use(EMIT_TOOL, emit)])]
 
-    with pytest.raises(RuntimeError, match="tool registry unavailable"):
+    with pytest.raises(RegistryError, match="tool registry unavailable"):
         _run(responses, emitter=emitter)
     assert emitter.queued == []
 
@@ -511,6 +512,7 @@ def test_a_registry_failure_ends_a_cut_off_forced_emit_without_a_draft():
 
     assert isinstance(result, NothingToIngest)
     assert emitter.queued == []
+    assert "registry could not be read" in result.reason
     assert any("tool registry unavailable" in n for n in result.trace["notes"])
 
 
@@ -532,6 +534,7 @@ def test_a_registry_failure_ends_a_submission_at_the_floor_cap_without_a_draft()
     assert isinstance(result, NothingToIngest)
     assert emitter.queued == []
     assert result.trace["forced_finalize"] == "floor_stuck"
+    assert "registry could not be read" in result.reason
 
 
 def test_an_emitter_with_no_registered_kinds_accepts_no_op():
@@ -551,7 +554,7 @@ def test_a_registered_kind_without_a_signature_is_a_registry_failure():
     emitter, _conn, _store = _real_emitter_against_memory_db()
     emitter._server._ORIG_SIGNATURES = {}
 
-    with pytest.raises(RuntimeError, match="upsert_statement"):
+    with pytest.raises(RegistryError, match="upsert_statement"):
         emitter.allowed_keys("upsert_statement")
 
 

@@ -23,6 +23,7 @@ write tool and never touches `server._db()`.
 
 from __future__ import annotations
 
+import logging
 import re
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -44,7 +45,7 @@ from ..agentloop import tool_uses as _tool_uses
 from ..ask.substrate import InProcessSubstrate, SubstrateError, SubstrateReader
 from . import directions, prompts
 from .config import DOCTRINE_NAME, IngestConfig
-from .draft import DraftEmitter, InProcessDraftEmitter
+from .draft import DraftEmitter, InProcessDraftEmitter, RegistryError
 from .schema import (
     CandidateLedger,
     DraftCreated,
@@ -53,7 +54,14 @@ from .schema import (
     OpKind,
     ProposedOp,
 )
-from .tools import EMIT_TOOL, build_tools, parse_emit_input
+from .tools import (
+    EMIT_TOOL,
+    Emitted,
+    EmittedOp,
+    LedgerRow,
+    build_tools,
+    parse_emit_input,
+)
 from .trace import TraceBuilder
 
 #: Reconcile reads — at least one must have happened before emit is accepted.
@@ -71,6 +79,8 @@ _VOCAB_CALLS = (
 )
 
 #: The valid OpKind set, for fast membership checks.
+_LOG = logging.getLogger(__name__)
+
 _OP_KINDS: frozenset[str] = frozenset(get_args(OpKind))
 
 #: Per-op required keys for the kinds with mandatory args. Missing one is a hard
@@ -635,17 +645,17 @@ def _cut_emit(
     return _assemble_degraded(emitted, ctx)
 
 
-def _assemble_degraded(
-    emitted: tuple[list[dict], list[dict], list[str], list[str]], ctx: _RunContext
-) -> IngestResult:
-    """The draft of a run that is ending anyway. A failure here closes the run
-    without a draft: there is no later turn to hand it to."""
+def _assemble_degraded(emitted: Emitted, ctx: _RunContext) -> IngestResult:
+    """The draft of a run that is ending anyway. A registry the emitter cannot
+    read closes the run without a draft: there is no later turn to hand it to."""
     try:
         return _assemble_draft(*emitted, ctx, degraded=True)
-    except Exception as exc:  # noqa: BLE001
-        ctx.trace.run.notes.append(f"forced finalize failed: {exc}")
+    except RegistryError as exc:
+        _LOG.error("ingest could not validate its draft operations: %s", exc)
+        ctx.trace.run.notes.append(f"draft registry failure: {exc}")
         return _degrade_no_draft(
-            f"degraded: could not assemble a draft ({ctx.trace.run.forced_finalize})",
+            "degraded: the draft operation registry could not be read, so the "
+            "operations could not be validated and no draft was assembled",
             ctx,
         )
 
@@ -656,8 +666,8 @@ def _assemble_degraded(
 
 
 def _assemble_draft(
-    ops: list[dict],
-    ledger: list[dict],
+    ops: list[EmittedOp],
+    ledger: list[LedgerRow],
     flagged: list[str],
     skipped: list[str],
     ctx: _RunContext,
@@ -700,7 +710,7 @@ def _assemble_draft(
     valid_kinds = emitter.valid_kinds()
     indexed: list[tuple[int, ProposedOp]] = []
     for idx, op in enumerate(ops):
-        kept = _screen_and_validate(op, idx, valid_kinds, flagged, ctx, existing)
+        kept = _screen_and_validate(dict(op), idx, valid_kinds, flagged, ctx, existing)
         if kept is not None:
             indexed.append((idx, kept))
     validated = [p for _, p in indexed]
@@ -1222,7 +1232,7 @@ _STATEMENT_OPS: frozenset[str] = frozenset(
 )
 
 
-def _statement_op_count(ops: list[dict]) -> int:
+def _statement_op_count(ops: list[EmittedOp]) -> int:
     """Count statement-creating/refining ops the ledger must back. An
     `upsert_statements` op contributes one per item in its statements list."""
     count = 0
@@ -1236,7 +1246,7 @@ def _statement_op_count(ops: list[dict]) -> int:
     return count
 
 
-def _coverage_unmet(ops: list[dict], ledger: list[dict]) -> str | None:
+def _coverage_unmet(ops: list[EmittedOp], ledger: list[LedgerRow]) -> str | None:
     """Anti-closure coverage: every statement-creating op must have a backing
     new/refinement ledger row. Count-based (no text matching). Returns a reason
     string when coverage is unmet, else None."""
@@ -1250,7 +1260,7 @@ def _coverage_unmet(ops: list[dict], ledger: list[dict]) -> str | None:
     return None
 
 
-def _ledger_unmet(ledger: list[dict]) -> list[str]:
+def _ledger_unmet(ledger: list[LedgerRow]) -> list[str]:
     """Per-candidate ledger validation for NEW/REFINEMENT rows. Returns the list
     of offending candidate descriptions (empty means well-formed)."""
     offenders: list[str] = []
@@ -1282,13 +1292,15 @@ def _floor_detail(floor: dict, unmet: list[str]) -> str:
     return " ".join(parts)
 
 
-def _ledger_empty_or_all_duplicate(ledger: list[dict]) -> bool:
+def _ledger_empty_or_all_duplicate(ledger: list[LedgerRow]) -> bool:
     if not ledger:
         return True
     return all(r.get("classification") == "duplicate" for r in ledger)
 
 
-def _mark_unprocessed_gaps(ledger: list[dict], trace: TraceBuilder) -> list[dict]:
+def _mark_unprocessed_gaps(
+    ledger: list[LedgerRow], trace: TraceBuilder
+) -> list[LedgerRow]:
     """Surface any 'unprocessed' ledger rows as trace gaps (these happen when a
     budget cap fired mid-reconcile and the forced emit left candidates untouched).
 
@@ -1308,7 +1320,7 @@ def _mark_unprocessed_gaps(ledger: list[dict], trace: TraceBuilder) -> list[dict
     return ledger
 
 
-def _normalize_ledger_row(row: dict) -> dict:
+def _normalize_ledger_row(row: LedgerRow) -> dict:
     """Round-trip a ledger row through CandidateLedger so the trace carries the
     validated shape (and an unknown classification is coerced sanely)."""
     cls = row.get("classification")
