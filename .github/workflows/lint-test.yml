@@ -51,7 +51,7 @@ jobs:
       # their own auth settings, the kind of test that used to lean on that.
       - name: Test files in isolation
         run: |
-          for f in test_auth test_mcp_protocol_eras test_prompt_texts test_gaps; do
+          for f in test_auth test_mcp_protocol_eras test_prompt_texts test_gaps test_ingest; do
             uv run pytest -q -n0 "tests/$f.py"
           done
 

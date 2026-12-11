@@ -53,7 +53,7 @@ def client(tmp_path, monkeypatch):
         with _app(tmp_path, monkeypatch) as client:
             yield client
     finally:
-        doc_runs.wait_all()
+        doc_runs.runs.wait_all()
         doc_runs.RUNNER = None
 
 
@@ -128,7 +128,7 @@ def _edit(statement: str, text: str) -> None:
 
 def _sweep(at: datetime) -> list[str]:
     started = document_maintenance.sweep(at)
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
     return started
 
 
@@ -178,7 +178,7 @@ def test_propose_adds_one_update_item_briefed_with_the_change(client):
         "Now: 'Admins can export invoices as CSV or PDF.'"
         in (approved[0]["run"]["prompt"])
     )
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
     assert _revision(document) == 2
     assert client.get("/api/documentation/plans/public").json()["items"] == []
     (entry,) = client.get("/api/documentation/maintenance").json()["entries"]
@@ -209,7 +209,7 @@ def test_an_ai_reviewer_decides_out_of_date_documents_of_a_manual_profile(
 
     monkeypatch.setattr(documentation_plan_review, "_call", review)
     _sweep(T0)
-    documentation_plan_review.wait_all()
+    documentation_plan_review.runs.wait_all()
     _sweep(T0 + timedelta(minutes=1))
 
     assert "Now: 'Admins can export invoices as CSV or PDF.'" in reviewed[0]
@@ -539,7 +539,7 @@ def test_delivery_with_no_retries_fails_once(client, monkeypatch):
         created_by=None,
         conn=server._drafts_db(),
     )
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
     for minute in range(3):
         _sweep(T0 + timedelta(minutes=minute))
 
@@ -595,7 +595,7 @@ def test_a_reviewed_revision_is_delivered_automatically_and_retried(
         created_by=None,
         conn=server._drafts_db(),
     )
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
     _sweep(T0)
     failed = docs_store.serialize_run(docs_store.get_run(server._drafts_db(), run))
     assert (failed["delivery"], failed["delivery_error"]) == (
@@ -631,7 +631,7 @@ def test_people_deliver_a_new_document_unless_delivery_is_automatic(
         created_by=None,
         conn=server._drafts_db(),
     )
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
     _sweep(T0)
 
     assert published == []
@@ -687,10 +687,10 @@ def test_an_out_of_date_document_the_ai_reviewer_dismissed_is_not_proposed_again
 
     monkeypatch.setattr(documentation_plan_review, "_call", dismiss)
     _sweep(T0)
-    documentation_plan_review.wait_all()
+    documentation_plan_review.runs.wait_all()
     for minute in range(1, 5):
         _sweep(T0 + timedelta(minutes=minute))
-        documentation_plan_review.wait_all()
+        documentation_plan_review.runs.wait_all()
 
     plan = client.get("/api/documentation/plans/public").json()
     assert plan["items"] == []

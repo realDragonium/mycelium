@@ -10,20 +10,16 @@ provider outage fails every row alike and so counts against none.
 
 from __future__ import annotations
 
-import logging
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-from . import automation_stops, embed, store
+from . import automation_stops, embed, store, workers
 from .server import indexes
 
-logger = logging.getLogger(__name__)
-
 BATCH = 256
-
-_thread: threading.Thread | None = None
-_stop = threading.Event()
 
 
 @dataclass
@@ -86,33 +82,28 @@ def _recheck(state: Isolation) -> None:
         del state.suspects[key]
 
 
-def start(*, poll_interval: float = 30.0) -> None:
-    """Start the daemon worker thread, if it is not already running."""
-    global _thread
-    if _thread is not None and _thread.is_alive():
+@contextmanager
+def _isolation() -> Iterator[Isolation]:
+    yield Isolation()
+
+
+_stopping = threading.Event()
+_worker = workers.Worker(
+    "embedding-worker",
+    lambda state: run_pass(state, _stopping),
+    interval=30.0,
+    session=_isolation,
+)
+
+
+def start() -> None:
+    if _worker.running():
         return
-    _stop.clear()
-
-    def _run() -> None:
-        state = Isolation()
-        while not _stop.is_set():
-            try:
-                run_pass(state, _stop)
-            except Exception:
-                logger.exception("pending embedding pass failed")
-            _stop.wait(poll_interval)
-
-    _thread = threading.Thread(target=_run, name="embedding-worker", daemon=True)
-    _thread.start()
+    _stopping.clear()
+    _worker.start()
 
 
 def stop(timeout: float = 5.0) -> None:
-    """Signal the worker to exit and wait briefly for it."""
-    global _thread
-    _stop.set()
-    if _thread is not None:
-        _thread.join(timeout)
-        if _thread.is_alive():
-            logger.warning("embedding worker did not stop within %.1fs", timeout)
-            return
-        _thread = None
+    """Stop the worker, ending a pass in progress after its current batch."""
+    _stopping.set()
+    _worker.stop(timeout)
