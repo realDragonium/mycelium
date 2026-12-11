@@ -1110,10 +1110,7 @@ def _prevalidate_phrasing(
         text = payload.get("text")
         skind = payload.get("kind") or "event"
         if isinstance(text, str) and text:
-            try:
-                violations = phrasing.check(text, kind=str(skind))
-            except Exception:  # noqa: BLE001 — phrasing engine optional/unavailable
-                return payload, rationale
+            violations = phrasing.check(text, kind=str(skind))
             if violations:
                 cats = sorted({v.get("category", "?") for v in violations})
                 payload = {**payload, "allow_phrasing_violations": True}
@@ -1140,10 +1137,7 @@ def _prevalidate_phrasing(
                 text = s.get("text")
                 skind = s.get("kind") or "event"
                 if isinstance(text, str) and text:
-                    try:
-                        violations = phrasing.check(text, kind=str(skind))
-                    except Exception:  # noqa: BLE001
-                        violations = []
+                    violations = phrasing.check(text, kind=str(skind))
                     if violations:
                         cats = sorted({v.get("category", "?") for v in violations})
                         s = {**s, "allow_phrasing_violations": True}
