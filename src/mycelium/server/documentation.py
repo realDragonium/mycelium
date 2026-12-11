@@ -15,8 +15,8 @@ import json as _json
 import sqlite3
 from typing import Any, Literal
 
-from .. import store
-from ..documentation_planning import PlanSummary, PlanView
+from .. import documentation_plan_view, store
+from ..documentation_plan_view import PlanSummary, PlanView
 from ..require import require
 from .registry import tool
 from .runtime import _db, _drafts_db, _prompts_db
@@ -483,7 +483,7 @@ def request_documentation_plan(guideline_set: str) -> PlanSummary:
         guideline_set,
         created_by=principal.id if principal is not None else _auth.LOCAL_ADMIN_ID,
     )
-    return documentation_planning.plan_summary(plan_id)
+    return documentation_plan_view.plan_summary(plan_id)
 
 
 @tool(role="reader")
@@ -499,9 +499,7 @@ def get_documentation_plan(guideline_set: str) -> PlanView:
     (`dismissed_uncovered`), and the profile's `planning`, `plan_review` and
     `recovery` policies with `recovery_note` when automatic planning failed.
     The statements are those the profile's audience may see."""
-    from .. import documentation_planning
-
-    return documentation_planning.view(guideline_set)
+    return documentation_plan_view.view(guideline_set)
 
 
 @tool(role="writer", real_role=True)
