@@ -41,6 +41,11 @@ Matching rules
   default rule suspect names are single short tokens, so in practice they never
   outrank a longer match; the algorithm does not depend on that, though — a
   suspect that does win its span remains a possible match rather than an asserted mention.
+- **A concept's preferred name is trusted at any length.** "flow", "test" or
+  a vendor's name is what the concept is called, so its occurrences are
+  mentions; the length rule holds back short *aliases* only. A preferred name
+  that is a function word or a verb form (see `is_ambiguous_word`) stays
+  suspect like any other name.
 
 Suspect-ness is treated as an *input* to the matcher: `build_index` stamps
 each name via a pluggable predicate (default `is_suspect_name`), so the
@@ -51,7 +56,7 @@ matching algorithm.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass
 
 from . import survey
@@ -65,8 +70,9 @@ from .phrasing import normalize_with_map
 _TOKEN_RE = re.compile(r"[^\W_]+", re.UNICODE)
 
 #: A single-token name whose normalized length is at most this is treated as
-#: suspect (too short to safely auto-link). Tuned as a first pass — "flow" (4),
-#: "result" (6) are suspect; "candidate" (9), "android" (7) are not. Adjust
+#: suspect (too short to safely auto-link) unless it is its concept's preferred
+#: name. Tuned as a first pass — "flow" (4), "result" (6) are suspect;
+#: "candidate" (9), "android" (7) are not. Adjust
 #: here; the matcher reads suspect-ness as an input, so changing this never
 #: touches the matching algorithm.
 SUSPECT_MAX_LEN = 6
@@ -184,24 +190,36 @@ def text_contains_name(text: str, name_text: str) -> bool:
 # ─── suspect detection (decision: short/common single words) ────────────────
 
 
-def is_suspect_name(text: str) -> bool:
-    """True if `text` is too ambiguous to safely auto-link.
+def is_ambiguous_word(text: str) -> bool:
+    """True if `text` is a single token that reads as an ordinary word
+    wherever it occurs, whatever concept carries it as a name:
 
-    A single-token name is suspect when its token is:
       - a known function word (`survey.STOPWORDS`), or
-      - at most `SUSPECT_MAX_LEN` characters (short, common), or
       - an English verb/past-participle form (length >= 5, ends in "-ed").
 
-    Multi-word names are always distinctive — a two-word run is specific
-    enough to trust.
+    The "-ed" clause catches verb-form names that match the *verb*, not the
+    entity: a status enum named "Rejected" matches "a webhook is rejected" /
+    "the request was declined" all over a corpus. A semantic audit found such
+    aliases ~96% wrong, so each occurrence remains a possible match instead of
+    auto-linked. It is a deliberate heuristic — a genuine entity whose name
+    happens to end in "-ed" is rare and remains available for discovery
+    without being auto-linked.
+    """
+    toks = name_tokens(text)
+    if len(toks) != 1:
+        return False
+    tok = toks[0]
+    return tok in survey.STOPWORDS or (len(tok) >= 5 and tok.endswith("ed"))
 
-    The "-ed" clause is length-independent and catches verb-form names that
-    match the *verb*, not the entity: a status enum named "Rejected"
-    matches "a webhook is rejected" / "the request was declined" all over a
-    corpus. A semantic audit found such aliases ~96% wrong, so each occurrence
-    remains a possible match instead of auto-linked. It is a deliberate
-    heuristic — a genuine entity whose name happens to end in "-ed" is rare and
-    remains available for discovery without being auto-linked.
+
+def is_suspect_name(text: str) -> bool:
+    """True if `text` is too ambiguous to safely auto-link as an alias.
+
+    A single-token name is suspect when it is an ambiguous word
+    (`is_ambiguous_word`) or at most `SUSPECT_MAX_LEN` characters (short,
+    common). Multi-word names are always distinctive — a two-word run is
+    specific enough to trust. `build_index` lifts the length clause for a
+    concept's preferred name.
 
     Pure and computable from the name alone; no corpus scan. The matcher takes
     suspect-ness as an input, so a richer (e.g. frequency-based) refinement can
@@ -210,10 +228,7 @@ def is_suspect_name(text: str) -> bool:
     toks = name_tokens(text)
     if len(toks) != 1:
         return False
-    tok = toks[0]
-    if tok in survey.STOPWORDS or len(tok) <= SUSPECT_MAX_LEN:
-        return True
-    return len(tok) >= 5 and tok.endswith("ed")
+    return is_ambiguous_word(text) or len(toks[0]) <= SUSPECT_MAX_LEN
 
 
 # ─── index construction ─────────────────────────────────────────────────────
@@ -223,14 +238,18 @@ def build_index(
     names: Iterable[tuple[str, str, str]],
     *,
     suspect: Callable[[str], bool] = is_suspect_name,
+    preferred: Collection[str] = (),
 ) -> dict[str, list[IndexedName]]:
     """Compile `(name_id, entity_id, text)` rows into a matcher index keyed by
     each name's first token.
 
     `suspect` stamps each name's suspect flag; the default is the standard
-    rule, but tests (and a future tuned rule) can inject their own. Names with
-    no word characters are skipped — they can never match.
+    rule, but tests (and a future tuned rule) can inject their own. A name
+    whose id is in `preferred` (its concept's preferred name) is suspect only
+    when it is an ambiguous word. Names with no word characters are skipped —
+    they can never match.
     """
+    preferred_ids = frozenset(preferred)
     index: dict[str, list[IndexedName]] = {}
     for name_id, entity_id, text in names:
         toks = name_tokens(text)
@@ -242,7 +261,8 @@ def build_index(
                 name_id=name_id,
                 entity_id=entity_id,
                 text=text,
-                is_suspect=suspect(text),
+                is_suspect=suspect(text)
+                and (name_id not in preferred_ids or is_ambiguous_word(text)),
             )
         )
     return index

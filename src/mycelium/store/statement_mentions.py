@@ -82,7 +82,16 @@ def build_name_index(
     statement-write, per worker drain, or per backfill — never cached on
     the connection, so it always reflects the latest names."""
     rows = list_all_names(conn)
-    return mention_index.build_index((r["id"], r["entity_id"], r["text"]) for r in rows)
+    preferred = {
+        r[0]
+        for r in conn.execute(
+            "SELECT preferred_name_id FROM entities WHERE preferred_name_id IS NOT NULL"
+        )
+    }
+    preferred |= {r["id"] for r in rows if r["generated_from_name_id"] in preferred}
+    return mention_index.build_index(
+        ((r["id"], r["entity_id"], r["text"]) for r in rows), preferred=preferred
+    )
 
 
 def _retain_legacy_approvals(
@@ -125,7 +134,19 @@ def derive_mentions(
     }
     keep_approved = [nid for nid in suspect_ids if nid in approved]
     replace_mentions(conn, statement_id, auto_ids + keep_approved)
-    _retain_legacy_approvals(conn, statement_id, keep_approved)
+    # An approved name that now matches by itself keeps its approval while the
+    # text still holds it: it may be ambiguous again after a change of
+    # preferred name.
+    rest = sorted(approved - set(keep_approved))
+    still_named = [
+        r["id"]
+        for r in conn.execute(
+            f"SELECT id, text FROM names WHERE id IN ({','.join('?' * len(rest))})",
+            rest,
+        )
+        if mention_index.text_contains_name(text, r["text"])
+    ]
+    _retain_legacy_approvals(conn, statement_id, keep_approved + still_named)
     return result
 
 

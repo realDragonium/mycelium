@@ -822,6 +822,9 @@ def import_substrate(
                 if history_db_path is not None and (staging / "history.jsonl").exists():
                     _load_history_jsonl(conn, staging / "history.jsonl")
                 migrations.backfill_preferred_names(conn)
+                if archive_schema_version < 32:
+                    # Its mentions predate preferred names matching at any length.
+                    migrations.requeue_mentions(conn)
         finally:
             conn.close()
 

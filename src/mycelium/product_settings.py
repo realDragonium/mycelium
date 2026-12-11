@@ -789,6 +789,24 @@ def raise_outgrown_defaults(conn: sqlite3.Connection) -> None:
         conn.execute("INSERT INTO instance_settings_migrations VALUES (?)", (marker,))
 
 
+def switch_off_automatic_connect(conn: sqlite3.Connection) -> None:
+    """Once per instance, switch a saved automatic connect pass off: it
+    re-ran statements it could not settle. An admin who switches it back on
+    keeps it on."""
+    marker = "connect-automatically-off"
+    if conn.execute(
+        "SELECT 1 FROM instance_settings_migrations WHERE name = ?", (marker,)
+    ).fetchone():
+        return
+    conn.execute(
+        "UPDATE product_settings SET revision = revision + 1, "
+        "body_json = json_set(body_json, '$.connect_automatically', json('false')) "
+        "WHERE section = 'connect' AND json_valid(body_json) "
+        "AND json_extract(body_json, '$.connect_automatically') = 1"
+    )
+    conn.execute("INSERT INTO instance_settings_migrations VALUES (?)", (marker,))
+
+
 #: Dollar limits earlier versions saved, per section: the field, its shipped
 #: default and the token field that replaced it.
 _DOLLAR_LIMITS = {

@@ -558,6 +558,15 @@ def test_import_accepts_older_schema_version_archive(tmp_path):
     assert _row_count(dst, "statements") == _row_count(src, "statements")
     for table in config_tables:
         assert _row_count(dst, table) > 0, table
+    # Mentions an older build derived are derived again under today's rules.
+    conn = store.connect(dst / "mycelium.db")
+    try:
+        (queued,) = conn.execute(
+            "SELECT COUNT(DISTINCT statement_id) FROM mention_recompute_queue"
+        ).fetchone()
+    finally:
+        conn.close()
+    assert queued == _row_count(dst, "statements") > 0
 
 
 def test_import_survives_manifest_stripped_of_config_row_counts(tmp_path):
@@ -1271,6 +1280,7 @@ def test_historical_mention_approval_survives_archive_and_recompute(tmp_path):
     conn = store.connect(src / "mycelium.db")
     store.migrate(conn)
     eid = store.create_entity(conn, "authentication")
+    store.create_name(conn, "Single sign-on", eid)
     nid = store.create_name(conn, "SSO", eid)
     sid = store.create_statement(conn, "state", "SSO is enabled")
     conn.execute(

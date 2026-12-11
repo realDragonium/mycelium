@@ -332,9 +332,9 @@ def test_preferred_name_migration_preserves_legacy_names():
 def test_changed_alias_does_not_transfer_historical_approval(srv, operation):
     from mycelium import mention_candidates
 
-    source = entity("SSO")
+    source = entity("Single sign-on")
     target = entity("Accounts")
-    name_id = store.get_name_by_text(srv._db(), "SSO")["id"]
+    name_id = alias(source, "SSO")
     statement_id = srv.upsert_statement(
         kind="state", text="SSO and API are enabled.", links=[]
     )["statement_id"]
