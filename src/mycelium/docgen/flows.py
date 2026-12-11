@@ -21,7 +21,7 @@ from collections.abc import (
     Sequence,
 )
 from dataclasses import dataclass
-from typing import Literal, NamedTuple, Protocol
+from typing import Any, Literal, NamedTuple, Protocol
 
 from pydantic import BaseModel, ConfigDict
 
@@ -33,7 +33,7 @@ MAX_VISITED = 60
 #: The most statements a step names that a limit left out of the drawing.
 MAX_CUT = 3
 
-WhenTree = when_expression.WhenExpression
+WhenTree = dict[str, Any]
 
 Role = Literal[
     "next",
@@ -84,7 +84,7 @@ class FlowStatement(NamedTuple):
 class FlowLink(NamedTuple):
     target: str
     link_type: str
-    when: WhenTree | None
+    when: when_expression.WhenExpression | None
 
 
 class FlowReader(Protocol):
@@ -233,7 +233,9 @@ def _by_target(links: Sequence[FlowLink]) -> dict[str, list[DrawnLink]]:
     for link in links:
         groups.setdefault(link.target, []).append(
             DrawnLink(
-                link_type=link.link_type, role=_ROLES[link.link_type], when=link.when
+                link_type=link.link_type,
+                role=_ROLES[link.link_type],
+                when=None if link.when is None else dict(link.when),
             )
         )
     return groups
@@ -383,7 +385,9 @@ def _draw(reads: _Reads, start: str, stop: Collection[str]) -> Drawing | None:
     drawn = _drawn_statements(walk.steps)
     conditions: dict[str, str] = {}
     for link in _drawn_links(walk.steps):
-        for leaf in sorted(when_expression.leaves(link.when)):
+        if link.when is None:
+            continue
+        for leaf in sorted(when_expression.leaves(when_expression.validate(link.when))):
             statement = reads.statement(leaf)
             assert statement is not None
             conditions[leaf] = statement.text
@@ -456,12 +460,12 @@ def flow_starts(
 
 def condition_text(when: WhenTree, texts: Mapping[str, str]) -> str:
     """A condition in words, with `and`, `or`, `not` and brackets as stored."""
-    if when_expression.is_leaf(when):
+    if "statement_id" in when:
         statement_id: str = when["statement_id"]
         return f'"{texts.get(statement_id, statement_id)}"'
     parts = [
         f"({condition_text(child, texts)})"
-        if when_expression.is_internal(child) and child["op"] != "not"
+        if "op" in child and child["op"] != "not"
         else condition_text(child, texts)
         for child in when["of"]
     ]
@@ -496,14 +500,14 @@ def _listed(
 
 def _nested(when: WhenTree, texts: Mapping[str, str]) -> Condition:
     """A condition as an entry of a list: no "when" of its own."""
-    if when_expression.is_leaf(when):
+    if "statement_id" in when:
         statement_id: str = when["statement_id"]
         return Condition("", texts.get(statement_id, statement_id))
     op: str = when["op"]
     if op != "not":
         return Condition(_GROUP_LEADS[op], items=_listed(when["of"], texts))
     (child,) = when["of"]
-    if when_expression.is_internal(child) and child["op"] != "not":
+    if "op" in child and child["op"] != "not":
         return Condition(
             _NEGATED_GROUP_LEADS[child["op"]], items=_listed(child["of"], texts)
         )
@@ -517,9 +521,9 @@ def condition_reading(when: WhenTree, texts: Mapping[str, str]) -> Condition:
     "when any of:", a negated `and` "when not all of:" and a negated `or`
     "when none of:", each with its list. Inside a list the same words stand
     without "when", and a negated statement is "not"."""
-    if when_expression.is_internal(when) and when["op"] == "not":
+    if "op" in when and when["op"] == "not":
         (child,) = when["of"]
-        if when_expression.is_leaf(child) or child["op"] == "not":
+        if "statement_id" in child or child["op"] == "not":
             inner = _nested(child, texts)
             return Condition(_joined("unless", inner.lead), inner.text, inner.items)
     found = _nested(when, texts)
