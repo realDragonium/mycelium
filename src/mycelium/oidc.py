@@ -55,7 +55,7 @@ from __future__ import annotations
 
 import logging
 import os
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse
@@ -63,7 +63,10 @@ from fastapi.responses import RedirectResponse
 from . import auth
 from .request_timing import TimedRoute
 
-_oauth: Any | None = None  # lazy: only constructed when OIDC is enabled
+if TYPE_CHECKING:
+    from authlib.integrations.starlette_client import OAuth, StarletteOAuth2App
+
+_oauth: OAuth | None = None  # lazy: only constructed when OIDC is enabled
 
 
 def is_configured() -> bool:
@@ -79,7 +82,7 @@ def is_configured() -> bool:
     )
 
 
-def _client():
+def _client() -> StarletteOAuth2App:
     """Lazily build the Authlib client. Importing at module top would
     require Authlib at import time even on toggle-off installs."""
     global _oauth
@@ -96,7 +99,8 @@ def _client():
             client_kwargs={"scope": "openid email profile"},
         )
         _oauth = oauth
-    return _oauth.myc
+    client: StarletteOAuth2App = _oauth.myc
+    return client
 
 
 # --- route helpers ---------------------------------------------------------
@@ -152,7 +156,7 @@ async def login(
     request: Request,
     next: str = "/ui/",
     prompt: str | None = None,
-):
+) -> RedirectResponse:
     """Start the OIDC dance.
 
     `prompt=select_account` (or any other valid OIDC prompt value)
@@ -169,11 +173,14 @@ async def login(
     extra: dict[str, str] = {}
     if prompt:
         extra["prompt"] = prompt
-    return await _client().authorize_redirect(request, redirect_uri, **extra)
+    redirect: RedirectResponse = await _client().authorize_redirect(
+        request, redirect_uri, **extra
+    )
+    return redirect
 
 
 @router.get("/callback", name="auth_callback")
-async def callback(request: Request):
+async def callback(request: Request) -> RedirectResponse:
     _require_oidc()
     try:
         token = await _client().authorize_access_token(request)
@@ -240,7 +247,7 @@ async def callback(request: Request):
 
 @router.post("/logout")
 @router.get("/logout")
-async def logout(request: Request, next: str = "/ui/"):
+async def logout(request: Request, next: str = "/ui/") -> RedirectResponse:
     """Clear the Mycelium session cookie and bounce through Auth0's
     federated-logout endpoint to clear the Auth0 session too, then send
     the user to a fresh login.

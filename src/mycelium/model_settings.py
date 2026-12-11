@@ -37,21 +37,6 @@ ACTIONS: tuple[Action, ...] = (
     "documentation_planning",
     "connect",
 )
-#: Actions whose work an outside agent may do instead of a server model. For
-#: Ask that agent is the caller itself: the `ask` tool runs no model and the
-#: caller researches with the read tools.
-AGENT_ACTIONS: frozenset[Action] = frozenset(
-    {
-        "ask",
-        "docgen",
-        "draft_review",
-        "documentation_planning",
-        "audience_labelling",
-        "ingest",
-        "connect",
-        "alias_discovery",
-    }
-)
 #: Who reviews a document an outside agent wrote: the server's reviewer on
 #: the action's provider, or an agent that claims the review as a task.
 AgentReview = Literal["server", "agent"]
@@ -141,8 +126,6 @@ class ProviderAvailability(BaseModel):
 
 
 class ActionView(ModelSnapshot):
-    #: Whether External agent may be chosen for this action.
-    agent_supported: bool
     configuration_error: str | None = None
     #: Set when the selected model id belongs to the other provider.
     model_warning: str | None = None
@@ -480,7 +463,6 @@ def action_view(action: Action) -> ActionView:
     selected, error = editable(action)
     return ActionView(
         **selected.model_dump(),
-        agent_supported=action in AGENT_ACTIONS,
         configuration_error=error,
         model_warning=model_warning(selected.provider, selected.model),
         providers=[provider_availability("claude"), provider_availability("openai")],
@@ -545,8 +527,6 @@ def save(
 ) -> ModelSnapshot:
     if not principal.is_admin:
         raise auth.RoleRequired("admin role required")
-    if request.external_agent and action not in AGENT_ACTIONS:
-        raise ValueError("This action cannot be done by an external agent.")
     if request.agent_review == "agent" and action != "docgen":
         raise ValueError("Only documentation has an agent review.")
     selected_model = (

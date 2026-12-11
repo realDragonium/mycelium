@@ -417,7 +417,9 @@ def resolution_message(
     )
 
 
-def resolution_retry_message(chosen_set: str, chosen_type: str, available: list) -> str:
+def resolution_retry_message(
+    chosen_set: str, chosen_type: str, available: list[str]
+) -> str:
     return (
         f"'{chosen_type}' is not a document type '{chosen_set}' has a template "
         f"for. That set can write: {sorted(available)}. Call "

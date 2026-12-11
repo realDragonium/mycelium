@@ -255,8 +255,8 @@ CONNECT_HTML = """<!doctype html>
     <div class="tab-panel" data-panel="token">
       <p>For service accounts, CI agents, or anything that can't open a browser to sign in. Tokens never expire and are revocable individually.</p>
       <ol style="font-size: 13px; padding-left: 20px; line-height: 1.7;">
-        <li>Go to <a href="/ui/#/settings">Settings → MCP tokens</a>.</li>
-        <li>For a service account: ask an admin to create one in <strong>Settings → Users &amp; invites</strong>, then mint a token under that account.</li>
+        <li>Go to <a href="/ui/#/settings">Settings → Account &amp; tokens</a>.</li>
+        <li>For a service account: ask an admin to create one in <strong>Settings → Members &amp; invites</strong>, then mint a token under that account.</li>
         <li>For a personal CI token: mint it under your own user. Pick a scope (<code>reader</code> / <code>writer</code> / <code>admin</code>; capped at your role).</li>
         <li>Copy the token immediately — it's shown <strong>once</strong>.</li>
       </ol>
@@ -290,7 +290,7 @@ CONNECT_HTML = """<!doctype html>
   <div class="card">
     <details>
       <summary>Browser sign-in shows "this account is not authorized"</summary>
-      <p>Your Google Workspace email is signed in but isn't on Mycelium's invite list. Sign-up is invite-only. Ask an admin to add you in <strong>Settings → Users &amp; invites</strong>, then re-attempt sign-in.</p>
+      <p>Your Google Workspace email is signed in but isn't on Mycelium's invite list. Sign-up is invite-only. Ask an admin to add you in <strong>Settings → Members &amp; invites</strong>, then re-attempt sign-in.</p>
     </details>
     <details>
       <summary>Claude shows "Needs authentication" but clicking it does nothing</summary>
@@ -302,7 +302,7 @@ CONNECT_HTML = """<!doctype html>
     </details>
     <details>
       <summary>401 from /mcp after I thought I authorized</summary>
-      <p>Token was revoked (someone clicked Revoke on Settings), your user was suspended, or your user's role dropped below <code>reader</code>. Reauthorize via <code>/mcp</code> again; if that fails, an admin should check your row in <strong>Settings → Users &amp; invites</strong>.</p>
+      <p>Token was revoked (someone clicked Revoke on Settings), your user was suspended, or your user's role dropped below <code>reader</code>. Reauthorize via <code>/mcp</code> again; if that fails, an admin should check your row in <strong>Settings → Members &amp; invites</strong>.</p>
     </details>
     <details>
       <summary>403 Forbidden on a specific tool</summary>

@@ -49,7 +49,6 @@ _NON_READ_READER_TOOLS = frozenset(
         "ask",  # this tool itself, avoiding recursion
         "list_my_drafts",  # draft-session state
         "get_draft",  # draft-session state
-        "get_draft_review_run",  # internal review state
         "list_documentation_runs",  # documentation run history
         "get_documentation_run",  # documentation run state
         "get_documentation_plan",  # documentation plan state
@@ -127,7 +126,7 @@ def _json_schema_for(func: Callable[..., Any]) -> dict:
     # pydantic's overloads can't tell **fields apart from its __config__-style
     # keywords, so no overload matches a plain field mapping.
     model = create_model(func.__name__ + "Args", **fields)  # type: ignore[call-overload]
-    schema = model.model_json_schema()
+    schema: dict[str, object] = model.model_json_schema()
     schema.pop("title", None)
     schema["type"] = "object"
     return schema

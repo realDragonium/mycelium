@@ -286,7 +286,6 @@ def _config(**overrides) -> DocgenConfig:
         if key in DocgenSettings.model_fields
     }
     return DocgenConfig(
-        trace_dir="",
         trace_log_path=None,
         limits=DocgenSettings(**{"thinking": False, **limits}),
         **{"model": "claude-sonnet-4-6", **overrides},

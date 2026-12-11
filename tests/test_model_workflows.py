@@ -83,7 +83,7 @@ def test_openai_question_batches_reads_and_retains_grounded_answer(monkeypatch):
                     "search_statements": [{"id": "stm_1", "text": "retry"}],
                 }
             ),
-            config=AskConfig(provider="openai", model="question-model", trace_dir=""),
+            config=AskConfig(provider="openai", model="question-model"),
         )
     assert isinstance(result, Answered)
     assert result.trace["floor"]["satisfied"] is True
@@ -118,9 +118,7 @@ def test_openai_ingest_reconciles_and_only_emits_a_draft(monkeypatch):
             client=client,
             substrate=ingest_fixtures.FakeSubstrate(),
             emitter=emitter,
-            config=IngestConfig(
-                provider="openai", model="ingestion-model", trace_dir=""
-            ),
+            config=IngestConfig(provider="openai", model="ingestion-model"),
         )
     assert isinstance(result, DraftCreated)
     assert len(emitter.queued) == 1

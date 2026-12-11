@@ -48,7 +48,7 @@ Statement writes SHALL check, before changing anything, that every statement ref
 - **THEN** the text changes and all three links remain
 
 ### Requirement: Partial statement edits
-`patch_statement(id, kind?, text?)` SHALL change only the fields passed and MUST NOT touch links. A text patch MUST be phrasing-checked under the effective kind (the new kind when both are passed). A kind-only patch MUST NOT re-embed or re-derive mentions. A call with neither field MUST return `{statement_id, no_change: true}`. An unknown id MUST fail the call.
+`patch_statement(id, kind?, text?, system?)` SHALL change only the fields passed and MUST NOT touch links. A text patch MUST be phrasing-checked under the effective kind (the new kind when both are passed). A kind-only or system-only patch MUST NOT re-embed or re-derive mentions. A call with none of these fields MUST return `{statement_id, no_change: true}`. An unknown id MUST fail the call.
 
 #### Scenario: Re-classify without touching links
 - **WHEN** a writer calls `patch_statement` with only `kind: "state"`
@@ -298,6 +298,13 @@ The system SHALL store conditions in canonical form: nested same-op `and`/`or` n
 - **WHEN** S1 has a link to S2 and S1 is merged into S2
 - **THEN** that link is dropped rather than becoming a self-loop
 
+### Requirement: Merging statements across systems
+Merging two statements with different systems MUST fail without writing, with an error naming both systems.
+
+#### Scenario: Same wording in two systems
+- **WHEN** "A webhook delivery is retried" belongs to our product and the same text belongs to Paylark, and an admin merges one into the other
+- **THEN** the merge fails naming both systems and both statements remain
+
 ### Requirement: Deleting statements
 `delete_statement(id)` SHALL permanently delete a statement with its mentions, its outgoing and incoming links, every link whose `when` condition references it, its vector and its media attachments, and SHALL return `{deleted: true, mentions_removed, incoming_links_removed, outgoing_links_removed, when_references_removed}`. An unknown id MUST fail the call.
 
@@ -350,7 +357,7 @@ When the query cannot be embedded, `search_entities` SHALL fall back to case-ins
 - **THEN** entities with a name containing "invoice" are returned with `retrieval: "keyword"`
 
 ### Requirement: Merging entities
-`merge_entities(from_entity_id, into_entity_id)` SHALL move every name, entity link, media attachment and generated-document anchor of the source to the target and delete the source, returning `{into_entity_id, names_moved, documents_unanchored}`. Entity links that would become self-loops or duplicates MUST be dropped. Merging an entity into itself is a no-op; an unknown id MUST fail the call.
+`merge_entities(from_entity_id, into_entity_id)` SHALL move every name, entity link, media attachment, generated-document anchor and statement system reference of the source to the target and delete the source, returning `{into_entity_id, names_moved, documents_unanchored}`. Entity links that would become self-loops or duplicates MUST be dropped. Merging an entity into itself is a no-op; an unknown id MUST fail the call.
 
 #### Scenario: Two entities for one concept
 - **WHEN** "Invoice" and "Bill" are separate entities and an admin merges "Bill" into "Invoice"
@@ -362,12 +369,23 @@ When the query cannot be embedded, `search_entities` SHALL fall back to case-ins
 - **THEN** the source's document keeps its body but loses its anchor
 - **AND** `documents_unanchored` counts it
 
+#### Scenario: Merging a system
+- **WHEN** "Paylark Dashboard" is the system of three statements and an admin merges it into "Paylark"
+- **THEN** those three statements belong to Paylark
+
 ### Requirement: Deleting entities
 `delete_entity(id)` SHALL permanently delete an entity with all its names, the mentions of those names and the entity links from or to it; anchored generated documents MUST keep their body and history but lose the anchor. It SHALL return `{deleted: true, names_removed, mentions_removed, outgoing_entity_links_removed, incoming_entity_links_removed, documents_unanchored}` and fail on an unknown id.
 
 #### Scenario: Retired concept
 - **WHEN** an admin deletes an entity with the name "Legacy export" (and its plural) and one outgoing entity link
 - **THEN** the response reports `names_removed: 2` and `outgoing_entity_links_removed: 1`
+
+### Requirement: Deleting an entity used as a system
+Deleting an entity that is any statement's system MUST fail without writing, with an error giving how many statements use it.
+
+#### Scenario: Entity still used as a system
+- **WHEN** Paylark is the system of five statements and an admin deletes it
+- **THEN** the call fails saying five statements use it as their system and nothing is deleted
 
 ### Requirement: Entity links
 The system SHALL store entity links as directed, typed, unconditional edges between two existing entities, keyed by `(from_entity_id, to_entity_id, link_type)`, with a vocabulary separate from statement link types. Entity links are not embedded.
@@ -647,3 +665,43 @@ The system SHALL advertise `edit_vocabulary(request)` and `list_link_type_aliase
 #### Scenario: Drafter adds a link type
 - **WHEN** a drafter saves a new link type through `edit_vocabulary`
 - **THEN** the answer is a draft receipt and the glossary is unchanged until the draft is applied
+
+### Requirement: Statement system
+A statement SHALL have an optional system: the entity of the app or platform its behaviour or step belongs to. A statement without one belongs to the knowledge base's own product.
+
+#### Scenario: A step in another platform
+- **WHEN** a writer creates the action "Copy the signing secret from the Webhooks page" with `system: "Paylark"`
+- **THEN** the statement's system is the Paylark entity
+
+### Requirement: Writing a statement's system
+`upsert_statement`, `upsert_statements` and `patch_statement` SHALL accept `system` as an entity id or an exact name resolved case-insensitively; `upsert_statements` SHALL also accept a batch `system` that an item's own `system` overrides. On an update, an omitted `system` MUST keep the current one and `system: null` MUST clear it. A `system` that does not resolve MUST fail the call before anything is written.
+
+#### Scenario: Text fix keeps the system
+- **WHEN** a statement's system is Paylark and a writer calls `upsert_statement` with its `id`, new text and no `system`
+- **THEN** the text changes and the system is still Paylark
+
+#### Scenario: Unknown system
+- **WHEN** a writer passes `system: "Paylrk"` and no entity has that name
+- **THEN** the call fails with an error naming it and nothing is written
+
+#### Scenario: Batch default with an override
+- **WHEN** a writer sends a batch with `system: "Paylark"` whose item 2 passes `system: null`
+- **THEN** every item but item 2 belongs to Paylark and item 2 has no system
+
+### Requirement: A system change is not a content change
+A `patch_statement` that changes only a statement's system, and moving statements to another system by merging entities, MUST NOT re-embed them, re-derive their mentions or change their `updated_at`, so curation and document freshness do not read it as a content change. The change SHALL be recorded in history, and setting the system a statement already has SHALL write nothing. `upsert_statement` with an `id` stays a wholesale write.
+
+#### Scenario: Clearing the system
+- **WHEN** a writer calls `patch_statement` with `system: null` on a statement whose system is Paylark
+- **THEN** the statement has no system and its text, links and mentions are unchanged
+
+#### Scenario: Assigning a system keeps settled curation settled
+- **WHEN** a statement settled as `no_link` in curation gets `system: "Paylark"` and nothing else changes
+- **THEN** its `updated_at` is unchanged, it is not offered again as `isolated`, and its history shows the change
+
+### Requirement: Systems in drafts
+A queued statement operation SHALL carry the `system` it was written with, show it in the draft's operations, and apply it on approval. `open_draft` SHALL take no default system.
+
+#### Scenario: Reviewing a queued step
+- **WHEN** a writer queues a statement with `system: "Paylark"` on their draft
+- **THEN** the draft's operation shows the Paylark system and approving it creates the statement with that system

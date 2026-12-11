@@ -202,7 +202,7 @@ The system SHALL let only the creator attach pull request metadata (`repository`
 - **THEN** the call is refused with an error naming the draft that owns it
 
 ### Requirement: Stale assessments
-The system SHALL mark a review assessment `stale` whenever the draft's current revision differs from the revision the assessment was made against, in `get_draft`, `get_draft_review_run` and the `GET /api/drafts` summary.
+The system SHALL mark a review assessment `stale` whenever the draft's current revision differs from the revision the assessment was made against, in `get_draft` and the `GET /api/drafts` summary.
 
 #### Scenario: Evidence changed after review
 - **WHEN** the creator changes an operation's evidence after a review attempt completed
@@ -231,7 +231,7 @@ The system SHALL accept `PATCH /api/draft-review/settings` only from an admin, w
 
 #### Scenario: Enabling review without a reviewer
 - **WHEN** an admin saves mode `review-only` with no reviewer selected and `external_agent` off
-- **THEN** the save is refused naming the missing independent reviewer
+- **THEN** the save is refused naming the missing reviewer
 
 #### Scenario: Enabling review with an external agent
 - **WHEN** an admin saves mode `review-and-apply` with `external_agent: true`, no model, no reviewer and no provider credentials
@@ -260,7 +260,7 @@ The system SHALL refuse a review request while the mode is `off`, when no model 
 - **THEN** the request is refused and no attempt is recorded on the draft
 
 ### Requirement: Review attempt record
-The system SHALL record each review attempt (id `drv_` plus 12 hex characters), retrievable through `get_draft_review_run(run_id)` and shown as the draft's latest `review_assessment`, with `status` (`running`, `completed`, `failed`, `paused`), `mode`, `draft_revision`, `stale`, `provider`, `model`, `reviewer_id`, settings revisions, `label`, `rationale`, `questions`, `corrections`, `contradictions`, `attempt`, `retries`, `answers`, `application`, `detail` and `review_id`.
+The system SHALL record each review attempt (id `drv_` plus 12 hex characters), shown as the draft's latest `review_assessment`, with `status` (`running`, `completed`, `failed`, `paused`), `mode`, `draft_revision`, `stale`, `provider`, `model`, `reviewer_id`, settings revisions, `label`, `rationale`, `questions`, `corrections`, `contradictions`, `attempt`, `retries`, `answers`, `application`, `detail` and `review_id`.
 
 #### Scenario: Completed advisory attempt
 - **WHEN** a `review-only` attempt finishes with a `good` label
@@ -274,11 +274,11 @@ The system SHALL capture the mode, provider, model, reasoning effort, reviewer a
 - **THEN** the attempt finishes as an advisory assessment and the draft stays `submitted`
 
 ### Requirement: Independent reviewer account
-The system SHALL act for the configured reviewer account, resolved independently of the submitting caller, and SHALL fail the attempt when that account is not an active real writer or admin or is the draft's creator.
+The system SHALL act for the configured reviewer account, resolved independently of the submitting caller, and SHALL fail the attempt when that account is not an active real writer or admin. The reviewer account MAY be the draft's creator.
 
 #### Scenario: Reviewer created the draft
 - **WHEN** the configured reviewer account is the one that created the submitted draft
-- **THEN** the attempt fails saying the reviewer must be independent of the draft creator
+- **THEN** the draft is reviewed as any other
 
 ### Requirement: Reviewer input
 The system SHALL give the reviewer one fresh structured-output model call per review part, with no tools and no author conversation, with the part's operations, their evidence and findings, the draft evidence, the affected knowledge, the link type glossary, correction tool schemas, curator answers, any previous failure, and up to 5 closest live statements per new statement text, best first, within 90,000 characters. Each of several parts SHALL also get an 8,000-character summary of the others.
@@ -667,7 +667,7 @@ While `alias_decisions` is on and review is not `off`, the system SHALL review d
 - **THEN** no review starts and each suggestion waits for a person
 
 ### Requirement: Applying reviewer alias decisions
-In `review-and-apply` with the application gate on, the system SHALL make each reviewer alias decision through the suggestion's accept or reject path as the reviewer, never the draft's creator, recording the quote and reason, and SHALL settle a suggestion that changed since as Stale alias suggestions under review describes. In `review-only` the decisions SHALL stay advisory.
+In `review-and-apply` with the application gate on, the system SHALL make each reviewer alias decision through the suggestion's accept or reject path as the reviewer, recording the quote and reason, and SHALL settle a suggestion that changed since as Stale alias suggestions under review describes. In `review-only` the decisions SHALL stay advisory.
 
 #### Scenario: Reviewer accepts an alias
 - **WHEN** review is `review-and-apply`, `alias_decisions` is on and the reviewer accepts a suggestion quoting its source
@@ -794,18 +794,18 @@ The system SHALL, for `review_draft` verdict `reject`, require a reason and clos
 - **THEN** a knowledge gap naming the draft holds the question and the draft stays `submitted`
 
 ### Requirement: Agent decision refusals
-The system SHALL refuse `review_draft` and `reopen_draft` for a draft the calling principal created, SHALL refuse `review_draft` when the draft's revision differs from `expected_revision`, and SHALL refuse an approval when a record the draft changes was rewritten after the draft was written, as the stale draft refusal defines it.
+The system SHALL refuse `review_draft` and `reopen_draft` from a caller that is not a real writer or admin, SHALL refuse `review_draft` when the draft's revision differs from `expected_revision`, and SHALL refuse an approval when a record the draft changes was rewritten after the draft was written, as the stale draft refusal defines it.
 
 #### Scenario: Own draft
-- **WHEN** an agent calls `review_draft` on a draft it created
-- **THEN** the call is refused with a role error and the draft is unchanged
+- **WHEN** a writer agent calls `review_draft` with `approve` on a submitted draft it created
+- **THEN** the draft is applied and its decision names the agent
 
 #### Scenario: Statement edited after the draft
 - **WHEN** a statement is edited directly after a draft that patches it was written, and an agent approves that draft
 - **THEN** the approval is refused naming the newer change and nothing is applied
 
 ### Requirement: Reopening a rejected draft
-The system SHALL let a real writer or admin return a `rejected` draft to `submitted`, through `reopen_draft(draft_id, reason)` over MCP, refused for a draft the caller created, or `POST /api/drafts/{id}/reopen` with a `reason`, clearing its decision. Reopening SHALL be refused for a draft that is not `rejected` and for one whose changed records were rewritten after it was written. A reopened draft SHALL NOT be reviewed automatically again on that account.
+The system SHALL let a real writer or admin return a `rejected` draft to `submitted`, through `reopen_draft(draft_id, reason)` over MCP or `POST /api/drafts/{id}/reopen` with a `reason`, clearing its decision. Reopening SHALL be refused for a draft that is not `rejected` and for one whose changed records were rewritten after it was written. A reopened draft SHALL NOT be reviewed automatically again on that account.
 
 #### Scenario: Reconsidering a reviewer rejection
 - **WHEN** an agent reopens a draft the automatic reviewer rejected and then approves it

@@ -429,10 +429,11 @@ def list_revisions(conn: sqlite3.Connection, document_id: str) -> list[sqlite3.R
 def get_revision(
     conn: sqlite3.Connection, document_id: str, revision: int
 ) -> sqlite3.Row | None:
-    return conn.execute(
+    row: sqlite3.Row | None = conn.execute(
         "SELECT * FROM generated_document_revisions WHERE document_id = ? AND revision = ?",
         (document_id, revision),
     ).fetchone()
+    return row
 
 
 def serialize_revision(
@@ -665,7 +666,7 @@ def _rekey_generated_documents(conn: sqlite3.Connection) -> None:
         raise
 
 
-def _document_superseded(row: sqlite3.Row | dict) -> bool:
+def _document_superseded(row: sqlite3.Row) -> bool:
     """A missing document row is not supersession because nothing replaced it.
     An existing row is superseded when its current writer differs, including no run.
 
@@ -682,7 +683,7 @@ def _document_superseded(row: sqlite3.Row | dict) -> bool:
     )
 
 
-def status_for(row: sqlite3.Row | dict) -> str:
+def status_for(row: sqlite3.Row) -> str:
     """Derive a run's status from its timestamps, outcome, and current document.
     The row must come from `get_run` or `list_runs`.
     """
@@ -959,12 +960,13 @@ _RUN_COLUMNS = (
 
 
 def get_run(conn: sqlite3.Connection, run_id: str) -> sqlite3.Row | None:
-    return conn.execute(
+    row: sqlite3.Row | None = conn.execute(
         _RUN_COLUMNS + "FROM documentation_runs AS r "
         "LEFT JOIN generated_documents AS d ON d.id = r.document_id "
         "WHERE r.id = ?",
         (run_id,),
     ).fetchone()
+    return row
 
 
 def list_runs(conn: sqlite3.Connection, limit: int = 100) -> list[sqlite3.Row]:
@@ -1028,7 +1030,7 @@ def reset_unfinished(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     )
 
 
-def serialize_run(row: sqlite3.Row) -> dict:
+def serialize_run(row: sqlite3.Row) -> dict[str, object]:
     """Serialize a run while deriving whether its document was superseded.
 
     Finished run rows are closed, so replacement cannot be copied back onto
@@ -1075,7 +1077,7 @@ def serialize_run(row: sqlite3.Row) -> dict:
     }
 
 
-def serialize_run_detail(row: sqlite3.Row) -> dict:
+def serialize_run_detail(row: sqlite3.Row) -> dict[str, object]:
     """The listing shape plus the refused draft itself.
 
     Split from `serialize_run` for the reason the document shapes are split: a
@@ -1199,7 +1201,7 @@ def upsert_document(
     guideline_set: str | None = None,
     document_type: str | None = None,
     statement_ids: list[str] | None = None,
-    review: dict | None = None,
+    review: dict[str, object] | None = None,
     run_id: str | None = None,
     updates: str | None = None,
     replacing: str | None = None,
@@ -1408,11 +1410,12 @@ def find_by_anchor(
     anchor_entity_id: str,
 ) -> sqlite3.Row | None:
     """The document a request with this identity should revise, if any."""
-    return conn.execute(
+    row: sqlite3.Row | None = conn.execute(
         "SELECT * FROM generated_documents WHERE guideline_set = ? "
         "AND document_type = ? AND anchor_entity_id = ?",
         (guideline_set, document_type, anchor_entity_id),
     ).fetchone()
+    return row
 
 
 def linked_documents(
@@ -1499,9 +1502,10 @@ def clear_anchors(conn: sqlite3.Connection, entity_id: str) -> int:
 
 
 def get_document(conn: sqlite3.Connection, document_id: str) -> sqlite3.Row | None:
-    return conn.execute(
+    row: sqlite3.Row | None = conn.execute(
         "SELECT * FROM generated_documents WHERE id = ?", (document_id,)
     ).fetchone()
+    return row
 
 
 def record_delivery(
@@ -1637,14 +1641,16 @@ def list_documents(
 
 
 def _statement_ids(row: sqlite3.Row) -> list[str]:
-    return json.loads(row["statement_ids"])
+    statement_ids: list[str] = json.loads(row["statement_ids"])
+    return statement_ids
 
 
-def _review(row: sqlite3.Row) -> dict:
-    return json.loads(row["review"])
+def _review(row: sqlite3.Row) -> dict[str, object]:
+    review: dict[str, object] = json.loads(row["review"])
+    return review
 
 
-def serialize_document(row: sqlite3.Row) -> dict:
+def serialize_document(row: sqlite3.Row) -> dict[str, object]:
     return {
         **_revision_metadata(row),
         "id": row["id"],
@@ -1665,7 +1671,7 @@ def serialize_document(row: sqlite3.Row) -> dict:
     }
 
 
-def serialize_document_summary(row: sqlite3.Row) -> dict:
+def serialize_document_summary(row: sqlite3.Row) -> dict[str, object]:
     """Return the body-less listing shape.
 
     Generated documents can run to kilobytes, and a caller listing them wants

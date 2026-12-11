@@ -18,7 +18,7 @@ one model ID and reasoning effort per provider, so switching providers preserves
 The documentation generation screen can still override the default provider for
 a particular document; it uses that action's configured model and effort for the chosen
 provider, and offers only a provider that has a model chosen (the other shows
-disabled, with the reason). Draft review also has its own off/advisory/automatic mode and independent
+disabled, with the reason). Draft review also has its own off/advisory/automatic mode and
 reviewer account, described in [Draft review](DRAFT_REVIEW.md).
 
 ## Model catalog
@@ -280,8 +280,7 @@ settings.
 Ports, storage and trace paths, authentication, credentials, and other
 deployment configuration remain on the server.
 
-Documentation jobs capture their run limits, the guideline preference, and
-destination coordinates used to read existing documents. Draft reviews capture
+Documentation jobs capture their run limits and the guideline preference. Draft reviews capture
 their request limits. Subsequent settings changes affect later admissions.
 Delivery records pin their repository, host, and base branch: editing a destination
 under the same name cannot redirect an existing document's recorded path or

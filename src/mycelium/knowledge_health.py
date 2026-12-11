@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Callable, Mapping, Sequence
-from typing import Literal, get_args
+from typing import Literal
 
 from pydantic import BaseModel
 
@@ -21,7 +21,6 @@ from .store import kernel
 StatementFilter = Literal["isolated", "unmentioned", "unlabelled"]
 EntityFilter = Literal["undescribed", "unused"]
 Filter = StatementFilter | EntityFilter
-STATEMENT_FILTERS: tuple[StatementFilter, ...] = get_args(StatementFilter)
 
 _UNLINKED = (
     "NOT EXISTS (SELECT 1 FROM statement_links l WHERE l.from_statement_id = s.id) "

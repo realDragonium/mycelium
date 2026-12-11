@@ -390,3 +390,25 @@ The system SHALL advertise `curate_audiences(request)` to real writers and admin
 #### Scenario: Drafter labels a statement
 - **WHEN** a drafter sets a statement's label through `curate_audiences`
 - **THEN** the call is refused for want of a real writer role
+
+### Requirement: Scoped reads leave out systems
+Statements read as an audience SHALL come without their `system` field, and reads as an audience SHALL NOT accept a `system` filter, so documentation runs and agent tasks read statements as before. Tools offered to a scoped reader SHALL omit the `system` parameter and say in their description that the `system` filter and field are not available.
+
+#### Scenario: Documentation run over an integration step
+- **WHEN** a documentation run for the internal technical audience reads a statement whose system is Paylark
+- **THEN** the statement has no `system` field
+
+### Requirement: A profile can write from every statement
+A profile's audience MAY be `*`. Runs, reviews, plans, freshness checks and the downloaded website of such a profile SHALL read every statement and media item, whatever its audience label. `*` SHALL NOT be listed among the audiences, and MUST NOT be accepted as an audience id, an include or a label.
+
+#### Scenario: A statement labelled for a retired audience
+- **WHEN** a statement is labelled only for an audience that has since been retired and a profile's audience is `*`
+- **THEN** a run of that profile may read and cite the statement
+
+#### Scenario: A relabel does not make the document out of date
+- **WHEN** a statement a document of such a profile cites is relabelled without its text changing
+- **THEN** the document stays current
+
+#### Scenario: The value is not an audience id
+- **WHEN** an administrator creates an audience with the id `*`
+- **THEN** the request is refused

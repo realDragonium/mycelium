@@ -64,7 +64,6 @@ def _config() -> DocgenConfig:
     return DocgenConfig(
         provider="openai",
         model="configured-gpt",
-        trace_dir="",
     )
 
 

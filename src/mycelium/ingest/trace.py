@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .. import agentloop
-from ..agentloop import ToolCallRecord, write_record  # noqa: F401 — re-exported
+from ..agentloop import ToolCallRecord
 from ..ai import Provider
 from ..tracing import SpanRecorder
 
