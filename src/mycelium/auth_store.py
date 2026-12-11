@@ -16,12 +16,15 @@ The schema is one CREATE-IF-NOT-EXISTS script.
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from . import request_timing
 from .connections import ConnectionProvider
+
+_log = logging.getLogger("mycelium.auth")
 
 AUTH_SCHEMA = """
 -- Identities. Humans authenticate via OIDC (oidc_issuer + oidc_subject
@@ -216,6 +219,10 @@ def reset() -> None:
 
 def migrate(conn: sqlite3.Connection) -> None:
     conn.executescript(AUTH_SCHEMA)
+    if _drop_role_check(conn):
+        # The rebuild dropped the tables' indexes with them.
+        conn.executescript(AUTH_SCHEMA)
+    _retire_asker_role(conn)
     _expire_legacy_oauth_tokens(conn)
     conn.commit()
 
@@ -236,3 +243,132 @@ def _expire_legacy_oauth_tokens(conn: sqlite3.Connection) -> None:
         "WHERE client_id IS NOT NULL AND expires_at IS NULL",
         ((datetime.now(UTC) + LEGACY_OAUTH_TOKEN_GRACE).isoformat(),),
     )
+
+
+def _retire_asker_role(conn: sqlite3.Connection) -> None:
+    """Turn the retired `asker` role into `reader` on users, tokens (OAuth
+    grants included) and invites: reader is now the minimum, so every
+    account reads every statement. Logs how many rows changed."""
+    for table, column in (
+        ("users", "role"),
+        ("mcp_tokens", "scope"),
+        ("invites", "role"),
+    ):
+        changed = conn.execute(
+            f"UPDATE {table} SET {column} = 'reader' WHERE {column} = 'asker'"
+        ).rowcount
+        if changed:
+            _log.warning(
+                "%d %s with the retired asker role now have reader", changed, table
+            )
+
+
+def _drop_role_check(conn: sqlite3.Connection) -> bool:
+    """Drop the legacy CHECK constraint on the role-bearing columns
+    (users.role, mcp_tokens.scope, invites.role). Returns True iff any
+    rebuild ran.
+
+    Roles are free-form TEXT now: the valid set lives in code (auth.Role),
+    so adding a role never touches the DB. Existing DBs created with the old
+    `CHECK (role IN (...))` are rebuilt without it. Detection is a substring
+    check on `sqlite_master.sql` for the column's role/scope CHECK — present
+    means the old form, absent means already free-form. Idempotent: a fresh
+    DB written from AUTH_SCHEMA has no such CHECK.
+    """
+    # (table, new-schema body — same as AUTH_SCHEMA but standalone, used
+    # to recreate the table under a temp name during rebuild).
+    rebuilds = {
+        "users": """
+            CREATE TABLE users_new (
+                id            TEXT PRIMARY KEY,
+                type          TEXT NOT NULL CHECK (type IN ('human', 'service')),
+                email         TEXT,
+                name          TEXT NOT NULL,
+                role          TEXT NOT NULL,
+                status        TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'suspended')),
+                oidc_issuer   TEXT,
+                oidc_subject  TEXT,
+                created_at    TEXT NOT NULL,
+                created_by    TEXT,
+                last_login_at TEXT,
+                UNIQUE (oidc_issuer, oidc_subject),
+                UNIQUE (email)
+            )
+        """,
+        "mcp_tokens": """
+            CREATE TABLE mcp_tokens_new (
+                id              TEXT PRIMARY KEY,
+                user_id         TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                name            TEXT NOT NULL,
+                prefix          TEXT NOT NULL UNIQUE,
+                hash            TEXT NOT NULL,
+                scope           TEXT NOT NULL,
+                created_at      TEXT NOT NULL,
+                last_used_at    TEXT,
+                revoked_at      TEXT,
+                client_id       TEXT REFERENCES oauth_clients(client_id) ON DELETE SET NULL,
+                expires_at      TEXT,
+                prev_hash       TEXT,
+                prev_expires_at TEXT
+            )
+        """,
+        "invites": """
+            CREATE TABLE invites_new (
+                id          TEXT PRIMARY KEY,
+                email       TEXT NOT NULL,
+                role        TEXT NOT NULL,
+                token       TEXT NOT NULL UNIQUE,
+                invited_by  TEXT REFERENCES users(id),
+                created_at  TEXT NOT NULL,
+                expires_at  TEXT,
+                accepted_at TEXT,
+                accepted_by TEXT REFERENCES users(id)
+            )
+        """,
+    }
+    any_rebuilt = False
+    # FKs must be OFF for the swap, can't be toggled inside a tx, and
+    # the rebuild itself runs inside a single BEGIN…COMMIT so a crash
+    # mid-migration leaves the old table intact.
+    conn.execute("PRAGMA foreign_keys = OFF")
+    try:
+        for table, new_ddl in rebuilds.items():
+            row = conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name = ?",
+                (table,),
+            ).fetchone()
+            if row is None:
+                continue  # fresh DB — schema script already created it
+            current_sql = row["sql"] or ""
+            marker = "CHECK (scope IN" if table == "mcp_tokens" else "CHECK (role IN"
+            if marker not in current_sql:
+                continue  # already free-form (no role/scope CHECK)
+            cols = [
+                c["name"]
+                for c in conn.execute(f"PRAGMA table_info({table})").fetchall()
+            ]
+            col_list = ", ".join(cols)
+            conn.execute("BEGIN")
+            try:
+                # An earlier build could leave a half-copied table behind.
+                conn.execute(f"DROP TABLE IF EXISTS {table}_new")
+                conn.execute(new_ddl)
+                conn.execute(
+                    f"INSERT INTO {table}_new ({col_list}) SELECT {col_list} FROM {table}"
+                )
+                conn.execute(f"DROP TABLE {table}")
+                conn.execute(f"ALTER TABLE {table}_new RENAME TO {table}")
+                # Sanity check: surfaces FK breakage before we commit.
+                broken = conn.execute("PRAGMA foreign_key_check").fetchall()
+                if broken:
+                    raise RuntimeError(
+                        f"auth migration broke foreign keys after rebuilding {table}: {broken}"
+                    )
+                conn.execute("COMMIT")
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+            any_rebuilt = True
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
+    return any_rebuilt

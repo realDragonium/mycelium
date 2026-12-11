@@ -181,6 +181,7 @@ def migrate(conn: sqlite3.Connection) -> None:
     conn.executescript(DOCUMENTATION_RUNS_SCHEMA)
     conn.executescript(GENERATED_DOCUMENTS_SCHEMA)
     conn.executescript(DOCUMENT_REVISIONS_SCHEMA)
+    _backfill_revisions(conn)
     backfill_delivery_receipts(conn)
     doc_plans.migrate(conn)
     agent_tasks.migrate(conn)
@@ -195,6 +196,23 @@ class RevisionConflict(errors.Conflict):
 
 
 PULL_REQUEST_STATES = ("open", "merged", "closed")
+
+
+def _backfill_revisions(conn: sqlite3.Connection) -> None:
+    """Give a document from before revisions its first one, and a run that
+    wrote the current body the revision it wrote."""
+    conn.execute(
+        "INSERT OR IGNORE INTO generated_document_revisions "
+        "(document_id, revision, slug, title, guideline_set, document_type, body, "
+        "statement_ids, review, created_at, run_id) "
+        "SELECT id, current_revision, slug, title, guideline_set, document_type, body, "
+        "statement_ids, review, updated_at, last_run_id FROM generated_documents"
+    )
+    conn.execute(
+        "UPDATE documentation_runs SET result_revision = "
+        "(SELECT current_revision FROM generated_documents d WHERE d.id = documentation_runs.document_id AND d.last_run_id = documentation_runs.id) "
+        "WHERE result_revision IS NULL AND outcome = 'document_written'"
+    )
 
 
 def backfill_delivery_receipts(conn: sqlite3.Connection) -> None:

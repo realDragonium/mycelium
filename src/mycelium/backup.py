@@ -752,7 +752,7 @@ def _make_archive(staging: Path, out_path: Path) -> None:
 
 
 class ArchiveRefused(ValueError):
-    """The archive's substrate data does not load into this build's schema."""
+    """The archive holds data this build does not restore."""
 
 
 def _check_restore_target(data_dir: Path, *, force: bool) -> bool:
@@ -1019,7 +1019,7 @@ def _prepare_section(
                 raise ValueError(f"unknown record kind in {section.member}: {table!r}")
             role_column = _ROLE_COLUMNS.get(table)
             if role_column and not auth.is_valid_role(str(row.get(role_column))):
-                raise ValueError(
+                raise ArchiveRefused(
                     f"{section.member} names a role this build does not have: "
                     f"{row.get(role_column)!r}"
                 )

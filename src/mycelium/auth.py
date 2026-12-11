@@ -62,8 +62,8 @@ _ROLE_RANK: dict[str, int] = {
     "admin": 3,
 }
 
-#: The role below reader that could only call `ask`. A deployment's
-#: `MYCELIUM_JIT_DEFAULT_ROLE` may still name it; it reads as reader.
+#: The role below reader that could only call `ask`. Older rows and
+#: settings may still name it; it reads as reader.
 RETIRED_ASKER = "asker"
 
 LOCAL_ADMIN_ID = "local-admin"

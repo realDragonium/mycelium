@@ -1466,7 +1466,7 @@ def test_import_refuses_a_role_this_build_does_not_have(tmp_path, table, row):
     tampered = _tampered_archive(tmp_path, src, table, "auth.jsonl", row)
 
     dst = tmp_path / "dst"
-    with pytest.raises(ValueError, match=r"auth\.jsonl names a role"):
+    with pytest.raises(backup.ArchiveRefused, match=r"auth\.jsonl names a role"):
         backup.import_substrate(tampered, dst)
 
     assert not dst.exists()
