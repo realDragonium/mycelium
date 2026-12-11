@@ -324,14 +324,14 @@ def test_admission_captures_model_before_worker_wait(monkeypatch, tmp_path):
         save_model("docgen", openai_model="gpt-after-admission")
         set_effort("low")
         release.set()
-        doc_runs.wait_all()
+        doc_runs.runs.wait_all()
         row = docs_store.serialize_run(docs_store.get_run(conn, run_id))
         assert row["reasoning_effort"] == observed[0].reasoning_effort == "high"
         assert row["model"] == observed[0].model == "gpt-at-admission"
         assert row["provider"] == observed[0].provider == "openai"
     finally:
         release.set()
-        doc_runs.wait_all()
+        doc_runs.runs.wait_all()
         conn.close()
 
 
@@ -390,7 +390,7 @@ def test_http_selection_and_real_role(monkeypatch, tmp_path, role, expected):
             "/api/documentation/runs", json={"prompt": "SSO", "provider": "openai"}
         )
         assert response.status_code == expected
-        doc_runs.wait_all()
+        doc_runs.runs.wait_all()
         if expected == 200:
             run_id = response.json()["id"]
             detail = client.get(f"/api/documentation/runs/{run_id}").json()
@@ -410,7 +410,7 @@ def test_http_selection_and_real_role(monkeypatch, tmp_path, role, expected):
         else:
             assert docs_store.list_runs(conn) == []
     finally:
-        doc_runs.wait_all()
+        doc_runs.runs.wait_all()
         conn.close()
         prompts.close()
 

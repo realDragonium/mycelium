@@ -39,11 +39,9 @@ def _anthropic_credentials(monkeypatch):
 @pytest.fixture(autouse=True)
 def _reset_doc_runs():
     doc_runs.RUNNER = None
-    doc_runs._threads.clear()
     yield
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
     doc_runs.RUNNER = None
-    doc_runs._threads.clear()
     doc_runs._waiting.clear()
     doc_runs._in_memory_conns.clear()
 
@@ -103,7 +101,7 @@ def test_row_is_running_before_the_runner_returns(tmp_path):
     assert docs_store.status_for(docs_store.get_run(conn, run_id)) == "running"
 
     release.set()
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
 
     row = docs_store.get_run(conn, run_id)
     assert row["outcome"] == "document_written"
@@ -133,7 +131,7 @@ def test_runner_resolution_lands_on_the_run_and_the_document(tmp_path):
         )
 
     run_id = _start(conn, tmp_path, runner)
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
 
     assert seen == {"guideline_set": None, "document_type": None}
     row = docs_store.get_run(conn, run_id)
@@ -158,7 +156,7 @@ def test_a_creation_run_never_writes_into_an_existing_document(tmp_path):
     first_run_id = _start(
         conn, tmp_path, lambda prompt, *, guideline_set, document_type: _document()
     )
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
     document_id = docs_store.get_run(conn, first_run_id)["document_id"]
 
     second_run_id = _start(
@@ -170,7 +168,7 @@ def test_a_creation_run_never_writes_into_an_existing_document(tmp_path):
             body="# How to X\n\nRevised.\n",
         ),
     )
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
 
     run = docs_store.serialize_run(docs_store.get_run(conn, second_run_id))
     assert run["document_id"] not in (None, document_id)
@@ -201,10 +199,10 @@ def test_an_anchored_request_creates_once_then_revises_the_same_document(
 
     monkeypatch.setattr(doc_runs, "_default_runner", runner)
     first = _anchored(conn, tmp_path, None)
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
     document_id = docs_store.get_run(conn, first)["document_id"]
     second = _anchored(conn, tmp_path, None, prompt="add a troubleshooting step")
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
 
     assert seen[0] is None
     assert seen[1] is not None and seen[1].document.id == document_id
@@ -242,7 +240,7 @@ def test_a_run_in_flight_writes_under_the_anchor_its_entity_has_now(
     with conn:
         change(conn)
     release.set()
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
 
     document_id = docs_store.get_run(conn, run_id)["document_id"]
     document = docs_store.get_document(conn, document_id)
@@ -258,7 +256,7 @@ def test_an_anchored_document_keeps_the_identity_the_request_named(tmp_path):
             guideline_set="other-set", document_type="reference"
         ),
     )
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
 
     document = docs_store.get_document(
         conn, docs_store.get_run(conn, run_id)["document_id"]
@@ -295,7 +293,7 @@ def test_review_record_round_trips_onto_the_stored_document(tmp_path):
         tmp_path,
         lambda prompt, *, guideline_set, document_type: _document(review=review),
     )
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
 
     run = docs_store.get_run(conn, run_id)
     stored = docs_store.get_document(conn, run["document_id"])
@@ -321,7 +319,7 @@ def test_requested_set_and_type_reach_the_runner_and_the_row(tmp_path):
         guideline_set="internal-doc",
         document_type="reference",
     )
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
 
     assert seen == {"guideline_set": "internal-doc", "document_type": "reference"}
     row = docs_store.get_run(conn, run_id)
@@ -343,7 +341,7 @@ def test_nothing_written_reason_in_error_column(tmp_path):
             "reason": "substrate has nothing on this",
         },
     )
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
 
     row = docs_store.get_run(conn, run_id)
     assert row["outcome"] == "nothing_written"
@@ -382,7 +380,7 @@ def test_a_review_rejected_document_never_enters_the_registry(tmp_path):
             },
         },
     )
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
 
     row = docs_store.get_run(conn, run_id)
     assert docs_store.list_documents(conn) == []
@@ -411,7 +409,7 @@ def test_two_runs_that_only_share_a_title_keep_their_own_pages(tmp_path):
             document_type="tutorial",
         ),
     )
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
     second_run_id = _start(
         conn,
         tmp_path,
@@ -423,7 +421,7 @@ def test_two_runs_that_only_share_a_title_keep_their_own_pages(tmp_path):
             document_type="reference",
         ),
     )
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
 
     assert len(docs_store.list_documents(conn)) == 2
 
@@ -457,7 +455,7 @@ def test_two_runs_that_collide_on_one_page_do_not_lose_a_body(tmp_path):
             document_type="how-to",
         ),
     )
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
     second_run_id = _start(
         conn,
         tmp_path,
@@ -469,7 +467,7 @@ def test_two_runs_that_collide_on_one_page_do_not_lose_a_body(tmp_path):
             document_type="how-to",
         ),
     )
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
 
     documents = docs_store.list_documents(conn)
     assert len(documents) == 1
@@ -498,7 +496,7 @@ def test_a_run_whose_page_was_rewritten_says_so(tmp_path):
             body="First body", **common
         ),
     )
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
     first_document_id = docs_store.get_run(conn, first_run_id)["document_id"]
     second_run_id = docs_store.create_run(
         conn,
@@ -550,7 +548,7 @@ def test_a_run_that_wrote_nothing_is_not_superseded(tmp_path):
             "reason": "the substrate had nothing to say",
         },
     )
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
 
     row = docs_store.serialize_run(docs_store.get_run(conn, run_id))
     assert row["outcome"] == "nothing_written"
@@ -565,7 +563,7 @@ def test_runner_exception_marks_failed(tmp_path):
         raise RuntimeError("model refused")
 
     run_id = _start(conn, tmp_path, runner)
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
 
     row = docs_store.get_run(conn, run_id)
     assert row["outcome"] == "failed"
@@ -583,7 +581,7 @@ def test_unwritable_document_fails_the_run_rather_than_claiming_one(tmp_path):
         tmp_path,
         lambda prompt, *, guideline_set, document_type: _document(slug="   "),
     )
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
 
     row = docs_store.get_run(conn, run_id)
     assert row["outcome"] == "failed"
@@ -602,7 +600,7 @@ def test_a_document_with_no_statement_ids_is_not_recorded(tmp_path):
         tmp_path,
         lambda prompt, *, guideline_set, document_type: _document(statement_ids=[]),
     )
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
 
     row = docs_store.get_run(conn, run_id)
     assert row["outcome"] == "failed"
@@ -622,7 +620,7 @@ def test_unknown_runner_outcome_fails_rather_than_reading_as_a_refusal(tmp_path)
             "error": "the runner's own word for it",
         },
     )
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
 
     row = docs_store.get_run(conn, run_id)
     assert row["outcome"] == "failed"
@@ -650,7 +648,7 @@ def test_a_thread_that_never_starts_finishes_the_row(tmp_path, monkeypatch):
     (row,) = docs_store.list_runs(conn)
     assert docs_store.status_for(row) == "failed"
     assert "failed to start: RuntimeError" in row["error"]
-    assert doc_runs._threads == {}
+    assert row["id"] not in doc_runs.runs
     assert doc_runs._in_memory_conns == {}
 
 
@@ -670,9 +668,9 @@ def test_in_memory_runs_reuse_the_handed_connection(tmp_path):
     try:
         run_id = _start(conn, tmp_path, runner)
         assert started.wait(5)
-        assert doc_runs._threads[run_id].is_alive()
+        assert run_id in doc_runs.runs
         release.set()
-        doc_runs.wait_all()
+        doc_runs.runs.wait_all()
 
         # Visibility on THIS connection is the proof of the handoff: with no
         # file path, a worker that opened its own connection would have
@@ -682,10 +680,10 @@ def test_in_memory_runs_reuse_the_handed_connection(tmp_path):
         assert docs_store.get_document(conn, row["document_id"])["slug"] == "how-to-x"
         # Nothing accumulates in either registry once the run is over.
         assert doc_runs._in_memory_conns == {}
-        assert doc_runs._threads == {}
+        assert run_id not in doc_runs.runs
     finally:
         release.set()
-        doc_runs.wait_all()
+        doc_runs.runs.wait_all()
         conn.close()
 
 
@@ -731,7 +729,7 @@ def test_the_default_runner_is_the_generation_loop(tmp_path, monkeypatch):
     run_id = _start(
         conn, tmp_path, guideline_set="kb-authoring", document_type="how-to"
     )
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
 
     assert seen == {
         "prompt": "document X",
@@ -757,7 +755,7 @@ def test_the_generation_loop_reports_progress_and_its_summary_onto_the_run(
     monkeypatch.setattr(docgen, "run_docgen", fake_run_docgen)
 
     run_id = _start(conn, tmp_path)
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
 
     assert during["summary"] == {"activity": "Model turn 1", "turns": 0}
     finished = docs_store.serialize_run(docs_store.get_run(conn, run_id))
@@ -785,7 +783,7 @@ def test_a_runner_that_raises_finishes_the_run_failed(tmp_path):
         raise RuntimeError("no API key")
 
     run_id = _start(conn, tmp_path, runner)
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
 
     row = docs_store.get_run(conn, run_id)
     assert row["outcome"] == "failed"
@@ -814,7 +812,7 @@ def test_runs_over_the_bound_wait_and_start_in_admission_order(tmp_path):
     ] == [1, 2]
 
     release.set()
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
 
     assert started == ["first", "second", "third"]
     assert {
@@ -849,7 +847,7 @@ def test_a_restart_readmits_unfinished_runs_in_their_order(tmp_path):
     assert [run["queue_position"] for run in runs[1:]] == [1, 2]
 
     release.set()
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
 
     assert started == prompts
     assert len(docs_store.list_runs(conn)) == 3
@@ -940,7 +938,7 @@ def test_a_run_interrupted_by_more_restarts_than_its_limit_fails(tmp_path):
     conn.commit()
 
     assert doc_runs.resume_after_restart(conn) == (1, 1)
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
 
     row = docs_store.get_run(conn, run_id)
     assert row["outcome"] == "failed"
@@ -992,7 +990,7 @@ def test_concurrent_starts_race_one_runs_one_waits(tmp_path, monkeypatch):
     ) == ["queued", "running"]
 
     release.set()
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
 
 
 def test_explicit_runner_beats_module_override(tmp_path):
@@ -1011,13 +1009,13 @@ def test_explicit_runner_beats_module_override(tmp_path):
 
     doc_runs.RUNNER = module_runner
     run_id = _start(conn, tmp_path, kwarg_runner)
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
     assert called == ["kwarg"]
     assert docs_store.get_run(conn, run_id)["error"] == "kwarg"
 
     called.clear()
     run_id2 = _start(conn, tmp_path)
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
     assert called == ["module"]
     assert docs_store.get_run(conn, run_id2)["error"] == "module"
 
@@ -1099,7 +1097,7 @@ def test_request_documentation_returns_a_running_row(_stores):
     assert row["document_type"] is None
 
     release.set()
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
     assert docs_store.get_run(drafts_conn, row["id"])["outcome"] == "document_written"
 
 
@@ -1238,7 +1236,7 @@ def test_a_refused_draft_reaches_the_run_row_but_not_the_registry(tmp_path):
             "body": "# Configuring single sign-on\n\nProvision an Auth0 organization.\n",
         },
     )
-    doc_runs.wait_all()
+    doc_runs.runs.wait_all()
 
     row = docs_store.get_run(conn, run_id)
     assert row["outcome"] == "nothing_written"
@@ -1269,12 +1267,12 @@ def test_an_anchor_must_name_an_entity_and_becomes_the_request_identity(_stores)
         assert docs_store.list_runs(drafts_conn) == []
 
         first = server.request_documentation("p", anchor_entity_id=entity, **identity)
-        doc_runs.wait_all()
+        doc_runs.runs.wait_all()
         document_id = docs_store.get_run(drafts_conn, first["id"])["document_id"]
         assert first["anchor_entity_id"] == entity
 
         again = server.request_documentation("p", anchor_entity_id=entity, **identity)
-        doc_runs.wait_all()
+        doc_runs.runs.wait_all()
         assert again["target_document_id"] == document_id
     finally:
         store.reset_substrate()
@@ -1300,7 +1298,7 @@ def test_merging_an_anchor_entity_moves_its_document_to_the_target(_stores):
             guideline_set="kb-authoring",
             document_type="how-to",
         )
-        doc_runs.wait_all()
+        doc_runs.runs.wait_all()
         document_id = docs_store.get_run(drafts_conn, run["id"])["document_id"]
 
         server.merge_entities(from_entity_id=source, into_entity_id=target)
@@ -1342,14 +1340,14 @@ def test_a_refused_run_is_retried_with_its_notes_kept_out_of_the_request(_stores
     )
     try:
         refused = server.request_documentation("document the options")["id"]
-        doc_runs.wait_all()
+        doc_runs.runs.wait_all()
         detail = server.get_documentation_run(refused)
         assert detail["summary"]["review_findings"] == [finding]
         assert detail["retryable"] is True
 
         retry = server.retry_documentation_run(refused, with_review_notes=True)
         plain = server.retry_documentation_run(refused)
-        doc_runs.wait_all()
+        doc_runs.runs.wait_all()
     finally:
         auth.current_principal.reset(token)
 
@@ -1365,7 +1363,7 @@ def test_only_a_run_that_wrote_nothing_is_retried(_stores):
     )
     try:
         written = server.request_documentation("document X")["id"]
-        doc_runs.wait_all()
+        doc_runs.runs.wait_all()
         assert server.get_documentation_run(written)["retryable"] is False
         with pytest.raises(ValueError, match="wrote nothing"):
             server.retry_documentation_run(written)
