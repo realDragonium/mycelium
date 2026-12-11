@@ -453,17 +453,15 @@ def _submit(
             [agent_tasks.Finding(check="shape", problem=str(exc))],
         )
     if verdicts is None or findings:
-        if task.failures >= agent_tasks.refusal_retries():
-            _fail(drafts, item_ids, "the agent's decisions were refused too often")
-            return agent_tasks.closed(
-                drafts,
-                task,
-                "Refused too often; the items are reviewed again or wait for a person.",
-                failed=True,
-                findings=findings,
-            )
-        return agent_tasks.refused(
-            drafts, task, findings, agent_tasks.refusal_retries() - task.failures
+        if left := agent_tasks.retries_left(task):
+            return agent_tasks.refused(drafts, task, findings, left)
+        _fail(drafts, item_ids, "the agent's decisions were refused too often")
+        return agent_tasks.closed(
+            drafts,
+            task,
+            "Refused too often; the items are reviewed again or wait for a person.",
+            failed=True,
+            findings=findings,
         )
     started = apply(drafts, _guideline_set(task), verdicts, reviewer=claimant)
     approved = sum(d.decision == "approve" for d in verdicts.decisions)

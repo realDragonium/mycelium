@@ -509,12 +509,10 @@ def _submit_agent_task(
     except ValidationError as exc:
         findings = [agent_tasks.Finding(check="shape", problem=str(exc))]
     if findings:
-        if task.failures >= agent_tasks.refusal_retries():
-            return agent_tasks.closed(
-                drafts, task, "Refused too often.", failed=True, findings=findings
-            )
-        return agent_tasks.refused(
-            drafts, task, findings, agent_tasks.refusal_retries() - task.failures
+        if left := agent_tasks.retries_left(task):
+            return agent_tasks.refused(drafts, task, findings, left)
+        return agent_tasks.closed(
+            drafts, task, "Refused too often.", failed=True, findings=findings
         )
     try:
         kept = _keep(

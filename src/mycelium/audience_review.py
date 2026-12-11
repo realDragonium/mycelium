@@ -704,32 +704,30 @@ def _submit_agent_task(
     except ValidationError as exc:
         findings = [agent_tasks.Finding(check="shape", problem=str(exc))]
     if findings:
-        if task.failures >= agent_tasks.refusal_retries():
-            settings = _settings() or product_settings.AudienceLabellingSettings()
-            detail = "; ".join(finding.problem for finding in findings)
-            reason = "An agent's decisions were refused too often."
-            if detail and len(reason) + len(detail) + 1 <= 500:
-                reason = f"{reason} {detail}"
-            stopped = _fail(conn, subject, items, reason, settings.decision_retries)
-            message = (
-                "Refused too often; the grants remain pending."
-                if subject == "grants"
-                else "Refused too often; the audience decisions remain for a person."
+        if left := agent_tasks.retries_left(task):
+            return agent_tasks.refused(drafts, task, findings, left)
+        settings = _settings() or product_settings.AudienceLabellingSettings()
+        detail = "; ".join(finding.problem for finding in findings)
+        reason = "An agent's decisions were refused too often."
+        if detail and len(reason) + len(detail) + 1 <= 500:
+            reason = f"{reason} {detail}"
+        stopped = _fail(conn, subject, items, reason, settings.decision_retries)
+        message = (
+            "Refused too often; the grants remain pending."
+            if subject == "grants"
+            else "Refused too often; the audience decisions remain for a person."
+        )
+        if stopped:
+            message += (
+                f" {stopped} items stop until their statement or label changes "
+                "or an admin retries them."
             )
-            if stopped:
-                message += (
-                    f" {stopped} items stop until their statement or label changes "
-                    "or an admin retries them."
-                )
-            return agent_tasks.closed(
-                drafts,
-                task,
-                message,
-                failed=True,
-                findings=findings,
-            )
-        return agent_tasks.refused(
-            drafts, task, findings, agent_tasks.refusal_retries() - task.failures
+        return agent_tasks.closed(
+            drafts,
+            task,
+            message,
+            failed=True,
+            findings=findings,
         )
 
     principal = auth.current_principal.get()

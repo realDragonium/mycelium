@@ -511,6 +511,12 @@ def refusal_retries() -> int:
     ).task_refusal_retries
 
 
+def retries_left(task: Task) -> int:
+    """Submissions a kind counting on `refusal_retries` still takes after
+    refusing this one; at 0 it closes what the task served."""
+    return max(0, refusal_retries() - task.failures)
+
+
 def release_retries() -> int:
     from . import product_settings
 
