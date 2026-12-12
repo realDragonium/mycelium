@@ -201,11 +201,18 @@ The system SHALL run the mention recompute worker, the embedding retry worker, t
 - **THEN** the error is logged and the sweep runs again after its interval
 
 ### Requirement: Disabling workers
-The system SHALL skip starting a background worker when its switch is `1`: `MYCELIUM_DISABLE_MENTION_WORKER`, `MYCELIUM_DISABLE_EMBED_WORKER`, `MYCELIUM_DISABLE_AUDIENCE_WORKER`, `MYCELIUM_DISABLE_CURATION_WORKER`, `MYCELIUM_DISABLE_REVIEW_SWEEP` or `MYCELIUM_DISABLE_MAINTENANCE_WORKER`, and SHALL skip entity layout recomputation when `MYCELIUM_DISABLE_LAYOUT_BAKE` is `1`.
+The system SHALL start without its background work when `MYCELIUM_DISABLE_BACKGROUND_WORK` is `1`: no mention, embedding, audience labelling, curation or document maintenance worker, no draft-review sweep and no entity layout recomputation.
 
-#### Scenario: Labeller off for tests
-- **WHEN** the server starts with `MYCELIUM_DISABLE_AUDIENCE_WORKER=1`
+#### Scenario: Background work off for tests
+- **WHEN** the server starts with `MYCELIUM_DISABLE_BACKGROUND_WORK=1`
 - **THEN** new statements are not labelled in the background
+
+### Requirement: Replaced worker switches are refused
+The system MUST refuse to start, before it creates or changes any database, while one of the switches `MYCELIUM_DISABLE_BACKGROUND_WORK` replaced is set: `MYCELIUM_DISABLE_MENTION_WORKER`, `MYCELIUM_DISABLE_EMBED_WORKER`, `MYCELIUM_DISABLE_AUDIENCE_WORKER`, `MYCELIUM_DISABLE_CURATION_WORKER`, `MYCELIUM_DISABLE_REVIEW_SWEEP`, `MYCELIUM_DISABLE_MAINTENANCE_WORKER` or `MYCELIUM_DISABLE_LAYOUT_BAKE`.
+
+#### Scenario: A replaced switch is still set
+- **WHEN** the server starts with `MYCELIUM_DISABLE_AUDIENCE_WORKER=1`
+- **THEN** it refuses to start with a message that names that switch and `MYCELIUM_DISABLE_BACKGROUND_WORK`
 
 ### Requirement: Workers stop with the server
 The system SHALL stop its background workers when the HTTP server shuts down.

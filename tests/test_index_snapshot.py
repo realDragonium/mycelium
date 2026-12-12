@@ -35,7 +35,6 @@ def data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(embed, "embed", _embed)
     monkeypatch.setattr(phrasing, "check", lambda text, kind=None: [])
     monkeypatch.setenv("MYCELIUM_AUTH", "off")
-    monkeypatch.setenv("MYCELIUM_DISABLE_MENTION_WORKER", "1")
     data = tmp_path / "data"
     store.reset_substrate()
     runtime._ctx = None

@@ -106,8 +106,7 @@ class RunSpec(BaseModel):
 
 
 def _quiet_environment() -> None:
-    os.environ["MYCELIUM_DISABLE_MENTION_WORKER"] = "1"
-    os.environ["MYCELIUM_DISABLE_REVIEW_SWEEP"] = "1"
+    os.environ["MYCELIUM_DISABLE_BACKGROUND_WORK"] = "1"
 
 
 def _empty(base: Path) -> None:

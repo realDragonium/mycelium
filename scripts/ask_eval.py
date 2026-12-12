@@ -115,7 +115,6 @@ def prepare_seed(seed_file: Path, base: Path) -> None:
 def _init_copy(base: Path, target: Path) -> None:
     shutil.copytree(base, target, ignore=shutil.ignore_patterns("*-wal", "*-shm"))
     ingest_eval._quiet_environment()
-    os.environ["MYCELIUM_DISABLE_AUDIENCE_WORKER"] = "1"
     from mycelium import prompt_store
     from mycelium.server import startup
 

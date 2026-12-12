@@ -74,24 +74,12 @@ def pytest_configure(config):
     os.environ["MYCELIUM_DATA_DIR"] = os.path.join(os.devnull, "mycelium")
     # TestClient's default host; the server refuses hosts it was not told of.
     os.environ.setdefault("MYCELIUM_ALLOWED_HOSTS", "testserver")
-    # The async mention-recompute worker spawns a daemon thread per
-    # server.init(); across many TestClient lifecycles that races the
-    # assertions and leaks threads. Tests that exercise recompute call
-    # `mention_worker.drain(conn)` synchronously instead.
-    os.environ.setdefault("MYCELIUM_DISABLE_MENTION_WORKER", "1")
-    # Embedding retries are exercised synchronously through `reembed_pending`.
-    os.environ.setdefault("MYCELIUM_DISABLE_EMBED_WORKER", "1")
-    # The review sweep wakes on a timer; tests call `draft_review_runs.sweep`
-    # with an explicit clock instead.
-    os.environ.setdefault("MYCELIUM_DISABLE_REVIEW_SWEEP", "1")
-    os.environ.setdefault("MYCELIUM_DISABLE_AUDIENCE_WORKER", "1")
-    os.environ.setdefault("MYCELIUM_DISABLE_CURATION_WORKER", "1")
-    # The document maintenance sweep too; tests call
-    # `document_maintenance.sweep` with an explicit clock.
-    os.environ.setdefault("MYCELIUM_DISABLE_MAINTENANCE_WORKER", "1")
-    # Each server.init() otherwise spawns a layout-bake subprocess, and every
-    # entity write arms a timer that spawns another one mid-suite.
-    os.environ.setdefault("MYCELIUM_DISABLE_LAYOUT_BAKE", "1")
+    # Workers spawn daemon threads per server.init(), which race the assertions
+    # and leak across TestClient lifecycles, and the layout bake spawns a
+    # subprocess. Tests run each worker's pass synchronously instead:
+    # `mention_worker.drain`, `reembed_pending`, and `sweep` with an explicit
+    # clock.
+    os.environ.setdefault("MYCELIUM_DISABLE_BACKGROUND_WORK", "1")
 
 
 def _require_spacy_model():

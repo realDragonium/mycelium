@@ -36,6 +36,18 @@ index_logger = logging.getLogger("mycelium.server.indexes")
 
 Phase = Literal["starting", "migrating", "indexing", "ready", "failed"]
 
+# Each of these stopped one worker. A start that still sets one is refused
+# rather than run with that worker on.
+_RETIRED_SWITCHES = (
+    "MYCELIUM_DISABLE_MENTION_WORKER",
+    "MYCELIUM_DISABLE_EMBED_WORKER",
+    "MYCELIUM_DISABLE_AUDIENCE_WORKER",
+    "MYCELIUM_DISABLE_CURATION_WORKER",
+    "MYCELIUM_DISABLE_REVIEW_SWEEP",
+    "MYCELIUM_DISABLE_MAINTENANCE_WORKER",
+    "MYCELIUM_DISABLE_LAYOUT_BAKE",
+)
+
 
 @dataclass(frozen=True)
 class Startup:
@@ -118,6 +130,13 @@ def _init(data_dir: Path) -> None:
     # process cleanly uninitialized rather than serving the old context's
     # indexes against the new substrate.
     runtime._ctx = None
+    retired = [name for name in _RETIRED_SWITCHES if name in os.environ]
+    if retired:
+        raise RuntimeError(
+            f"{', '.join(retired)} no longer exists. Unset it, and set "
+            "MYCELIUM_DISABLE_BACKGROUND_WORK=1 to start without background work."
+        )
+    background_work = os.environ.get("MYCELIUM_DISABLE_BACKGROUND_WORK") != "1"
 
     from .. import ai_usage, auth_store, docs_store, drafts_store, prompt_store
 
@@ -132,10 +151,7 @@ def _init(data_dir: Path) -> None:
         data_dir / "mycelium.db",
         history_path=data_dir / "mycelium-history.db",
     )
-    baker = LayoutBaker(
-        data_dir / "mycelium.db",
-        enabled=os.environ.get("MYCELIUM_DISABLE_LAYOUT_BAKE") != "1",
-    )
+    baker = LayoutBaker(data_dir / "mycelium.db", enabled=background_work)
     # The substrate exists whole before any other database is written, so a
     # retry of an interrupted first start is admitted and never mistaken for
     # a data directory restored without it.
@@ -238,17 +254,12 @@ def _init(data_dir: Path) -> None:
             pending_names,
         )
 
-    # Start the background mention worker on its own thread and connection
-    # (transport-agnostic: both stdio and HTTP funnel through init). The flag is
-    # the test suite's "background worker off" switch, so tests can drain the
-    # queue synchronously without thread races.
-    if os.environ.get("MYCELIUM_DISABLE_MENTION_WORKER") != "1":
-        from .. import mention_worker  # local import: workers are optional
+    # Both transports funnel through init, so the workers start here, each on
+    # its own thread and connection.
+    if background_work:
+        from .. import embedding_worker, mention_worker
 
         mention_worker.start(data_dir)
-    if os.environ.get("MYCELIUM_DISABLE_EMBED_WORKER") != "1":
-        from .. import embedding_worker
-
         embedding_worker.start()
     from .. import doc_runs
 
@@ -271,20 +282,14 @@ def _init(data_dir: Path) -> None:
             "are off"
         )
         return
-    if os.environ.get("MYCELIUM_DISABLE_AUDIENCE_WORKER") != "1":
-        from .. import audience_labelling
+    if not background_work:
+        return
+    from .. import audience_labelling, curation_pass
 
-        audience_labelling.start(data_dir)
-    if os.environ.get("MYCELIUM_DISABLE_CURATION_WORKER") != "1":
-        from .. import curation_pass
-
-        curation_pass.start(data_dir)
-    if os.environ.get("MYCELIUM_DISABLE_REVIEW_SWEEP") != "1":
-        from .. import draft_review_runs
-
-        draft_review_runs.start_sweeper()
-    if os.environ.get("MYCELIUM_DISABLE_MAINTENANCE_WORKER") != "1":
-        document_maintenance.start()
+    audience_labelling.start(data_dir)
+    curation_pass.start(data_dir)
+    draft_review_runs.start_sweeper()
+    document_maintenance.start()
 
 
 def stop_workers() -> None:

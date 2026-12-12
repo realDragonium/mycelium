@@ -146,3 +146,13 @@ def test_quarantine_turns_review_and_delivery_off_without_saving(tmp_path, monke
         config = destinations.DestinationConfig("docs", "github", "docs/{slug}.md", {})
         with pytest.raises(destinations.DestinationError, match="quarantine"):
             destinations.deliver_document(config, None)
+
+
+def test_a_replaced_worker_switch_refuses_the_start(tmp_path, monkeypatch):
+    monkeypatch.setenv("MYCELIUM_DISABLE_AUDIENCE_WORKER", "1")
+    data_dir = tmp_path / "data"
+    with pytest.raises(RuntimeError) as refusal:
+        startup.init(data_dir)
+    assert "MYCELIUM_DISABLE_AUDIENCE_WORKER no longer exists" in str(refusal.value)
+    assert "MYCELIUM_DISABLE_BACKGROUND_WORK=1" in str(refusal.value)
+    assert not data_dir.exists()

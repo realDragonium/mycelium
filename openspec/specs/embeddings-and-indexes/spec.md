@@ -188,7 +188,7 @@ When a statement's or name's text changes, the system SHALL replace its vector w
 - **THEN** the embedder is not called and no dirty marker is written
 
 ### Requirement: Pending embeddings are retried in the background
-The system SHALL run a background worker that, every 30 seconds, embeds statements and names that have no vector, up to 256 per pass and repeating while passes come back full, and that MUST skip any row whose text changed or that gained a vector meanwhile. Setting `MYCELIUM_DISABLE_EMBED_WORKER=1` MUST disable it, and startup logs the pending counts.
+The system SHALL run a background worker that, every 30 seconds, embeds statements and names that have no vector, up to 256 per pass and repeating while passes come back full, and that MUST skip any row whose text changed or that gained a vector meanwhile. Setting `MYCELIUM_DISABLE_BACKGROUND_WORK=1` MUST disable it, and startup logs the pending counts.
 
 #### Scenario: Provider recovers
 - **WHEN** a statement was saved without a vector and the provider becomes available

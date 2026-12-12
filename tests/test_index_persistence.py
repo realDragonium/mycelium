@@ -30,7 +30,6 @@ def _init(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(phrasing, "check", _no_phrasing_violations)
     monkeypatch.setenv("MYCELIUM_DATA_DIR", str(data_dir))
     monkeypatch.setenv("MYCELIUM_AUTH", "off")
-    monkeypatch.setenv("MYCELIUM_DISABLE_MENTION_WORKER", "1")
     store.reset_substrate()
     runtime._ctx = None
     server.init(data_dir)
