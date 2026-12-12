@@ -123,6 +123,8 @@ def test_inspection_refuses_obsolete_operations_and_correction_is_versioned(
         token = _principal()
         try:
             evidence = server.inspect_draft_review(draft_id)
+            with pytest.raises(ValueError, match="unsupported correction tool"):
+                server.append_draft_correction(draft_id, "list_entities", {})
             added = server.append_draft_correction(
                 draft_id,
                 "upsert_entity",

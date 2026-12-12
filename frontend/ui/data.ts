@@ -13,9 +13,7 @@ export interface Name { id: string; text: string; entity: string }
 // `system` is the entity of the app or platform the statement belongs to;
 // null for the knowledge base's own product.
 export interface Statement { id: string; kind: string; text: string; system: string | null; mentions: string[]; title: string }
-// A when-clause tree. Leaves are {statement_id}, composites {op, of}; the
-// legacy flat-string shape is still tolerated.
-export type When = string | { statement_id: string } | { op: string; of: When[] };
+export type When = { statement_id: string } | { op: 'and' | 'or'; of: When[] } | { op: 'not'; of: [When] };
 export interface Link { from: string; to: string; link_type: string; when?: When }
 export interface EntityLink { from: string; to: string; link_type: string }
 
@@ -24,7 +22,7 @@ export interface SubstrateData {
   names: Name[];
   statements: Statement[];
   links: Link[];
-  entity_links?: EntityLink[];
+  entity_links: EntityLink[];
 }
 
 // Statement kinds split into two layers: descriptive facts and prescriptive
@@ -37,11 +35,10 @@ export const layerOf = (kind: string): KindLayer => PRESCRIPTIVE_KINDS.has(kind)
 export interface StatementKind { name: string; layer: KindLayer; gloss: string }
 export interface Vocabulary { statementKinds: StatementKind[] }
 
-// One `byId` slot for any record. `kind` is the *record* kind; a statement's
-// own kind (event/state/capability) moves to `claimKind`. The graphs read
-// whichever fields the record has; new code uses the typed maps below.
-export type IndexedRecord = { id: string; kind: 'entity' | 'statement' | 'name'; claimKind?: string }
-  & Partial<Omit<Entity & Statement & Name, 'id' | 'kind'>>;
+// Graph nodes are entities or statements. A statement's own kind becomes claimKind.
+export type IndexedRecord =
+  | (Entity & { kind: 'entity' })
+  | (Omit<Statement, 'kind'> & { kind: 'statement'; claimKind: string });
 
 export interface SubstrateIndex {
   byId: Record<string, IndexedRecord>;
@@ -57,13 +54,9 @@ export interface SubstrateIndex {
 }
 
 // Walk a when-clause tree and yield every leaf statement_id.
-export function* walkWhenLeaves(when: When | undefined): Generator<string> {
-  if (!when) return;
-  if (typeof when === 'string') { yield when; return; }
-  if ('statement_id' in when) { yield when.statement_id; return; }
-  if (when.op && Array.isArray(when.of)) {
-    for (const child of when.of) yield* walkWhenLeaves(child);
-  }
+export function* walkWhenLeaves(when: When): Generator<string> {
+  if ('statement_id' in when) yield when.statement_id;
+  else for (const child of when.of) yield* walkWhenLeaves(child);
 }
 
 function push<T>(map: Record<string, T[]>, key: string, value: T) {
@@ -76,14 +69,13 @@ export function buildIndex(data: SubstrateData): SubstrateIndex {
   const entities: Record<string, Entity> = {};
   data.entities.forEach(e => { byId[e.id] = { ...e, kind: 'entity' }; entities[e.id] = e; });
   data.statements.forEach(b => { byId[b.id] = { ...b, kind: 'statement', claimKind: b.kind }; statements[b.id] = b; });
-  data.names.forEach(n => { byId[n.id] = { ...n, kind: 'name' }; });
 
   const namesByEntity: Record<string, Name[]> = {};
   data.names.forEach(n => push(namesByEntity, n.entity, n));
 
   const mentionsByEntity: Record<string, Statement[]> = {};
   data.statements.forEach(b => {
-    (b.mentions || []).forEach(eid => push(mentionsByEntity, eid, b));
+    b.mentions.forEach(eid => push(mentionsByEntity, eid, b));
   });
 
   const outgoing: Record<string, Link[]> = {};
@@ -102,7 +94,7 @@ export function buildIndex(data: SubstrateData): SubstrateIndex {
 
   const entityOutgoing: Record<string, EntityLink[]> = {};
   const entityIncoming: Record<string, EntityLink[]> = {};
-  (data.entity_links || []).forEach(l => {
+  data.entity_links.forEach(l => {
     push(entityOutgoing, l.from, l);
     push(entityIncoming, l.to, l);
   });
@@ -135,8 +127,8 @@ interface RawStatementKind { kind: string; description?: string | null; when_to_
 type RawDump = Omit<SubstrateData, 'statements'> & { statements: Omit<Statement, 'title'>[] };
 
 function fromWire(raw: RawDump): SubstrateData {
-  const statements = raw.statements.map((s): Statement => ({ ...s, system: s.system ?? null, mentions: s.mentions || [], title: titleOf(s.text) }));
-  return { ...raw, statements, entity_links: raw.entity_links || [] };
+  const statements = raw.statements.map((s): Statement => ({ ...s, title: titleOf(s.text) }));
+  return { ...raw, statements };
 }
 
 // The part of the dump around one entity or statement, for a graph that
@@ -194,12 +186,12 @@ export function ensureSubstrate(): Promise<SubstrateData> {
 
 // After a live edit, patch the cached statement so open views reflect it
 // without reloading the whole dump.
-interface RawHydratedStatement { id: string; kind: string; text: string; system?: { entity_id: string }; mentions?: { entity_id?: string }[] }
+interface RawHydratedStatement { id: string; kind: string; text: string; system?: { entity_id: string }; mentions: { entity_id: string }[] }
 export async function refreshStatement(id: string): Promise<Statement | null> {
-  const res = await postJSON<{ statements?: RawHydratedStatement[] }>('/get-statements', { ids: [id] });
-  const rec = (res.statements || []).find(s => s.id === id);
+  const res = await postJSON<{ statements: RawHydratedStatement[] }>('/get-statements', { ids: [id] });
+  const rec = res.statements.find(s => s.id === id);
   if (!rec) return null;
-  const mentions = [...new Set((rec.mentions || []).map(m => m.entity_id).filter((x): x is string => !!x))];
+  const mentions = [...new Set(rec.mentions.map(m => m.entity_id))];
   const next: Statement = { id, kind: rec.kind, text: rec.text, system: rec.system?.entity_id ?? null, title: titleOf(rec.text), mentions };
   substrate.data = { ...substrate.data, statements: substrate.data.statements.map(s => s.id === id ? next : s) };
   substrate.index = buildIndex(substrate.data);

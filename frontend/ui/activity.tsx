@@ -229,11 +229,11 @@ function describeTarget(ev: ActivityEvent) {
   const { target_kind: k, target_id: id } = ev;
 
   if (k === 'statement') {
-    const cur = idx?.byId?.[id];
+    const cur = idx.statements[id];
     return <><span className="row-id">{id}</span> {cur?.text ? <span style={{marginLeft:8}}>{truncate(cur.text, 100)}</span> : null}</>;
   }
   if (k === 'entity') {
-    const cur = idx?.byId?.[id];
+    const cur = idx.entities[id];
     return <><span className="row-id">{id}</span> <span style={{marginLeft:8, fontWeight:500}}>{cur?.name || id}</span></>;
   }
   if (k === 'name') {
@@ -359,11 +359,11 @@ function buildContextGraph(event: ActivityEvent, idx: SubstrateIndex, data: Subs
 
 function labelFor(kind: string, id: string, idx: SubstrateIndex, data: SubstrateData): string {
   if (kind === 'statement') {
-    const n = idx?.byId?.[id];
+    const n = idx.statements[id];
     return n?.text || id;
   }
   if (kind === 'entity') {
-    const n = idx?.byId?.[id];
+    const n = idx.entities[id];
     return n?.name || id;
   }
   if (kind === 'name') {

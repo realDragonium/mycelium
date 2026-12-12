@@ -1,6 +1,6 @@
 """The draft lifecycle tools: submitting, listing and correcting drafts.
 
-A draft is a queue of substrate operations awaiting review; the `@tool` wrapper
+A draft is a queue of substrate operations awaiting review; the `@draftable_tool` wrapper
 fills it (see `draft_queue`). These tools act on the queue itself — submit it
 for review, inspect it, attach its source and evidence, revise or strike an
 operation — and never touch the substrate. Applying a reviewed draft lives in
@@ -27,12 +27,6 @@ from .registry import tool
 _evidence_list = TypeAdapter(list[drafts_store.Evidence])
 
 # --- draft management tools -----------------------------------------------
-# These manipulate the draft queue itself rather than the substrate.
-# Their names don't start with substrate mutation prefixes, so the @tool
-# wrapper doesn't auto-attach a `draft_id` parameter — they accept one
-# as a normal positional/keyword arg referring to the draft they operate
-# on. `submit_draft` requires writer rank, which a drafter satisfies via
-# the role-equivalence in auth.principal_satisfies.
 
 
 class OpenedDraft(TypedDict):

@@ -310,10 +310,7 @@ __all__ = [
     "apply_draft",
     "approve_draft",
     "embed_draft_ahead",
-    # Read off this module object by the in-process draft emitter
-    # (`ingest.draft.InProcessDraftEmitter`, injectable for tests), which
-    # accepts every parameter when `_ORIG_SIGNATURES` is missing. Exported so
-    # they stay here even when nothing in this module uses them.
+    # The in-process draft emitter checks payloads against the write signatures.
     "_ORIG_SIGNATURES",
     "db",
     "drafts_db",

@@ -212,9 +212,10 @@ def _replay_draft_op(
     # `strict_mentions` on a queued upsert_statement) so an old draft replays
     # cleanly instead of raising on an unexpected kwarg.
     sig = _ORIG_SIGNATURES.get(kind)
-    if sig is not None:
-        for key in [key for key in payload if key not in sig.parameters]:
-            payload.pop(key)
+    if sig is None:
+        raise ValueError(f"unsupported draft operation: {kind}")
+    for key in [key for key in payload if key not in sig.parameters]:
+        payload.pop(key)
     try:
         result = wrapper(**payload)
     except Exception as ex:

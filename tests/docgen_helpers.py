@@ -3,7 +3,7 @@
 import model_fakes
 from model_fakes import _message, _tool_use
 from mycelium import guidelines, prompt_store
-from mycelium.docgen import DocgenConfig
+from mycelium.docgen import DocgenConfig, DocumentWritten
 from mycelium.docgen.loop import run_docgen
 from mycelium.docgen.tools import EMIT_TOOL, REVIEW_TOOL
 from mycelium.product_settings import DocgenSettings
@@ -106,3 +106,23 @@ def _profile(maintenance: str | None, audience: str | None = None) -> None:
     if audience is not None:
         slots["audience"] = audience
     _save_set(prompt_store.connection(), "public", slots)
+
+
+def written_document(**overrides: object) -> DocumentWritten:
+    return DocumentWritten.model_validate(
+        {
+            "slug": "how-to-x",
+            "title": "How to X",
+            "body": "# How to X\n\nDo the thing.\n",
+            "guideline_set": "",
+            "document_type": "",
+            "statement_ids": ["stm_1"],
+            "review": {
+                "exposure": {"status": "pass"},
+                "conformance": {"status": "pass"},
+                "attempts": 1,
+                "passed": True,
+            },
+            **overrides,
+        }
+    )

@@ -16,13 +16,12 @@ from __future__ import annotations
 
 import dataclasses
 import sqlite3
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, JsonValue, TypeAdapter
 
 from .. import agent_tasks, ai, model_settings
 from ..agent_tasks import Finding, Kind, ReadResult, Submitted, Task
-from ..agentloop import RunTrace
 from ..ask.substrate import InProcessSubstrate
 from ..runtime import db
 from . import loop
@@ -31,7 +30,6 @@ from .connect import Target, config_from_settings, connect_task
 from .draft import InProcessDraftEmitter
 from .schema import DraftCreated, IngestResult, NothingToIngest
 from .tools import _EMIT_SCHEMA, EMIT_TOOL, emit_tool_def
-from .trace import TraceBuilder
 
 _json = TypeAdapter(dict[str, JsonValue])
 Action = Literal["ingest", "connect"]
@@ -143,11 +141,8 @@ def read(task: Task, tool: str, arguments: dict[str, JsonValue]) -> ReadResult:
     if tool == EMIT_TOOL:
         raise ValueError("submit the draft with submit_agent_task")
     state = LoopState.model_validate(task.state)
-    messages: list[dict[str, Any]] = []
-    trace = TraceBuilder(run=RunTrace(model="agent", op_cap=0, wall_clock_s=0))
-    if loop._dispatch_read(
-        tool, dict(arguments), "read", InProcessSubstrate(), trace, messages
-    ):
+    read = loop._dispatch_read(tool, arguments, InProcessSubstrate())
+    if not read["error"]:
         from .. import drafts_store
 
         state.reads.append(tool)
@@ -156,9 +151,7 @@ def read(task: Task, tool: str, arguments: dict[str, JsonValue]) -> ReadResult:
             task.id,
             state=_json.validate_python(state.model_dump()),
         )
-    content = messages[-1]["content"]
-    assert isinstance(content, list)
-    return ReadResult(content=str(content[0]["content"]), error=content[0]["is_error"])
+    return read
 
 
 def submit(task: Task, claimant: str, result: dict[str, JsonValue]) -> Submitted:

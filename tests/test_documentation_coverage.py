@@ -9,10 +9,12 @@ import json
 import pytest
 
 from app_helpers import _app
+from docgen_helpers import written_document
 from mycelium import (
     ai,
     doc_plans,
     doc_runs,
+    docgen,
     docs_store,
     document_maintenance,
     documentation_planning,
@@ -33,15 +35,16 @@ def client(tmp_path, monkeypatch):
 
     def runner(prompt, *, guideline_set, document_type, **_):
         prompts.append(prompt)
-        return {
-            "outcome": "document_written",
-            "slug": "written",
-            "title": "Written",
-            "body": "# Written\n",
-            "statement_ids": [],
-        }
+        return written_document(
+            slug="written",
+            title="Written",
+            body="# Written\n",
+            statement_ids=[],
+            guideline_set=guideline_set,
+            document_type=document_type,
+        )
 
-    monkeypatch.setattr(doc_runs, "_default_runner", runner)
+    monkeypatch.setattr(docgen, "run_docgen", runner)
     try:
         with _app(tmp_path, monkeypatch) as client:
             client.run_prompts = prompts

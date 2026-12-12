@@ -9,9 +9,10 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from app_helpers import _app
-from docgen_helpers import _profile
+from docgen_helpers import _profile, written_document
 from mycelium import (
     doc_runs,
+    docgen,
     docs_store,
     document_freshness,
     document_maintenance,
@@ -39,16 +40,17 @@ def client(tmp_path, monkeypatch):
     def runner(prompt, *, guideline_set, document_type, **_):
 
         texts = store.get_statement_texts(runtime.db(), [*_cited])
-        return {
-            "outcome": "document_written",
-            "slug": "export-invoices",
-            "title": "Export invoices",
-            "body": "# Export invoices\n\n" + "\n".join(texts.values()) + "\n",
-            "statement_ids": list(texts),
-            "cited_statements": texts,
-        }
+        return written_document(
+            slug="export-invoices",
+            title="Export invoices",
+            body="# Export invoices\n\n" + "\n".join(texts.values()) + "\n",
+            statement_ids=list(texts),
+            cited_statements=texts,
+            guideline_set=guideline_set,
+            document_type=document_type,
+        )
 
-    monkeypatch.setattr(doc_runs, "_default_runner", runner)
+    monkeypatch.setattr(docgen, "run_docgen", runner)
     try:
         with _app(tmp_path, monkeypatch) as client:
             yield client
@@ -410,20 +412,22 @@ def _slot(slot: str, text: str) -> None:
     )
 
 
-REFUSAL = {
-    "outcome": "nothing_written",
-    "reason": "the document failed review: conformance: Steps - no steps",
-    "trace": {"summary": {"turns": 1}},
-    "review": {
-        "exposure": {"status": "pass", "findings": []},
-        "conformance": {
-            "status": "fail",
-            "findings": [{"where": "Steps", "problem": "no steps"}],
+REFUSAL = docgen.NothingWritten.model_validate(
+    {
+        "outcome": "nothing_written",
+        "reason": "the document failed review: conformance: Steps - no steps",
+        "trace": {"summary": {"turns": 1}},
+        "review": {
+            "exposure": {"status": "pass", "findings": []},
+            "conformance": {
+                "status": "fail",
+                "findings": [{"where": "Steps", "problem": "no steps"}],
+            },
+            "attempts": 2,
+            "passed": False,
         },
-        "attempts": 2,
-        "passed": False,
-    },
-}
+    }
+)
 
 
 def test_a_refused_revision_is_retried_with_the_review_notes_then_given_up(client):
@@ -437,7 +441,7 @@ def test_a_refused_revision_is_retried_with_the_review_notes_then_given_up(clien
         prompts.append(prompt)
         return REFUSAL
 
-    doc_runs._default_runner = refuse
+    docgen.run_docgen = refuse
     _edit(statement, "Admins can export invoices as CSV or PDF.")
     _sweep(T0)
     first = _sweep(T0 + timedelta(hours=1))[0]
@@ -475,7 +479,7 @@ def test_each_kind_of_retry_has_its_own_limit(client):
         prompts.append(prompt)
         return REFUSAL
 
-    doc_runs._default_runner = refuse
+    docgen.run_docgen = refuse
     _edit(statement, "Admins can export invoices as CSV or PDF.")
     _sweep(T0)
     _sweep(T0 + timedelta(hours=1))
@@ -534,7 +538,7 @@ def test_a_failed_run_is_left_for_a_person_without_ai_recovery(client):
         prompts.append(prompt)
         return REFUSAL
 
-    doc_runs._default_runner = refuse
+    docgen.run_docgen = refuse
     _edit(statement, "Admins can export invoices as CSV or PDF.")
     _sweep(T0)
     for minute in range(3):

@@ -16,6 +16,7 @@ from pydantic.experimental.missing_sentinel import MISSING
 
 from .. import media, phrasing, store
 from ..runtime import db, idx
+from ..when_expression import WhenExpression
 from . import systems
 from .batch_planning import (
     _assemble_batch_results,
@@ -42,15 +43,18 @@ def _derive_statement_mentions(statement_id: str, text: str) -> None:
     store.derive_mentions(db(), statement_id, text, store.build_name_index(db()))
 
 
+StatementLink = tuple[str, str, WhenExpression | None]
+
+
 def _validate_statement_refs(
     id: str | None,
     links: list[LinkSpec],
     incoming_links: list[IncomingLinkSpec],
-) -> dict[str, sqlite3.Row]:
+) -> tuple[dict[str, sqlite3.Row], list[StatementLink], list[StatementLink]]:
     """Validate every referenced statement id BEFORE mutating, so a typo can't
     half-apply. Outgoing `links` targets, `incoming_links` sources, and
     every `statement_id` leaf inside any `when` tree are all checked here.
-    Returns the fetched rows keyed by id for downstream kind lookups."""
+    Return the fetched rows and the validated outgoing and incoming links."""
     statement_rows: dict[str, sqlite3.Row] = {}
 
     def _check_existing(ref: str, position: str) -> str:
@@ -62,15 +66,25 @@ def _validate_statement_refs(
 
     if id is not None:
         _check_existing(id, "id")
-    for i, spec in enumerate(links):
-        _check_existing(spec["to_id"], f"links[{i}].to_id")
-        if "when" in spec:
-            _resolve_when_tree(spec["when"], _check_existing, f"links[{i}].when")
-    for i, il in enumerate(incoming_links):
-        _check_existing(il["from_id"], f"incoming_links[{i}].from_id")
-        if "when" in il:
-            _resolve_when_tree(il["when"], _check_existing, f"incoming_links[{i}].when")
-    return statement_rows
+    outgoing = [
+        (
+            _check_existing(spec["to_id"], f"links[{i}].to_id"),
+            spec["link_type"],
+            _resolve_when_tree(spec.get("when"), _check_existing, f"links[{i}].when"),
+        )
+        for i, spec in enumerate(links)
+    ]
+    incoming = [
+        (
+            _check_existing(il["from_id"], f"incoming_links[{i}].from_id"),
+            il["link_type"],
+            _resolve_when_tree(
+                il.get("when"), _check_existing, f"incoming_links[{i}].when"
+            ),
+        )
+        for i, il in enumerate(incoming_links)
+    ]
+    return statement_rows, outgoing, incoming
 
 
 @draftable_tool(role="writer")
@@ -144,7 +158,9 @@ def upsert_statement(
     if reject is not None:
         return reject
 
-    statement_rows = _validate_statement_refs(id, links, incoming_links)
+    statement_rows, outgoing, incoming = _validate_statement_refs(
+        id, links, incoming_links
+    )
     if system is not MISSING:
         system_id = systems.resolve(system)
     elif id is not None:
@@ -153,8 +169,7 @@ def upsert_statement(
         system_id = None
 
     flip_edges: list[tuple[str, str, str, str, str, str]] = []
-    for i, spec in enumerate(links):
-        to_id = spec["to_id"]
+    for i, (to_id, link_type, _) in enumerate(outgoing):
         to_kind = _statement_kind(
             statement_rows, to_id, self_ref=(id, kind) if id is not None else None
         )
@@ -163,13 +178,12 @@ def upsert_statement(
                 f"links[{i}]",
                 id or "<new statement>",
                 to_id,
-                spec["link_type"],
+                link_type,
                 kind,
                 to_kind,
             )
         )
-    for i, il in enumerate(incoming_links):
-        from_id = il["from_id"]
+    for i, (from_id, link_type, _) in enumerate(incoming):
         from_kind = _statement_kind(
             statement_rows, from_id, self_ref=(id, kind) if id is not None else None
         )
@@ -178,7 +192,7 @@ def upsert_statement(
                 f"incoming_links[{i}]",
                 from_id,
                 id or "<new statement>",
-                il["link_type"],
+                link_type,
                 from_kind,
                 kind,
             )
@@ -188,28 +202,22 @@ def upsert_statement(
         raise ValueError("flipped link direction:\n" + "\n".join(flip_errors))
 
     vec = _try_embed(text)
-    link_pairs = [
-        (item["to_id"], item["link_type"], item.get("when")) for item in links
-    ]
-
     with _persisted_index_write(statements=True):
         if id is not None:
             store.update_statement(db(), id, kind, text, system_id)
-            _set_statement_vector(id, vec)
-            store.replace_links(db(), id, link_pairs)
             statement_id = id
         else:
             statement_id = store.create_statement(db(), kind, text, system_id)
-            _set_statement_vector(statement_id, vec)
-            store.replace_links(db(), statement_id, link_pairs)
+        _set_statement_vector(statement_id, vec)
+        store.replace_links(db(), statement_id, outgoing)
 
         # Mentions are derived from the text, not asserted by the caller.
         _derive_statement_mentions(statement_id, text)
 
-        if incoming_links:
+        if incoming:
             edges = [
-                (il["from_id"], statement_id, il["link_type"], il.get("when"))
-                for il in incoming_links
+                (source, statement_id, link_type, when)
+                for source, link_type, when in incoming
             ]
             store.insert_links(db(), edges)
 

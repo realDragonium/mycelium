@@ -51,8 +51,12 @@ The system MUST refuse a submitted document that is malformed, cites no statemen
 The system SHALL review a grounded agent document against the template and the audience's exposure rules before saving it: by the server's reviewer on the documentation provider when `agent_review` is `server` (the default), or by a `document_review` task when it is `agent`. `agent_review: agent` is accepted only for documentation.
 
 #### Scenario: Server review passes
-- **WHEN** review is `server` and the reviewer passes an agent's grounded document
+- **WHEN** review is `server`, the reviewer passes an agent's grounded document and the save succeeds
 - **THEN** the submission returns `accepted` and the run reports `document_written`
+
+#### Scenario: An approved document conflicts with a stored page
+- **WHEN** the server reviewer passes a new document and saving it would overwrite an existing page
+- **THEN** the submission, writing task and run report `failed` and the stored page keeps its original body
 
 ### Requirement: Failed reviews return to the writer once
 The system SHALL return the writing task to the queue with a failed review's findings once; a second failed review records the run as nothing written with the refused draft.

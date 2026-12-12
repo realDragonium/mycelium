@@ -2,9 +2,8 @@
 
 Each call goes through `documentation_profiles`, so it gets the same
 validation, role checks and revision check as the web editor. A profile is
-instance configuration, so a save lands live and never queues on a draft;
-the tools are named outside `_MUTATION_PREFIXES` for that reason and check
-the caller's real role.
+instance configuration. Saves take effect immediately and require the
+caller's real role.
 """
 
 from __future__ import annotations

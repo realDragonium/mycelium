@@ -1,11 +1,4 @@
-"""Routing draftable tool calls onto a draft instead of the live substrate.
-
-A tool is draftable by name: a mutation prefix makes its writes queueable, and
-an entry in `_LIST_TOOL_KINDS` lets a list read show what a draft has queued.
-Such a tool is registered with `draftable_tool` or `draft_listing_tool`, whose
-wrapper consults this module before running the tool body, so a drafter's
-writes land on their draft whichever transport they arrive on.
-"""
+"""Queue substrate writes and show queued operations for draft listing tools."""
 
 from __future__ import annotations
 
@@ -18,42 +11,6 @@ from pydantic import JsonValue
 from .. import store
 from ..auth import Principal as AuthPrincipal
 from ..runtime import drafts_db
-
-# Prefixes that mark a tool as a substrate mutation. Tools whose name
-# starts with one of these become "draftable": they accept an optional
-# `draft_id` kwarg, and a drafter principal automatically routes them
-# to a session-scoped draft instead of touching the substrate.
-_MUTATION_PREFIXES = (
-    "upsert_",
-    "add_",
-    "delete_",
-    "remove_",
-    "replace_",
-    "patch_",
-    "rename_",
-    "move_",
-    "merge_",
-)
-
-
-# List tools that have a natural "what's queued in this draft" view: when
-# they're called with an explicit `draft_id`, the wrapper returns the
-# draft's ops of matching kinds instead of hitting the substrate. The
-# return shape is `list[dict]` either way; with draft_id, each dict is
-# the op payload plus `_seq` and `_kind` markers so callers can tell
-# which queued op produced it.
-#
-# Get / search / discover tools aren't here on purpose — most have a
-# single-item return shape, and matching by name/id against arbitrary
-# op payloads gets fragile fast. Use `get_draft(draft_id)` if you need
-# the full op list for one draft.
-_LIST_TOOL_KINDS: dict[str, tuple[str, ...]] = {
-    "list_statements": ("upsert_statement",),
-    "list_entities": ("upsert_entity",),
-    "list_link_types": ("upsert_link_type",),
-    "list_entity_link_types": ("upsert_entity_link_type",),
-    "list_statement_kinds": ("upsert_statement_kind",),
-}
 
 
 class DraftReceipt(TypedDict):
@@ -154,8 +111,8 @@ def _resolve_draft_target(
     return None
 
 
-def _list_from_draft(draft_id: str, kinds: tuple[str, ...]) -> list[QueuedOp]:
-    """Return queued ops in a draft whose kind is in `kinds`, each shaped
+def _list_from_draft(draft_id: str, kind: str) -> list[QueuedOp]:
+    """Return queued ops in a draft of the requested kind, each shaped
     as the op payload plus `_seq`/`_kind` markers so the caller can map
     items back to specific ops. Raises if the draft id doesn't resolve."""
     from .. import drafts_store
@@ -166,7 +123,7 @@ def _list_from_draft(draft_id: str, kinds: tuple[str, ...]) -> list[QueuedOp]:
     ops = drafts_store.list_ops(drafts_db(), draft_id)
     out: list[QueuedOp] = []
     for op in ops:
-        if op["kind"] not in kinds:
+        if op["kind"] != kind:
             continue
         item: QueuedOp = {"_seq": op["seq"], "_kind": op["kind"]}
         item.update(_json.loads(op["payload_json"]))
