@@ -14,6 +14,7 @@ from typing import Literal, TypeVar
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter
 
 from . import (
+    admission,
     ai,
     automation_stops,
     curation,
@@ -24,7 +25,6 @@ from . import (
     store,
     workers,
 )
-from .admission import model_loop_slot
 from .ingest.connect import config_from_settings, run_connect
 from .ingest.connect import looked_at as connect_looked_at
 from .ingest.draft import InProcessDraftEmitter
@@ -198,7 +198,7 @@ def _decide(
         prompt=json.dumps({"items": prompt_items}, ensure_ascii=False),
         output_type=Decisions,
     )
-    with model_loop_slot(), ai.usage.attributed("connect"):
+    with admission.model_loop_slot(), ai.usage.attributed("connect"):
         decisions, _ = call(task, config)
     return decisions
 
@@ -683,7 +683,7 @@ def _connect(settings: product_settings.ConnectSettings) -> None:
                 config_from_settings(),
                 trace_log_path=str(context().data_dir / "connect_trace.jsonl"),
             )
-            with model_loop_slot():
+            with admission.model_loop_slot():
                 result = run_connect(
                     targets, known_name=model_loops._known_name, config=config
                 )
