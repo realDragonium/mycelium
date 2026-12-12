@@ -310,7 +310,7 @@ def list_drafts(
     ):
         if created_by is not None and d["created_by"] != created_by:
             continue
-        d["op_count"] = counts.get(d["id"], 0)
+        d["op_count"] = counts.get(str(d["id"]), 0)
         out.append(d)
     return out
 

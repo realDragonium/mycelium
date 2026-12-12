@@ -50,7 +50,7 @@ def list_drafts(
     counts = drafts_store.count_ops_by_draft(conn)
     return {
         "drafts": [
-            {**draft, "op_count": counts.get(draft["id"], 0)}
+            {**draft, "op_count": counts.get(str(draft["id"]), 0)}
             for draft in drafts_store.list_draft_summaries(
                 conn, status=status, label=label, application=application
             )
