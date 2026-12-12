@@ -564,9 +564,9 @@ def list_documentation_destinations() -> dict[str, Any]:
         "destinations": [
             {
                 "name": destination.name,
-                "type": destination.type,
+                "type": "github",
                 "path_template": destination.path_template,
-                "coordinates": destinations.destination_coordinates(destination),
+                "coordinates": destination.coordinates(),
             }
             for destination in configured.values()
         ]
