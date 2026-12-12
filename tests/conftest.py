@@ -74,11 +74,9 @@ def pytest_configure(config):
     os.environ["MYCELIUM_DATA_DIR"] = os.path.join(os.devnull, "mycelium")
     # TestClient's default host; the server refuses hosts it was not told of.
     os.environ.setdefault("MYCELIUM_ALLOWED_HOSTS", "testserver")
-    # Workers spawn daemon threads per server.init(), which race the assertions
-    # and leak across TestClient lifecycles, and the layout bake spawns a
-    # subprocess. Tests run each worker's pass synchronously instead:
-    # `mention_worker.drain`, `reembed_pending`, and `sweep` with an explicit
-    # clock.
+    # Worker threads and the layout-bake subprocess race the assertions and
+    # leak across server.init() calls. Tests run a worker's pass synchronously
+    # instead (`mention_worker.drain`, `reembed_pending`, `sweep` with a clock).
     os.environ.setdefault("MYCELIUM_DISABLE_BACKGROUND_WORK", "1")
 
 
