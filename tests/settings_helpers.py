@@ -96,8 +96,39 @@ def set_review_controls(
         )
 
 
+_ASSUMED_CLAUDE_MODELS: dict[model_settings.Action, str] = {
+    "alias_discovery": "claude-sonnet-4-6",
+    "ask": "claude-haiku-4-5",
+    "audience_labelling": "claude-haiku-5-5",
+    "connect": "claude-sonnet-4-6",
+    "docgen": "claude-sonnet-4-6",
+    "documentation_planning": "claude-sonnet-4-6",
+    "ingest": "claude-sonnet-4-6",
+}
+
+
 def assume_configured_models(monkeypatch) -> None:
-    """Treat every action nobody configured as configured with the Claude
-    model it ran on before the catalog, as on an upgraded instance. A fresh
-    server then saves those models and offers them in its catalog."""
-    monkeypatch.setattr(model_settings, "defaults", model_settings.former_default)
+    """Make a fresh server start with a Claude model saved for every action
+    but Draft review, and with those models in its catalog."""
+
+    def configured(action: model_settings.Action) -> model_settings.Selection:
+        return model_settings.Selection(
+            provider="openai" if action == "draft_review" else "claude",
+            claude_model=_ASSUMED_CLAUDE_MODELS.get(action, ""),
+            openai_model="",
+        )
+
+    catalog = product_settings.ModelCatalogSettings(
+        claude=tuple(dict.fromkeys(_ASSUMED_CLAUDE_MODELS.values()))
+    )
+    monkeypatch.setattr(model_settings, "defaults", configured)
+    monkeypatch.setattr(
+        product_settings,
+        "DEFAULTS",
+        tuple(
+            catalog
+            if isinstance(default, product_settings.ModelCatalogSettings)
+            else default
+            for default in product_settings.DEFAULTS
+        ),
+    )

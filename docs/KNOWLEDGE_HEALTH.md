@@ -102,10 +102,10 @@ Its model calls are reported on the AI usage page as the connect pass.
 The server can also work the [curation lists](#curation-work-for-outside-agents)
 itself, as a curation agent named `model:<model>` on the Connecting statements
 model. Each step has its own switch in **Settings → Limits → Connecting
-statements**, all off by default (and off after an upgrade). Upgrading
-to the version that made short preferred names mentions switches **Connect
-statements automatically** off once, because the pass kept re-running statements
-it could not settle; switch it back on there if you want it:
+statements**, all off by default. Restoring a backup switches **Connect
+statements automatically** off, so a restored copy does not start connecting
+and proposing drafts by itself; switch it back on there if you want it. The
+other steps come back as they were saved:
 
 - **Connect statements automatically**: every minute, runs the connect pass on
   the next isolated statements (then the next statements naming no concept),

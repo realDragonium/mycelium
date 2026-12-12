@@ -30,7 +30,7 @@ def _save_catalog(**models: tuple[str, ...]) -> product_settings.Snapshot:
 
 
 def test_a_fresh_instance_has_no_models_and_says_what_to_choose(settings_db):
-    prompt_store.initialize_settings(settings_db, import_environment=False)
+    prompt_store.initialize_settings(settings_db)
 
     assert model_settings.catalog() == {"claude": (), "openai": ()}
     assert {model_settings.get(action).model for action in model_settings.ACTIONS} == {

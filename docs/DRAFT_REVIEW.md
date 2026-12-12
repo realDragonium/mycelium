@@ -104,7 +104,7 @@ settings disable review instead of reviving environment defaults. The settings
 form reports the error and allows an administrator to save an explicit repair;
 saving off does not depend on credentials or a valid reviewer. Backup refuses
 to omit unreadable instance settings; restore validates the required settings
-section before replacing an existing instance. Older archives without settings restore with no model chosen and automation off. Restore never imports the target environment.
+section before replacing an existing instance. An archive without settings restores with no model chosen and automation off.
 
 ### Alias decisions
 
@@ -574,15 +574,3 @@ invalid output, and never fall back to another provider. The wire contracts are
 tested with isolated fake responses; live provider access and factual judgment
 have not been validated by those tests.
 
-## Upgrading from pre-settings versions
-
-Before AI settings existed, review was configured with environment variables.
-The first start of a version with saved settings imports them once; after that
-they have no effect, and fresh and restored instances never read them:
-
-| Variable | Imported into |
-| --- | --- |
-| `MYCELIUM_DRAFT_REVIEW_MODE` | The mode: `off`, `review-only` or `review-and-apply`. |
-| `MYCELIUM_DRAFT_REVIEW_USER_ID` | The reviewer account. |
-| `MYCELIUM_REVIEWED_APPLY` | **Allow applying accepted reviews** (`1`, `true`, `yes` or `on`). |
-| `MYCELIUM_DRAFT_REVIEW_PROVIDER`, `MYCELIUM_DRAFT_REVIEW_MODEL`, `MYCELIUM_DRAFT_REVIEW_CLAUDE_MODEL`, `MYCELIUM_DRAFT_REVIEW_OPENAI_MODEL` | The draft-review model; see [AI model configuration](AI_MODELS.md#upgrading-from-pre-settings-versions). |

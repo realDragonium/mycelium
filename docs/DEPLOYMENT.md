@@ -472,6 +472,10 @@ To bring such an instance to a current build:
 2. Check out the `v0.8.4` tag and deploy it. Its first start runs every
    migration up to schema version 32; `docs/DEPLOYMENT.md` at that tag lists
    what those migrations change and what to check afterwards.
+   An instance from before AI settings existed keeps its environment
+   configuration set for this start: v0.8.4 is the last release that imports
+   it into saved settings (`docs/AI_MODELS.md` at that tag lists the
+   variables).
 3. Wait until `/api/server-info` reports `ready`.
 4. Deploy the current build.
 
@@ -602,7 +606,8 @@ it holds token hashes, invite links and all knowledge. It deliberately
 leaves out OAuth authorization codes and consent screens (they expire
 within minutes), single-use media upload links (they expire within fifteen
 minutes), curation leases (an agent claims its work again after a restore),
-the marks of one-time environment imports (restore sets them again), and
+the mark that the instance saved its default settings (restore sets it
+again), and
 tool-call telemetry; `UNARCHIVED_TABLES` in `src/mycelium/backup.py` lists
 them with reasons.
 It also does not hold anything outside the data dir: back up
@@ -771,7 +776,12 @@ until it is ready, then export again.
    data](#opening-a-copy-of-production-data)).
 
 GitHub App connections come back disabled; re-enable them under
-**Settings**. OAuth clients mid-authorization must start again.
+**Settings**. **Connect statements automatically** comes back switched off;
+switch it on again under **Settings → Limits → Connecting statements**. The
+draft review mode, automatic audience labelling and the other AI curation
+steps come back as they were saved, so check them before the restored
+instance gets model credentials. OAuth clients mid-authorization must start
+again.
 
 ---
 
@@ -876,11 +886,6 @@ Restoring a snapshot undoes these with everything else. A code-only
 rollback does not: the previous build serves the appended versions and
 ignores the new table. To return to the earlier wording, restore it from
 **Version history** in **Settings → Prompts**.
-
-The first start of a build without research runs deletes what that feature
-left: the research instructions, model selection, limits, sources and
-concurrency limit in `mycelium-prompts.db`. Drafts that research runs created
-are ordinary drafts and stay.
 
 Each start turns the retired `asker` role into `reader` on users, MCP tokens
 (OAuth grants included) and invites in `mycelium-auth.db`, logging how many

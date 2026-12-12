@@ -51,18 +51,6 @@ ACTION_NAMES: dict[Action, str] = {
     "documentation_planning": "Documentation planning",
     "connect": "Connecting statements",
 }
-#: The Claude models actions ran on when no model was saved for them, before
-#: models came from the catalog. Only an upgrade reads them, to save them
-#: explicitly so no action changes model; a fresh instance has no models.
-_FORMER_CLAUDE_DEFAULTS: dict[Action, str] = {
-    "ask": "claude-haiku-4-5",
-    "ingest": "claude-sonnet-4-6",
-    "docgen": "claude-sonnet-4-6",
-    "alias_discovery": "claude-sonnet-4-6",
-    "audience_labelling": "claude-haiku-5-5",
-    "documentation_planning": "claude-sonnet-4-6",
-    "connect": "claude-sonnet-4-6",
-}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS model_settings (
     action TEXT PRIMARY KEY,
@@ -159,118 +147,6 @@ def defaults(action: Action) -> Selection:
         claude_model="",
         openai_model="",
     )
-
-
-def former_default(action: Action) -> Selection:
-    return Selection(
-        provider="openai" if action == "draft_review" else "claude",
-        claude_model=_FORMER_CLAUDE_DEFAULTS.get(action, ""),
-        openai_model="",
-    )
-
-
-def legacy_selection(action: Action) -> dict[str, str]:
-    """Capture legacy values without hiding invalid configuration during migration."""
-    default = former_default(action)
-    if action in (
-        "alias_discovery",
-        "audience_labelling",
-        "documentation_planning",
-        "connect",
-    ):
-        return {
-            "provider": default.provider,
-            "claude_model": default.claude_model,
-            "openai_model": default.openai_model,
-        }
-    prefix = "MYCELIUM_" + action.upper()
-    provider = os.environ.get(prefix + "_PROVIDER", default.provider)
-    if action == "draft_review":
-        legacy = os.environ.get(prefix + "_MODEL", "")
-        claude = os.environ.get(
-            prefix + "_CLAUDE_MODEL", legacy if provider == "claude" else ""
-        )
-        openai = os.environ.get(
-            prefix + "_OPENAI_MODEL", legacy if provider == "openai" else ""
-        )
-    else:
-        fallback = (
-            default.claude_model
-            if action == "ask"
-            else os.environ.get("MYCELIUM_INGEST_MODEL") or default.claude_model
-        )
-        claude = os.environ.get(prefix + "_MODEL") or fallback
-        openai = os.environ.get(prefix + "_OPENAI_MODEL", "")
-    return {"provider": provider, "claude_model": claude, "openai_model": openai}
-
-
-def adopt_catalog(conn: sqlite3.Connection, *, upgrading: bool) -> None:
-    """Once per instance, before models come only from the catalog: save the
-    model an upgraded action without a saved selection ran on, then seed the
-    catalog with every model a saved selection names."""
-    from . import product_settings
-
-    if upgrading:
-        saved = {
-            row["action"] for row in conn.execute("SELECT action FROM model_settings")
-        }
-        for action in ACTIONS:
-            if action in saved:
-                continue
-            selection = former_default(action)
-            conn.execute(
-                "INSERT INTO model_settings VALUES (?, 1, ?)",
-                (action, selection.model_dump_json()),
-            )
-            logger.warning(
-                "saved %s model %s for %s, which ran on it by default",
-                _PROVIDER_NAMES[selection.provider],
-                selection.claude_model or "(none)",
-                ACTION_NAMES[action],
-            )
-    try:
-        current = product_settings.get(product_settings.ModelCatalogSettings, conn=conn)
-    except Unavailable:
-        current = product_settings.ModelCatalogSettings()
-    models: dict[Provider, list[str]] = {
-        "claude": list(current.claude),
-        "openai": list(current.openai),
-    }
-    seeded: list[str] = []
-    for row in conn.execute("SELECT body_json FROM model_settings ORDER BY action"):
-        try:
-            selection = Selection.model_validate_json(row["body_json"])
-        except ValidationError:
-            continue
-        pairs: tuple[tuple[Provider, str], ...] = (
-            ("claude", selection.claude_model),
-            ("openai", selection.openai_model),
-        )
-        for provider, model in pairs:
-            # An id saved under the wrong provider stays refused at run time
-            # and never enters the catalog.
-            if (
-                model
-                and model not in models[provider]
-                and provider_of(model)
-                in (
-                    None,
-                    provider,
-                )
-            ):
-                models[provider].append(model)
-                seeded.append(model)
-    if not seeded:
-        return
-    catalog = product_settings.ModelCatalogSettings(
-        claude=tuple(models["claude"]), openai=tuple(models["openai"])
-    )
-    conn.execute(
-        "INSERT INTO product_settings VALUES (?, 1, ?) ON CONFLICT(section) DO UPDATE "
-        "SET revision = revision + 1, body_json = excluded.body_json",
-        (catalog.kind, catalog.model_dump_json()),
-    )
-    logger.info("added %s to the model catalog", ", ".join(seeded))
 
 
 def get(action: Action, *, conn: sqlite3.Connection | None = None) -> ModelSnapshot:

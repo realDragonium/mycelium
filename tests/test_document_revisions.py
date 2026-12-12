@@ -31,7 +31,7 @@ from mycelium.docgen.schema import (
     RevisionTarget,
     StoredFlow,
 )
-from product_settings_helpers import import_product_environment
+from product_settings_helpers import set_destination
 from settings_helpers import assume_configured_models
 
 
@@ -82,25 +82,14 @@ def revise(db: sqlite3.Connection, document_id: str, body: str, revision: int) -
 
 
 def configure(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv(
-        "MYCELIUM_DOC_DESTINATIONS",
-        json.dumps(
-            {
-                "docs": {
-                    "type": "github",
-                    "path_template": "docs/{slug}.md",
-                    "config": {
-                        "owner": "team",
-                        "repo": "handbook",
-                        "base_branch": "main",
-                        "token_env": "DOCS_TOKEN",
-                    },
-                }
-            }
-        ),
-    )
     monkeypatch.setenv("DOCS_TOKEN", "test-only-credential")
-    import_product_environment()
+    set_destination(
+        "docs",
+        owner="team",
+        repo="handbook",
+        base_branch="main",
+        token_env="DOCS_TOKEN",
+    )
     prompt_store.connection().commit()
 
 

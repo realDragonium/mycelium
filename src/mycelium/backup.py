@@ -80,8 +80,6 @@ from .media_bytes import BlobKey, Blobs
 
 logger = logging.getLogger(__name__)
 
-_LEGACY_MODEL_ACTIONS: frozenset[str] = frozenset({"research"})
-_LEGACY_PRODUCT_SECTIONS: frozenset[str] = frozenset({"research", "sources"})
 
 # Archives carry the schema version the substrate was at when exported.
 # Sourced from the migration runner so the two stay in lock-step.
@@ -273,8 +271,8 @@ UNARCHIVED_TABLES: dict[str, dict[str, str]] = {
     },
     "mycelium-prompts.db": {
         "instance_settings_migrations": (
-            "marks one-time environment imports; restore re-marks them so the "
-            "target environment is never imported"
+            "marks that the instance saved its default settings; restore sets "
+            "it again after the archive's settings"
         ),
     },
     "mycelium-media.db": {
@@ -640,23 +638,16 @@ def _archived_review_settings(staging: Path, required: bool) -> ControlSnapshot 
     return snapshot
 
 
-def _restore_review_settings(db_path: Path, settings: ControlSnapshot) -> None:
-    from . import prompt_store
+def _restore_review_settings(
+    conn: sqlite3.Connection, settings: ControlSnapshot
+) -> None:
     from .draft_review_settings import Controls
 
-    conn = prompt_store.connect(db_path)
-    try:
-        prompt_store.migrate(conn)
-        body = Controls.model_validate(
-            settings.model_dump(exclude={"revision", "source"})
-        )
-        with prompt_store._writing(conn):
-            conn.execute(
-                "INSERT INTO draft_review_settings(singleton, revision, body_json) VALUES (1, ?, ?)",
-                (settings.revision, body.model_dump_json()),
-            )
-    finally:
-        conn.close()
+    body = Controls.model_validate(settings.model_dump(exclude={"revision", "source"}))
+    conn.execute(
+        "INSERT INTO draft_review_settings(singleton, revision, body_json) VALUES (1, ?, ?)",
+        (settings.revision, body.model_dump_json()),
+    )
 
 
 def _archive_model_settings(conn: sqlite3.Connection, out_path: Path) -> bool:
@@ -696,14 +687,7 @@ def _archived_model_settings(staging: Path, required: bool) -> list[ModelSnapsho
     saved = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(saved, list):
         raise ValueError("Archive contains invalid saved model settings")
-    kept = [
-        item
-        for item in saved
-        if not (isinstance(item, dict) and item.get("action") in _LEGACY_MODEL_ACTIONS)
-    ]
-    if len(kept) != len(saved):
-        logger.info("skipped the model settings of removed actions from the archive")
-    snapshots = TypeAdapter(list[ModelSnapshot]).validate_python(kept)
+    snapshots = TypeAdapter(list[ModelSnapshot]).validate_python(saved)
     if any(item.source != "saved" or item.revision < 1 for item in snapshots):
         raise ValueError("Archive contains invalid saved model settings")
     if len({item.action for item in snapshots}) != len(snapshots):
@@ -711,29 +695,23 @@ def _archived_model_settings(staging: Path, required: bool) -> list[ModelSnapsho
     return snapshots
 
 
-def _restore_model_settings(db_path: Path, settings: list[ModelSnapshot]) -> None:
-    from . import model_settings, prompt_store
+def _restore_model_settings(
+    conn: sqlite3.Connection, settings: list[ModelSnapshot]
+) -> None:
+    from . import model_settings
 
-    if not settings:
-        return
-    conn = prompt_store.connect(db_path)
-    try:
-        prompt_store.migrate(conn)
-        with prompt_store._writing(conn):
-            for item in settings:
-                body = model_settings.Selection(
-                    provider=item.provider,
-                    claude_model=item.claude_model,
-                    openai_model=item.openai_model,
-                    claude_reasoning_effort=item.claude_reasoning_effort,
-                    openai_reasoning_effort=item.openai_reasoning_effort,
-                )
-                conn.execute(
-                    "INSERT INTO model_settings VALUES (?, ?, ?)",
-                    (item.action, item.revision, body.model_dump_json()),
-                )
-    finally:
-        conn.close()
+    for item in settings:
+        body = model_settings.Selection(
+            provider=item.provider,
+            claude_model=item.claude_model,
+            openai_model=item.openai_model,
+            claude_reasoning_effort=item.claude_reasoning_effort,
+            openai_reasoning_effort=item.openai_reasoning_effort,
+        )
+        conn.execute(
+            "INSERT INTO model_settings VALUES (?, ?, ?)",
+            (item.action, item.revision, body.model_dump_json()),
+        )
 
 
 def _make_archive(staging: Path, out_path: Path) -> None:
@@ -880,13 +858,7 @@ def import_substrate(
             None,
         )
         _prepare_restore_target(data_dir, force=force)
-        from . import prompt_store
-
-        settings_db = prompt_store.connect(data_dir / PROMPTS_DB_NAME)
-        try:
-            prompt_store.prepare_settings(settings_db, import_environment=False)
-        finally:
-            settings_db.close()
+        from . import product_settings, prompt_store
 
         # Restore relational data into a fresh DB. History DB is only
         # attached when the archive carries one — keeps the import side
@@ -899,21 +871,19 @@ def import_substrate(
         # not on what the manifest claims, so a truncated archive degrades
         # the same way one exported without prompts does.
         prompts_jsonl = staging / "prompts.jsonl"
-        if prompts_jsonl.exists():
-            _restore_prompts(data_dir / PROMPTS_DB_NAME, prompts_jsonl)
-        if review_settings is not None:
-            _restore_review_settings(data_dir / PROMPTS_DB_NAME, review_settings)
-        _restore_model_settings(data_dir / PROMPTS_DB_NAME, models)
-        _restore_product_settings(data_dir / PROMPTS_DB_NAME, products)
+        with closing(prompt_store.connect(data_dir / PROMPTS_DB_NAME)) as settings_db:
+            prompt_store.migrate(settings_db)
+            if prompts_jsonl.exists():
+                _restore_prompts(settings_db, prompts_jsonl)
+            with prompt_store._writing(settings_db):
+                if review_settings is not None:
+                    _restore_review_settings(settings_db, review_settings)
+                _restore_model_settings(settings_db, models)
+                if products is not None:
+                    product_settings.restore(settings_db, products)
+            prompt_store.initialize_settings(settings_db)
         _restore_sections(data_dir, sections, media_restore)
         documentation_archive.restore(data_dir, documentation)
-
-        settings_db = prompt_store.connect(data_dir / PROMPTS_DB_NAME)
-        try:
-            prompt_store.migrate(settings_db)
-            prompt_store.initialize_settings(settings_db, import_environment=False)
-        finally:
-            settings_db.close()
 
         # Vector files: copy back if present in the archive and consistent
         # with it. Otherwise leave the data dir without them; the server's
@@ -1268,8 +1238,8 @@ def _load_data_jsonl(conn: sqlite3.Connection, path: Path) -> None:
             )
 
 
-def _restore_prompts(prompts_db_path: Path, path: Path) -> None:
-    """Rebuild the prompts DB from the archive's prompt-text rows.
+def _restore_prompts(conn: sqlite3.Connection, path: Path) -> None:
+    """Rebuild the prompt texts from the archive's rows.
 
     Every archived version is inserted exactly as it was written — ids,
     version numbers and tombstones included — so the restored store is the
@@ -1284,18 +1254,8 @@ def _restore_prompts(prompts_db_path: Path, path: Path) -> None:
     from . import prompt_store
 
     try:
-        conn = prompt_store.connect(prompts_db_path)
-        try:
-            prompt_store.migrate(conn)
-            conn.execute("BEGIN IMMEDIATE")
-            try:
-                _insert_prompt_rows(conn, path)
-            except BaseException:
-                conn.rollback()
-                raise
-            conn.commit()
-        finally:
-            conn.close()
+        with prompt_store._writing(conn):
+            _insert_prompt_rows(conn, path)
     except Exception:
         logger.warning(
             "could not restore prompt texts from the archive; the instance "
@@ -1396,7 +1356,6 @@ def _archive_product_settings(conn: sqlite3.Connection, path: Path) -> bool:
 
 
 def _archived_product_settings(staging: Path, required: bool) -> ProductArchive | None:
-    from . import product_settings
     from .product_settings import Archive
 
     path = staging / "product-settings.json"
@@ -1404,36 +1363,4 @@ def _archived_product_settings(staging: Path, required: bool) -> ProductArchive 
         if required:
             raise ValueError("Archive is missing product-settings.json")
         return None
-    archived = json.loads(path.read_text(encoding="utf-8"))
-    sections = archived.get("sections") if isinstance(archived, dict) else None
-    if isinstance(sections, list):
-        kept = []
-        for section in sections:
-            settings = section.get("settings") if isinstance(section, dict) else None
-            if isinstance(settings, dict):
-                if settings.get("kind") in _LEGACY_PRODUCT_SECTIONS:
-                    continue
-                if settings.get("kind") == "ai_budget":
-                    if note := product_settings.budget_removed(settings):
-                        logger.warning("Mycelium sets no AI budget; %s", note)
-                    continue
-                product_settings.without_budget_step(settings)
-                if settings.get("kind") == "concurrency":
-                    settings.pop("research_runs", None)
-                if note := product_settings.replace_dollar_limit(settings):
-                    logger.warning("Mycelium keeps no prices; %s", note)
-            kept.append(section)
-        if len(kept) != len(sections):
-            logger.info("skipped product settings of removed sections from the archive")
-        archived["sections"] = kept
-    return Archive.model_validate(archived)
-
-
-def _restore_product_settings(path: Path, archive: ProductArchive | None) -> None:
-    from . import product_settings, prompt_store
-
-    with closing(prompt_store.connect(path)) as conn:
-        prompt_store.migrate(conn)
-        with prompt_store._writing(conn):
-            if archive is not None:
-                product_settings.restore(conn, archive)
+    return Archive.model_validate_json(path.read_text(encoding="utf-8"))

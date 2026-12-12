@@ -12,17 +12,29 @@ from functools import partial
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 
-from mycelium import auth, docs_store, drafts_store, guidelines, prompt_store, server
+from mycelium import (
+    auth,
+    docs_store,
+    drafts_store,
+    guidelines,
+    product_settings,
+    prompt_store,
+    server,
+)
 from mycelium.docgen import destinations, publication
 from mycelium.docgen.destinations import (
     DeliveryDocument,
     DestinationConfig,
     DestinationError,
-    load_destinations,
 )
-from mycelium.docgen.github_destination import deliver, pull_request_state
-from product_settings_helpers import import_product_environment
+from mycelium.docgen.github_destination import (
+    deliver,
+    parse_config,
+    pull_request_state,
+)
+from product_settings_helpers import set_destination
 
 TOKEN = "credential-sentinel-8d76"
 REFLECTION_TOKEN = "dec0de00" * 5
@@ -75,6 +87,16 @@ def _entry(*, path_template="docs/{slug}.md", **settings_overrides) -> dict:
         "path_template": path_template,
         "config": settings,
     }
+
+
+def _save_destination() -> None:
+    set_destination(
+        "knowledge-base",
+        owner="acme",
+        repo="handbook",
+        base_branch="docs-main",
+        token_env="DOCS_GITHUB_TOKEN",
+    )
 
 
 def _document() -> DeliveryDocument:
@@ -694,10 +716,15 @@ def test_public_github_host_spellings_use_the_public_api_base(host):
 def test_path_templates_that_can_escape_or_name_unknown_fields_are_refused(
     path_template,
 ):
-    raw = json.dumps({"knowledge-base": _entry(path_template=path_template)})
-
-    with pytest.raises(DestinationError):
-        load_destinations({"MYCELIUM_DOC_DESTINATIONS": raw})
+    with pytest.raises(ValidationError):
+        product_settings.DestinationSettings(
+            name="knowledge-base",
+            path_template=path_template,
+            owner="acme",
+            repo="handbook",
+            base_branch="docs-main",
+            binding="knowledge-base",
+        )
 
 
 @pytest.mark.parametrize(
@@ -711,65 +738,41 @@ def test_path_templates_that_can_escape_or_name_unknown_fields_are_refused(
 )
 def test_a_crafted_host_cannot_redirect_the_credential(host):
     with pytest.raises(DestinationError):
-        load_destinations(
-            {
-                "MYCELIUM_DOC_DESTINATIONS": json.dumps(
-                    {"knowledge-base": _entry(host=host)}
-                )
-            }
-        )
+        parse_config(_config(host=host))
 
 
 @pytest.mark.parametrize("host", ["ghe.example:0", "ghe.example:65536"])
-def test_host_ports_are_validated_when_destinations_load(host):
-    raw = json.dumps({"knowledge-base": _entry(host=host)})
-
+def test_host_ports_are_validated(host):
     with pytest.raises(DestinationError, match="port must be between"):
-        load_destinations({"MYCELIUM_DOC_DESTINATIONS": raw})
+        parse_config(_config(host=host))
 
 
 @pytest.mark.parametrize(
     "base_branch",
     ["main/", "main//topic", "topic.lock", "topic/.hidden", "topic@{upstream}"],
 )
-def test_invalid_git_branch_names_are_refused_when_destinations_load(base_branch):
-    raw = json.dumps({"knowledge-base": _entry(base_branch=base_branch)})
-
+def test_invalid_git_branch_names_are_refused(base_branch):
     with pytest.raises(DestinationError, match="valid Git branch name"):
-        load_destinations({"MYCELIUM_DOC_DESTINATIONS": raw})
+        parse_config(_config(base_branch=base_branch))
 
 
-def test_unknown_top_level_configuration_fields_are_refused_fail_closed():
-    entry = _entry()
-    entry["api_url"] = "https://evil.example"
-
+def test_unknown_github_configuration_fields_are_refused():
     with pytest.raises(DestinationError, match="unknown field"):
-        load_destinations(
-            {"MYCELIUM_DOC_DESTINATIONS": json.dumps({"knowledge-base": entry})}
-        )
+        parse_config(_config(api_url="https://evil.example"))
 
 
-def test_unknown_github_configuration_fields_are_refused_when_destinations_load():
-    raw = json.dumps({"knowledge-base": _entry(api_url="https://evil.example")})
-
-    with pytest.raises(DestinationError, match="unknown field"):
-        load_destinations({"MYCELIUM_DOC_DESTINATIONS": raw})
-
-
-def test_a_non_object_type_specific_config_is_refused_when_destinations_load():
-    entry = _entry()
-    entry["config"] = None
+def test_a_non_object_type_specific_config_is_refused():
+    broken = DestinationConfig(
+        name="broken", type="github", path_template="docs/{slug}.md", settings=None
+    )
 
     with pytest.raises(DestinationError, match="config must be a JSON object"):
-        load_destinations({"MYCELIUM_DOC_DESTINATIONS": json.dumps({"broken": entry})})
+        parse_config(broken)
 
 
-def test_an_unsupported_destination_type_is_refused_when_destinations_load():
-    entry = _entry()
-    entry["type"] = "unsupported"
-
+def test_an_unsupported_destination_type_is_refused():
     with pytest.raises(DestinationError, match="unsupported type"):
-        load_destinations({"MYCELIUM_DOC_DESTINATIONS": json.dumps({"broken": entry})})
+        destinations.destination_coordinates(_config(type="unsupported"))
 
 
 @pytest.mark.parametrize(
@@ -784,47 +787,8 @@ def test_an_unsupported_destination_type_is_refused_when_destinations_load():
     ],
 )
 def test_repository_coordinates_and_token_names_are_validated_fail_closed(field, value):
-    raw = json.dumps({"knowledge-base": _entry(**{field: value})})
-
     with pytest.raises(DestinationError):
-        load_destinations({"MYCELIUM_DOC_DESTINATIONS": raw})
-
-
-def test_a_destination_cannot_expose_another_destinations_credential():
-    other_token = "fixture-token-for-other-destination"
-    raw = json.dumps(
-        {
-            "first": _entry(owner=other_token),
-            "second": _entry(owner="other", token_env="OTHER_GITHUB_TOKEN"),
-        }
-    )
-
-    with pytest.raises(DestinationError, match="contains a credential"):
-        load_destinations(
-            {
-                "MYCELIUM_DOC_DESTINATIONS": raw,
-                "DOCS_GITHUB_TOKEN": TOKEN,
-                "OTHER_GITHUB_TOKEN": other_token,
-            }
-        )
-
-
-def test_a_destination_token_env_cannot_expose_another_destinations_credential():
-    other_token = "OTHER_GITHUB_TOKEN"
-    raw = json.dumps(
-        {
-            "first": _entry(token_env=other_token),
-            "second": _entry(owner="other", token_env="SECOND_TOKEN"),
-        }
-    )
-
-    with pytest.raises(DestinationError, match="contains a credential"):
-        load_destinations(
-            {
-                "MYCELIUM_DOC_DESTINATIONS": raw,
-                "SECOND_TOKEN": other_token,
-            }
-        )
+        parse_config(_config(**{field: value}))
 
 
 @pytest.mark.parametrize(
@@ -836,20 +800,8 @@ def test_a_destination_token_env_cannot_expose_another_destinations_credential()
     ],
 )
 def test_non_string_github_configuration_fields_are_refused_fail_closed(field, value):
-    raw = json.dumps({"knowledge-base": _entry(**{field: value})})
-
     with pytest.raises(DestinationError):
-        load_destinations({"MYCELIUM_DOC_DESTINATIONS": raw})
-
-
-def test_non_string_generic_configuration_fields_are_refused_fail_closed():
-    entry = _entry()
-    entry["type"] = ["github"]
-
-    with pytest.raises(DestinationError):
-        load_destinations(
-            {"MYCELIUM_DOC_DESTINATIONS": json.dumps({"knowledge-base": entry})}
-        )
+        parse_config(_config(**{field: value}))
 
 
 def test_document_values_cannot_render_a_path_outside_the_destination():
@@ -936,12 +888,8 @@ def test_a_failed_review_can_be_retried_against_the_existing_remote_branch(
     )
     before = dict(docs_store.get_document(conn, document_id))
     drafts_store.use_connection(conn)
-    monkeypatch.setenv(
-        "MYCELIUM_DOC_DESTINATIONS",
-        json.dumps({"knowledge-base": _entry()}),
-    )
     monkeypatch.setenv("DOCS_GITHUB_TOKEN", TOKEN)
-    import_product_environment()
+    _save_destination()
     requests: list[httpx.Request] = []
     remote = {
         "branch_sha": None,
@@ -1518,12 +1466,8 @@ def test_the_delivery_tool_delivers_only_for_a_profile_that_lets_agents(
         statement_ids=["stm_1", "stm_2"],
     )
     drafts_store.use_connection(conn)
-    monkeypatch.setenv(
-        "MYCELIUM_DOC_DESTINATIONS",
-        json.dumps({"knowledge-base": _entry()}),
-    )
     monkeypatch.setenv("DOCS_GITHUB_TOKEN", TOKEN)
-    import_product_environment()
+    _save_destination()
     _, handler = _responses()
     monkeypatch.setattr(
         github_destination,
@@ -1566,12 +1510,8 @@ def test_the_delivery_tool_delivers_only_for_a_profile_that_lets_agents(
 
 
 def test_listing_destinations_returns_only_generic_configuration(monkeypatch):
-    monkeypatch.setenv(
-        "MYCELIUM_DOC_DESTINATIONS",
-        json.dumps({"knowledge-base": _entry()}),
-    )
     monkeypatch.setenv("DOCS_GITHUB_TOKEN", TOKEN)
-    import_product_environment()
+    _save_destination()
 
     listed = server.list_documentation_destinations()
 
@@ -1595,35 +1535,6 @@ def test_listing_destinations_returns_only_generic_configuration(monkeypatch):
     assert TOKEN not in rendered
 
 
-def test_listing_refuses_public_configuration_that_contains_the_credential(
-    monkeypatch,
-):
-    monkeypatch.setenv(
-        "MYCELIUM_DOC_DESTINATIONS",
-        json.dumps({TOKEN: _entry(path_template=f"docs/{TOKEN}/{{slug}}.md")}),
-    )
-    monkeypatch.setenv("DOCS_GITHUB_TOKEN", TOKEN)
-
-    with pytest.raises(DestinationError) as excinfo:
-        import_product_environment()
-
-    assert TOKEN not in str(excinfo.value)
-
-
-def test_malformed_configuration_scrubs_a_credential_from_its_name(monkeypatch):
-    monkeypatch.setenv(
-        "MYCELIUM_DOC_DESTINATIONS",
-        json.dumps({TOKEN: _entry(host="github.com/path")}),
-    )
-    monkeypatch.setenv("DOCS_GITHUB_TOKEN", TOKEN)
-
-    with pytest.raises(DestinationError) as excinfo:
-        import_product_environment()
-
-    assert TOKEN not in str(excinfo.value)
-    assert "***" in str(excinfo.value)
-
-
 def test_delivery_does_not_reflect_a_credential_used_as_destination(
     tmp_path, monkeypatch
 ):
@@ -1633,12 +1544,8 @@ def test_delivery_does_not_reflect_a_credential_used_as_destination(
         conn, slug="example", title="Example", body="Body"
     )
     drafts_store.use_connection(conn)
-    monkeypatch.setenv(
-        "MYCELIUM_DOC_DESTINATIONS",
-        json.dumps({"knowledge-base": _entry()}),
-    )
     monkeypatch.setenv("DOCS_GITHUB_TOKEN", TOKEN)
-    import_product_environment()
+    _save_destination()
 
     try:
         with pytest.raises(ValueError) as excinfo:
@@ -1666,12 +1573,8 @@ def test_delivery_lookup_does_not_reflect_a_credential_used_as_document_id(
     conn = docs_store.connect(":memory:")
     docs_store.migrate(conn)
     monkeypatch.setattr(drafts_store, "connection", lambda: conn)
-    monkeypatch.setenv(
-        "MYCELIUM_DOC_DESTINATIONS",
-        json.dumps({"knowledge-base": _entry()}),
-    )
     monkeypatch.setenv("DOCS_GITHUB_TOKEN", TOKEN)
-    import_product_environment()
+    _save_destination()
     monkeypatch.setenv("MYCELIUM_AUTH", "off")
     monkeypatch.setenv("MYCELIUM_DATA_DIR", str(tmp_path))
 
@@ -1706,17 +1609,6 @@ def test_delivery_lookup_does_not_reflect_a_credential_used_as_document_id(
         assert TOKEN not in response.text
     finally:
         conn.close()
-
-
-def test_listing_refuses_a_destination_whose_specific_config_cannot_be_parsed(
-    monkeypatch,
-):
-    entry = _entry()
-    entry["config"] = None
-    monkeypatch.setenv("MYCELIUM_DOC_DESTINATIONS", json.dumps({"broken": entry}))
-
-    with pytest.raises(DestinationError, match="config must be a JSON object"):
-        load_destinations({"MYCELIUM_DOC_DESTINATIONS": json.dumps({"broken": entry})})
 
 
 def test_delivering_an_unknown_document_refuses_before_contacting_a_destination(

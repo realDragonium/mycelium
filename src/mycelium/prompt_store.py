@@ -27,14 +27,11 @@ Consumers declare what they load, so a new sort of steering text is a new
 from __future__ import annotations
 
 import json
-import os
 import sqlite3
 import uuid as _uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-
-from pydantic import ValidationError
 
 from . import request_timing, timestamps
 from .connections import ConnectionProvider
@@ -52,6 +49,11 @@ CREATE TABLE IF NOT EXISTS prompt_texts (
     UNIQUE (type, name, version)
 );
 """
+SETTINGS_MARKS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS instance_settings_migrations (name TEXT PRIMARY KEY);
+"""
+#: Marks an instance whose default settings were saved.
+_DEFAULTS_SAVED = "product-settings-v1"
 
 
 def connect(db_path: Path | str) -> sqlite3.Connection:
@@ -114,7 +116,6 @@ def migrate(conn: sqlite3.Connection) -> None:
     from .github_credentials import SCHEMA as CREDENTIAL_SCHEMA
     from .model_settings import SCHEMA as MODEL_SCHEMA
     from .product_settings import SCHEMA as PRODUCT_SCHEMA
-    from .product_settings import drop_budget
     from .prompt_defaults import SCHEMA as DEFAULTS_SCHEMA
 
     conn.executescript(
@@ -125,142 +126,39 @@ def migrate(conn: sqlite3.Connection) -> None:
         + PRODUCT_SCHEMA
         + CREDENTIAL_SCHEMA
         + CONNECTION_SCHEMA
+        + SETTINGS_MARKS_SCHEMA
     )
     conn.commit()
+
+
+def initialize_settings(conn: sqlite3.Connection) -> None:
+    """Once per instance, save the default of every setting nothing is saved
+    for. A restore runs it after the archive's rows, which it keeps."""
+    from . import draft_review_settings, model_settings, product_settings
+
     with _writing(conn):
-        _drop_research_settings(conn)
-        drop_budget(conn)
-
-
-def _drop_research_settings(conn: sqlite3.Connection) -> None:
-    """Remove what the deleted research feature left behind: its doctrine,
-    model selection, budgets, sources and concurrency limit. Strict settings
-    models would otherwise refuse the leftover rows."""
-    conn.execute(
-        "DELETE FROM prompt_texts WHERE type = 'doctrine' AND name = 'research'"
-    )
-    conn.execute(
-        "DELETE FROM shipped_prompt_texts WHERE type = 'doctrine' AND name = 'research'"
-    )
-    conn.execute("DELETE FROM model_settings WHERE action = 'research'")
-    conn.execute(
-        "DELETE FROM product_settings WHERE section IN ('research', 'sources')"
-    )
-    conn.execute(
-        "UPDATE product_settings SET body_json = json_remove(body_json, '$.research_runs') "
-        "WHERE section = 'concurrency' AND CASE WHEN json_valid(body_json) "
-        "THEN json_type(body_json, '$.research_runs') IS NOT NULL ELSE 0 END"
-    )
-
-
-def prepare_settings(conn: sqlite3.Connection, *, import_environment: bool) -> None:
-    """Record fresh-instance provenance before creating any instance schema."""
-    with _writing(conn):
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS instance_settings_migrations (name TEXT PRIMARY KEY)"
-        )
-        if not import_environment:
-            conn.execute(
-                "INSERT OR IGNORE INTO instance_settings_migrations VALUES ('environment-import-disabled')"
-            )
-
-
-def initialize_settings(
-    conn: sqlite3.Connection, *, import_environment: bool = True
-) -> None:
-    """Import legacy product configuration once, preserving every saved row."""
-    from . import model_settings, product_settings
-
-    prepare_settings(conn, import_environment=import_environment)
-    with _writing(conn):
-        product_settings.initialize(conn, import_environment=import_environment)
-        product_settings.raise_outgrown_defaults(conn)
-        product_settings.replace_dollar_limits(conn)
-        product_settings.switch_off_automatic_connect(conn)
-        fresh = (
-            conn.execute(
-                "SELECT 1 FROM instance_settings_migrations WHERE name = 'environment-import-disabled'"
-            ).fetchone()
-            is not None
-            and conn.execute("SELECT 1 FROM model_settings").fetchone() is None
-        )
-        _import_models_and_review_controls(
-            conn, import_environment=import_environment, fresh=fresh
-        )
-        if not conn.execute(
-            "SELECT 1 FROM instance_settings_migrations WHERE name = 'model-catalog'"
+        if conn.execute(
+            "SELECT 1 FROM instance_settings_migrations WHERE name = ?",
+            (_DEFAULTS_SAVED,),
         ).fetchone():
-            model_settings.adopt_catalog(conn, upgrading=not fresh)
+            return
+        for default in product_settings.DEFAULTS:
             conn.execute(
-                "INSERT INTO instance_settings_migrations VALUES ('model-catalog')"
+                "INSERT OR IGNORE INTO product_settings VALUES (?, 1, ?)",
+                (default.kind, default.model_dump_json()),
             )
-
-
-def _import_models_and_review_controls(
-    conn: sqlite3.Connection, *, import_environment: bool, fresh: bool
-) -> None:
-    from . import draft_review_settings, model_settings
-
-    if conn.execute(
-        "SELECT 1 FROM instance_settings_migrations WHERE name = 'models-and-review-controls'"
-    ).fetchone():
-        return
-    import_environment = (
-        import_environment
-        and conn.execute(
-            "SELECT 1 FROM instance_settings_migrations WHERE name = 'environment-import-disabled'"
-        ).fetchone()
-        is None
-    )
-    for action in model_settings.ACTIONS:
-        body = (
-            model_settings.legacy_selection(action)
-            if import_environment
-            else (
-                model_settings.defaults(action)
-                if fresh
-                else model_settings.former_default(action)
-            ).model_dump()
+        for action in model_settings.ACTIONS:
+            conn.execute(
+                "INSERT OR IGNORE INTO model_settings VALUES (?, 1, ?)",
+                (action, json.dumps(model_settings.defaults(action).model_dump())),
+            )
+        conn.execute(
+            "INSERT OR IGNORE INTO draft_review_settings VALUES (1, 1, ?)",
+            (json.dumps(draft_review_settings.Controls().model_dump()),),
         )
         conn.execute(
-            "INSERT OR IGNORE INTO model_settings VALUES (?, 1, ?)",
-            (action, json.dumps(body)),
+            "INSERT INTO instance_settings_migrations VALUES (?)", (_DEFAULTS_SAVED,)
         )
-    controls = draft_review_settings.Controls().model_dump()
-    if import_environment:
-        controls.update(
-            mode=os.environ.get("MYCELIUM_DRAFT_REVIEW_MODE", "off").strip(),
-            reviewer_id=os.environ.get("MYCELIUM_DRAFT_REVIEW_USER_ID", "").strip(),
-            application_enabled=(os.environ.get("MYCELIUM_REVIEWED_APPLY") or "")
-            .strip()
-            .lower()
-            in {"1", "true", "yes", "on"},
-        )
-    conn.execute(
-        "INSERT OR IGNORE INTO draft_review_settings VALUES (1, 1, ?)",
-        (json.dumps(controls),),
-    )
-    row = conn.execute(
-        "SELECT body_json FROM draft_review_settings WHERE singleton = 1"
-    ).fetchone()
-    try:
-        saved = draft_review_settings.Controls.model_validate_json(row["body_json"])
-    except ValidationError:
-        pass
-    else:
-        if "application_enabled" not in saved.model_fields_set:
-            body = {
-                **saved.model_dump(),
-                "application_enabled": controls["application_enabled"],
-            }
-            conn.execute(
-                "UPDATE draft_review_settings SET revision = revision + 1, body_json = ?",
-                (json.dumps(body),),
-            )
-
-    conn.execute(
-        "INSERT INTO instance_settings_migrations VALUES ('models-and-review-controls')"
-    )
 
 
 @contextmanager
