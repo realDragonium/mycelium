@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import sqlite3
 from collections.abc import Callable
 from pathlib import Path
@@ -94,22 +95,15 @@ def default_text(action: Action) -> str:
 def shipped_text(action: Action) -> str:
     """The default this build serves when nothing is saved: the configured
     doctrine file for the loop doctrines, else the packaged text."""
-    path = _default_path(action)
-    if path is None:
+    if action not in ("ingest", "docgen"):
         return default_text(action)
-    return Path(path).read_text(encoding="utf-8")
+    return Path(doctrine_path(action)).read_text(encoding="utf-8")
 
 
-def _default_path(action: Action) -> str | None:
-    if action == "ingest":
-        from .ingest.config import IngestConfig
-
-        return IngestConfig.from_env().doctrine_path
-    if action == "docgen":
-        from .docgen.config import DocgenConfig
-
-        return DocgenConfig.from_env().doctrine_path
-    return None
+def doctrine_path(action: Literal["ingest", "docgen"]) -> str:
+    return os.environ.get(f"MYCELIUM_{action.upper()}_DOCTRINE_PATH") or str(
+        Path(__file__).parent / action / "doctrine.md"
+    )
 
 
 def resolve(
@@ -134,11 +128,11 @@ def resolve(
         note = "Prompt store unavailable; using default instructions."
         logging.getLogger(__name__).warning("%s: %s", action, note)
     version = int(row["version"]) if row is not None else 0
-    default_path = default_path or _default_path(action)
     source: Literal["saved", "default", "file"]
     if row is not None and not row["deleted"]:
         text, source = str(row["text"]), "saved"
-    elif default_path is not None:
+    elif action in ("ingest", "docgen"):
+        default_path = default_path or doctrine_path(action)
         try:
             text = Path(default_path).read_text(encoding="utf-8")
         except (OSError, UnicodeError) as exc:

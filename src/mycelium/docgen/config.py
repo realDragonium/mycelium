@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final, Literal, TypedDict
 
-from .. import model_settings, product_settings
+from .. import ai_prompts, model_settings, product_settings
 from ..ai import Provider, ReasoningEffort
 from ..guidelines import SET_NAME
 
@@ -127,9 +127,6 @@ class DocgenConfig:
                 product_settings.DocumentationSettings
             ).guideline_set,
             limits=limits,
-            doctrine_path=(
-                os.environ.get("MYCELIUM_DOCGEN_DOCTRINE_PATH")
-                or _DEFAULT_DOCTRINE_PATH
-            ),
+            doctrine_path=ai_prompts.doctrine_path(DOCTRINE_NAME),
             trace_log_path=os.environ.get("MYCELIUM_DOCGEN_TRACE_LOG"),
         )

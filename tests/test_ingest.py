@@ -1050,10 +1050,9 @@ def test_e_real_server_inner_tool_set_excludes_writes_and_report_knowledge_gap()
     """Wiring the REAL server InProcessSubstrate: the inner tool set offered to
     the model is read primitives only — no write tool, no report_knowledge_gap,
     not the harness itself."""
-    from mycelium import server
     from mycelium.ask.substrate import InProcessSubstrate
 
-    sub = InProcessSubstrate(server)
+    sub = InProcessSubstrate()
     inner = {s.name for s in sub.tool_specs()}
     assert {"search_statements", "discover_facts"} <= inner
     assert "upsert_statement" not in inner

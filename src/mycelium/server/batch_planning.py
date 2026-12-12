@@ -330,7 +330,8 @@ def _plan_batch(statements: list[BatchStatementSpec]) -> _BatchPlan:
     # Cascade rejection — transitive closure on @-refs.
     rejected: set[int] = set(direct_rejected)
     cascade_reasons: dict[int, list[int]] = {}
-    _close_cascade(statements, rejected, cascade_reasons)
+    if rejected:
+        _close_cascade(statements, rejected, cascade_reasons)
 
     # Validate every cross-reference for SURVIVING items only. Rejected
     # items aren't created, so their refs don't need checking.

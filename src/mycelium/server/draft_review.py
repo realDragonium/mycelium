@@ -21,7 +21,6 @@ from typing_extensions import TypedDict
 
 from .. import mentions, phrasing, store
 from ..runtime import db, drafts_db
-from .draft_queue import _MUTATION_PREFIXES
 from .drafts import _identified_principal, _require_mutable_draft
 from .entities import get_entity
 from .lookups import get_statements
@@ -476,10 +475,9 @@ def append_draft_correction(
     from .. import drafts_store
 
     principal = _identified_principal()
-    wrapper = next((item for item in TOOLS if item.__name__ == tool_name), None)
-    if wrapper is None or not tool_name.startswith(_MUTATION_PREFIXES):
+    signature = _ORIG_SIGNATURES.get(tool_name)
+    if signature is None:
         raise ValueError(f"unsupported correction tool '{tool_name}'")
-    signature = _ORIG_SIGNATURES[tool_name]
     signature.bind(**payload)
     conn = drafts_db()
     with store.transaction(conn):

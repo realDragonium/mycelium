@@ -8,11 +8,13 @@ import json
 import pytest
 
 from app_helpers import _app
+from docgen_helpers import written_document
 from mycelium import (
     ai,
     audiences,
     doc_plans,
     doc_runs,
+    docgen,
     docs_store,
     document_freshness,
     documentation_planning,
@@ -274,15 +276,16 @@ def test_unknown_duplicate_and_dismissed_proposals_are_dropped():
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     monkeypatch.setattr(
-        doc_runs,
-        "_default_runner",
-        lambda prompt, *, guideline_set, document_type, **_: {
-            "outcome": "document_written",
-            "slug": "export-invoices",
-            "title": "Export invoices",
-            "body": "# Export invoices\n",
-            "statement_ids": ["stm_x"],
-        },
+        docgen,
+        "run_docgen",
+        lambda prompt, *, guideline_set, document_type, **_: written_document(
+            slug="export-invoices",
+            title="Export invoices",
+            body="# Export invoices\n",
+            statement_ids=["stm_x"],
+            guideline_set=guideline_set,
+            document_type=document_type,
+        ),
     )
     try:
         with _app(tmp_path, monkeypatch) as client:
@@ -391,13 +394,13 @@ def test_a_batch_beyond_the_run_limit_queues_in_order(client, monkeypatch):
     set_product(product_settings.ConcurrencySettings(documentation_runs=1))
     set_product(product_settings.DocumentationPlanningSettings(approve_batch=3))
     release = threading.Event()
-    written = doc_runs._default_runner
+    written = docgen.run_docgen
 
     def runner(prompt, *, guideline_set, document_type, **_):
         release.wait()
         return written(prompt, guideline_set=guideline_set, document_type=document_type)
 
-    doc_runs._default_runner = runner
+    docgen.run_docgen = runner
     conn = runtime.db()
     with store.transaction(conn):
         statement = store.create_statement(conn, "capability", "invoices export")
@@ -434,23 +437,23 @@ def test_an_approved_item_that_wrote_nothing_is_retried_from_the_plan(
 ):
 
     _profile()
-    refusal = {
-        "outcome": "nothing_written",
-        "reason": "the document failed review: conformance: Steps - no steps",
-        "trace": {"summary": {"turns": 1}},
-        "review": {
-            "exposure": {"status": "pass", "findings": []},
-            "conformance": {
-                "status": "fail",
-                "findings": [{"where": "Steps", "problem": "no steps"}],
+    refusal = docgen.NothingWritten.model_validate(
+        {
+            "outcome": "nothing_written",
+            "reason": "the document failed review: conformance: Steps - no steps",
+            "trace": {"summary": {"turns": 1}},
+            "review": {
+                "exposure": {"status": "pass", "findings": []},
+                "conformance": {
+                    "status": "fail",
+                    "findings": [{"where": "Steps", "problem": "no steps"}],
+                },
+                "attempts": 2,
+                "passed": False,
             },
-            "attempts": 2,
-            "passed": False,
-        },
-    }
-    doc_runs._default_runner = lambda prompt, *, guideline_set, document_type, **_: (
-        refusal
+        }
     )
+    docgen.run_docgen = lambda prompt, *, guideline_set, document_type, **_: refusal
     conn = runtime.db()
     with store.transaction(conn):
         statement = store.create_statement(conn, "capability", "invoices have limits")
@@ -966,14 +969,9 @@ def test_an_item_whose_run_gave_up_is_not_proposed_again_until_a_person_retries(
     [statement] = _statements(1)
     call, _prompts = _answer(_item(statement_ids=[statement]))
     monkeypatch.setattr(documentation_planning, "_call", call)
-    written = doc_runs._default_runner
-    refusal = {
-        "outcome": "nothing_written",
-        "reason": "the document did not include export steps",
-    }
-    doc_runs._default_runner = lambda prompt, *, guideline_set, document_type, **_: (
-        refusal
-    )
+    written = docgen.run_docgen
+    refusal = docgen.NothingWritten(reason="the document did not include export steps")
+    docgen.run_docgen = lambda prompt, *, guideline_set, document_type, **_: refusal
     _sweep_plans()
     _sweep_plans()
     document_maintenance.sweep()
@@ -991,7 +989,7 @@ def test_an_item_whose_run_gave_up_is_not_proposed_again_until_a_person_retries(
         "given_up"
     ]
 
-    doc_runs._default_runner = written
+    docgen.run_docgen = written
     retried = client.post(
         f"/api/documentation/plan-items/{failed['id']}/retry", json={}
     )

@@ -5,7 +5,8 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Sequence
 
-from ..when_expression import UncheckedWhen, WhenExpression
+from .. import when_expression as we
+from ..when_expression import WhenExpression
 from . import kernel
 from .kernel import (
     _insert_when_tree,
@@ -19,35 +20,17 @@ from .statements import get_statement
 # --- links: write path ------------------------------------------------------
 
 
-def _hash_for(expr: UncheckedWhen | None) -> str:
-    """Local thin wrapper to keep the store's link callers from each
-    importing when_expression. Returns the canonical hash, or HASH_NONE
-    for an unconditional link."""
-    from .. import when_expression as we
-
-    return we.hash_canonical(expr)
-
-
-def _canonical_for(expr: UncheckedWhen | None) -> WhenExpression | None:
-    if expr is None:
-        return None
-    from .. import when_expression as we
-
-    return we.canonicalize(expr)
-
-
 def _insert_one_link(
     conn: sqlite3.Connection,
     from_id: str,
     to_id: str,
     link_type: str,
-    when: UncheckedWhen | None,
+    when: WhenExpression | None,
 ) -> int | None:
     """Insert one link row + its when_nodes tree. Returns the new
     link_id, or None if a row with the same (from, to, link_type,
     when_hash) already existed."""
-    canonical = _canonical_for(when)
-    when_hash = _hash_for(canonical)
+    canonical, when_hash = we.canonical_with_hash(when)
     cur = conn.execute(
         "INSERT OR IGNORE INTO statement_links "
         "(from_statement_id, to_statement_id, link_type, when_hash, created_at, created_by) "
@@ -110,7 +93,7 @@ def _record_statement_link_delete(
 def replace_links(
     conn: sqlite3.Connection,
     statement_id: str,
-    links: Sequence[tuple[str, str, UncheckedWhen | None]],
+    links: Sequence[tuple[str, str, WhenExpression | None]],
 ) -> None:
     """Replace this statement's outgoing edges wholesale. Each link is
     `(to_statement_id, link_type, when_expression | None)`. when_nodes
@@ -130,7 +113,7 @@ def replace_links(
 
 def insert_links(
     conn: sqlite3.Connection,
-    edges: Sequence[tuple[str, str, str, UncheckedWhen | None]],
+    edges: Sequence[tuple[str, str, str, WhenExpression | None]],
 ) -> int:
     """Insert (from, to, link_type, when_expression?) edges. Returns rows
     actually inserted — pre-existing edges (matched on the four-tuple
@@ -146,7 +129,7 @@ def insert_links(
 
 def delete_links(
     conn: sqlite3.Connection,
-    edges: Sequence[tuple[str, str, str, UncheckedWhen | None]],
+    edges: Sequence[tuple[str, str, str, WhenExpression | None]],
 ) -> int:
     """Delete specific (from, to, link_type, when_expression?) edges by
     their canonical hash. Returns rows actually removed; missing edges
@@ -155,7 +138,7 @@ def delete_links(
         return 0
     removed = 0
     for from_id, to_id, link_type, when in edges:
-        when_hash = _hash_for(when)
+        _, when_hash = we.canonical_with_hash(when)
         matching = conn.execute(
             "SELECT link_id FROM statement_links "
             "WHERE from_statement_id = ? AND to_statement_id = ? "
@@ -198,8 +181,6 @@ def get_links_from(
 ) -> dict[str, list[tuple[str, str, WhenExpression | None]]]:
     """`get_links` for many statements in one read per 500 of them. A
     statement without outgoing links is absent."""
-    from .. import when_expression as we
-
     found: dict[str, list[tuple[str, str, WhenExpression | None]]] = {}
     for offset in range(0, len(statement_ids), 500):
         chunk = statement_ids[offset : offset + 500]
@@ -297,8 +278,6 @@ def _move_link_endpoint(
     after rewrite), drop the rewriting link — the existing one absorbs
     it. when_nodes auto-cascades away with the link.
     """
-    from .. import when_expression as we
-
     row = conn.execute(
         "SELECT from_statement_id, to_statement_id, link_type "
         "FROM statement_links WHERE link_id = ?",
@@ -317,8 +296,7 @@ def _move_link_endpoint(
             tree, lambda x: replacement_id if x == old_id else x
         )
 
-    canonical = _canonical_for(tree)
-    new_hash = _hash_for(canonical)
+    canonical, new_hash = we.canonical_with_hash(tree)
 
     # Self-loop after move: drop.
     if new_from_id == new_to_id:

@@ -605,7 +605,7 @@ The system SHALL record substrate changes in the history database in the same tr
 - **THEN** the history holds a `delete` event for S1 whose context names S2 as `merged_into`
 
 ### Requirement: Knowledge-model tool roles
-Knowledge-model tools SHALL be gated by name: `list_`, `get_`, `search_`, `find_`, `grep_` and `discover_` tools need a reader, `delete_` and `merge_` tools need an admin, and other writes need a writer (see the `access-control` capability). For a drafter, every substrate write tool MUST queue the call on a draft instead of changing the substrate (see the `drafts-and-review` capability).
+Knowledge-model tools SHALL declare their required role. Reads require a reader, deletions and merges require an admin, and other writes require a writer (see the `access-control` capability). For a drafter, every substrate write tool MUST queue the call on a draft instead of changing the substrate (see the `drafts-and-review` capability).
 
 #### Scenario: Writer cannot delete
 - **WHEN** a writer calls `delete_statement`

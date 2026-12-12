@@ -32,7 +32,6 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from . import store
-from .agentloop import substrate_has
 from .ask.substrate import SubstrateReader, ToolSpec
 from .audiences import Audience
 
@@ -187,7 +186,7 @@ class ScopedSubstrate:
         return [_without_system(spec) for spec in self._inner.tool_specs()]
 
     def has(self, name: str) -> bool:
-        return substrate_has(self._inner, name)
+        return self._inner.has(name)
 
     def call(self, name: str, arguments: dict[str, Any]) -> Any:
         with applied(store.substrate_connection(), self.scope):

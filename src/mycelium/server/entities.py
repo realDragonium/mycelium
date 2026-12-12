@@ -239,7 +239,7 @@ def get_entity(id: str) -> dict[str, Any]:
     }
 
 
-@draft_listing_tool(role="reader")
+@draft_listing_tool(role="reader", kind="upsert_entity")
 def list_entities(
     prefix: str = "",
     limit: ResultLimit = 50,

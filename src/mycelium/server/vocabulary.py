@@ -30,7 +30,7 @@ def _direction_entry(link_type: str) -> dict[str, list[str] | None] | None:
     }
 
 
-@draft_listing_tool(role="reader")
+@draft_listing_tool(role="reader", kind="upsert_link_type")
 def list_link_types() -> list[dict[str, Any]]:
     """List the statement→statement link types known to the substrate.
 
@@ -100,7 +100,7 @@ def list_link_types() -> list[dict[str, Any]]:
     return rows
 
 
-@draft_listing_tool(role="reader")
+@draft_listing_tool(role="reader", kind="upsert_statement_kind")
 def list_statement_kinds() -> list[dict[str, Any]]:
     """List the statement `kind` values known to the substrate.
 
@@ -136,7 +136,7 @@ def list_statement_kinds() -> list[dict[str, Any]]:
     ]
 
 
-@draft_listing_tool(role="reader")
+@draft_listing_tool(role="reader", kind="upsert_entity_link_type")
 def list_entity_link_types() -> list[dict[str, Any]]:
     """List entity→entity link types known to the substrate.
 

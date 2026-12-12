@@ -86,21 +86,11 @@ def _snippet(text: str) -> str:
     return text if len(text) <= SNIPPET_CHARS else text[: SNIPPET_CHARS - 1] + "…"
 
 
-def _near_duplicates(
-    vec: list[float],
-    *,
-    exclude_id: str | None = None,
-    threshold: float | None = None,
-    k: int = 5,
-) -> list[dict[str, Any]]:
-    """Return existing statements whose vector is at or above `threshold`
-    cosine similarity to `vec`. The statement matching `exclude_id` is
-    dropped (used to skip the upsert's own freshly-inserted vector).
-    `text` is truncated to a snippet to keep batch responses lean.
-    """
-    threshold = embed.thresholds().near_duplicate if threshold is None else threshold
-    # +1 to allow excluding the self-hit without dropping under k results.
-    hits = idx().search(vec, k=k + (1 if exclude_id else 0))
+def _near_duplicates(vec: list[float], *, exclude_id: str) -> list[dict[str, Any]]:
+    """Warn about up to five near duplicates of the statement just indexed."""
+    threshold = embed.thresholds().near_duplicate
+    limit = 5
+    hits = idx().search(vec, k=limit + 1)
     out: list[dict[str, Any]] = []
     for vid, distance in hits:
         bid = store.get_statement_id_by_vector_id(db(), vid)
@@ -113,7 +103,7 @@ def _near_duplicates(
         if row is None:
             continue
         out.append({"id": bid, "text": _snippet(row["text"]), "score": score})
-        if len(out) >= k:
+        if len(out) >= limit:
             break
     return out
 

@@ -257,7 +257,7 @@ def prepare(task: Task, claimant: str) -> Task | None:
     if brief is None:
         opened = _open(state.request)
         if isinstance(opened, NothingWritten):
-            _close(task, state, opened, failed=True)
+            _close(task, state, opened)
             return None
         brief = _brief(opened)
         state.opening = sorted(opened.retrieved_ids)
@@ -318,11 +318,10 @@ def read(task: Task, tool: str, arguments: dict[str, JsonValue]) -> ReadResult:
     if state.pending is not None:
         raise ValueError("this task's document is being reviewed")
     ctx = _resume(state)
-    loop._dispatch_read(tool, dict(arguments), "read", ctx)
-    result = ctx.messages[-1]["content"][0]
+    result = loop._dispatch_read(tool, arguments, ctx)
     _keep_reads(state, ctx)
     agent_tasks.save(drafts_store.connection(), task.id, state=_dump(state))
-    return ReadResult(content=str(result["content"]), error=bool(result["is_error"]))
+    return result
 
 
 # --- submitting ----------------------------------------------------------------
@@ -344,7 +343,6 @@ def submit(task: Task, claimant: str, result: dict[str, JsonValue]) -> Submitted
                 task,
                 state,
                 loop._nothing(ctx, f"the emitted document was malformed: {exc}"),
-                failed=True,
             )
         return _refused(
             task,
@@ -360,7 +358,6 @@ def submit(task: Task, claimant: str, result: dict[str, JsonValue]) -> Submitted
                 task,
                 state,
                 loop._nothing(ctx, f"the document was not recorded: {problem}"),
-                failed=True,
             )
         return _refused(
             task,
@@ -401,7 +398,6 @@ def _server_review(
             loop._nothing(
                 ctx, f"the document could not be reviewed: {ctx.review_error}"
             ),
-            failed=True,
         )
     return _reviewed(task, state, ctx, pending, record, ctx.cited_statements)
 
@@ -441,7 +437,6 @@ def _reviewed(
             task,
             state,
             written,
-            failed=False,
             note=_links_note(pending.unmatched_links),
         )
     state.reviews += 1
@@ -470,7 +465,7 @@ def _reviewed(
         links=pending.concept_links,
         flows=pending.flows,
     )
-    return _close(task, state, refused, failed=True)
+    return _close(task, state, refused)
 
 
 def _review_findings(record: ReviewRecord) -> list[Finding]:
@@ -554,7 +549,6 @@ def _close(
     state: WritingState,
     result: DocgenResult,
     *,
-    failed: bool,
     note: str = "",
 ) -> Submitted:
     """Record the run's outcome as an internal run's is recorded, and close
@@ -562,25 +556,35 @@ def _close(
     from .. import doc_runs, drafts_store
 
     request = state.request
-    doc_runs.record_result(
+    conn = drafts_store.connection()
+    outcome = doc_runs.record_result(
+        conn,
         request.run_id,
         result,
-        prompt=request.prompt,
         guideline_set=request.guideline_set,
         document_type=request.document_type,
         revision_target=request.target,
         anchor_entity_id=request.anchor_entity_id,
     )
-    reason = result.reason if isinstance(result, NothingWritten) else None
+    if outcome == "failed":
+        return agent_tasks.closed(
+            conn,
+            task,
+            "Could not save the document. See get_documentation_run for details.",
+            failed=True,
+        )
+    if isinstance(result, NothingWritten):
+        return agent_tasks.closed(
+            conn,
+            task,
+            result.reason,
+            failed=True,
+            findings=_review_findings(result.review) if result.review else [],
+        )
     return agent_tasks.closed(
-        drafts_store.connection(),
+        conn,
         task,
-        reason
-        or "The document was reviewed and saved; see get_documentation_run." + note,
-        failed=failed,
-        findings=_review_findings(result.review)
-        if isinstance(result, NothingWritten) and result.review is not None
-        else [],
+        "The document was reviewed and saved; see get_documentation_run." + note,
     )
 
 
@@ -688,7 +692,6 @@ def submit_review(
                     ctx,
                     f"the document could not be reviewed: the review was malformed: {exc}",
                 ),
-                failed=True,
             )
             return outcome.model_copy(update={"task_id": task.id})
         return agent_tasks.refused(
@@ -749,7 +752,6 @@ def _give_up(task: Task, state: WritingState, reason: str) -> None:
             concept_links=[] if pending is None else pending.concept_links,
             flows=[] if pending is None else pending.flows,
         ),
-        failed=True,
     )
 
 

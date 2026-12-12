@@ -177,7 +177,7 @@ function EntitiesGraph({ focusId, scope }: { focusId?: string | null; scope?: Re
 
   const { allEntityLinkTypes, entityLinkTypeCounts } = useMemoE(() => {
     const counts: Record<string, number> = {};
-    (data.entity_links || []).forEach(l => {
+    data.entity_links.forEach(l => {
       counts[l.link_type] = (counts[l.link_type] || 0) + 1;
     });
     return {
@@ -196,7 +196,7 @@ function EntitiesGraph({ focusId, scope }: { focusId?: string | null; scope?: Re
   const islandIds = useMemoE(() => {
     const adj: Record<string, Set<string>> = {};
     for (const e of data.entities) adj[e.id] = new Set<string>();
-    for (const l of data.entity_links || []) {
+    for (const l of data.entity_links) {
       if (adj[l.from] && adj[l.to]) {
         adj[l.from].add(l.to);
         adj[l.to].add(l.from);
@@ -262,7 +262,7 @@ function EntitiesGraph({ focusId, scope }: { focusId?: string | null; scope?: Re
     const nodes = data.entities.map(e => ({
       id: e.id, label: e.name, mentions: (idx.mentionsByEntity[e.id] || []).length,
     }));
-    const edges = (data.entity_links || []).map(l => ({
+    const edges = data.entity_links.map(l => ({
       source: l.from, target: l.to, link_type: l.link_type,
     }));
     return { nodes, edges };
@@ -781,7 +781,7 @@ function EntitiesGraph({ focusId, scope }: { focusId?: string | null; scope?: Re
     : [];
 
   const noEntities = data.entities.length === 0;
-  const noLinks = (data.entity_links || []).length === 0;
+  const noLinks = data.entity_links.length === 0;
 
   // Sorted entity list for the target-picker datalist. Sort is by
   // primary name, lowercased — keeps the "alice/Bob/charlie" order

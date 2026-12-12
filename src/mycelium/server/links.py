@@ -12,7 +12,7 @@ import sqlite3
 
 from .. import link_authoring, store, when_expression
 from ..runtime import db
-from ..when_expression import UncheckedWhen
+from ..when_expression import WhenExpression
 from .registry import draftable_tool
 from .specs import EdgeSpec
 from .write_checks import _collect_flip_errors
@@ -29,18 +29,21 @@ def _id_kind(id: str) -> str:
     )
 
 
+StatementEdge = tuple[str, str, str, WhenExpression | None]
+
+
 def _statement_edges(
     links: list[EdgeSpec],
-) -> list[tuple[str, str, str, UncheckedWhen | None]]:
+) -> list[StatementEdge]:
     """Convert statement↔statement edges to store tuples.
 
     Raises ValueError on every entity endpoint and on unknown id prefixes.
     Entity↔entity edges belong on `add_entity_links`."""
-    stmt_edges: list[tuple[str, str, str, UncheckedWhen | None]] = []
+    stmt_edges: list[StatementEdge] = []
     for link in links:
         fk = _id_kind(link["from_id"])
         tk = _id_kind(link["to_id"])
-        when = link.get("when")
+        when = when_expression.validate(link["when"]) if "when" in link else None
         if fk == "statement" and tk == "statement":
             stmt_edges.append((link["from_id"], link["to_id"], link["link_type"], when))
         elif fk == "entity" and tk == "entity":
@@ -58,17 +61,15 @@ def _statement_edges(
     return stmt_edges
 
 
-def _validate_edge_endpoints(links: list[EdgeSpec]) -> dict[str, sqlite3.Row]:
+def _validate_edge_endpoints(links: list[StatementEdge]) -> dict[str, sqlite3.Row]:
     """Validate every endpoint and `when` leaf references a statement that exists.
 
     Raises ValueError on any unknown id. Returns the fetched statement rows
     keyed by id for downstream kind lookups."""
     needed_statements: set[str] = set()
-    for link in links:
-        needed_statements.update((link["from_id"], link["to_id"]))
-        if "when" in link:
-            when = when_expression.validate(link["when"])
-            needed_statements.update(when_expression.leaves(when))
+    for source, target, _, when in links:
+        needed_statements.update((source, target))
+        needed_statements.update(when_expression.leaves(when))
     statement_rows: dict[str, sqlite3.Row] = {}
     for sid in needed_statements:
         row = store.get_statement(db(), sid)
@@ -111,7 +112,7 @@ def add_links(links: list[EdgeSpec]) -> dict[str, int]:
 
     stmt_edges = _statement_edges(links)
 
-    statement_rows = _validate_edge_endpoints(links)
+    statement_rows = _validate_edge_endpoints(stmt_edges)
 
     flip_edges: list[tuple[str, str, str, str, str, str]] = []
     for i, link in enumerate(links):

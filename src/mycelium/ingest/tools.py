@@ -1,7 +1,7 @@
 """Tool wiring for the inner model.
 
 Two kinds of tool reach the model:
-  * the discovered substrate READ primitives (from `substrate.tool_specs()`),
+  * the shared domain reads (from `substrate.tool_specs()`),
     and
   * one **terminal** tool — `emit_draft` — that the model calls to finish.
 

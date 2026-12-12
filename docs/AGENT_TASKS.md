@@ -214,9 +214,10 @@ the writing task `in_review` and queues a `document_review` task. Any writer
 or admin account may claim it, the one that submitted the document included,
 so one account can write and review. The review sees only the document and
 its brief, never the writer's conversation; run it in a separate session so it
-reads the document fresh. A passed review saves
-the document. A failed one sends the writing task back to the queue with the
-review's findings.
+reads the document fresh. A failed review sends the writing task back to
+the queue with the review's findings. After a pass, the server saves the
+document. If the save fails, the writing task and run both report `failed`.
+Use `get_documentation_run` to see the reason and the unsaved draft.
 
 ## Where it shows
 

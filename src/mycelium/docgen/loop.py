@@ -15,12 +15,11 @@ seam (`run_docgen`) wires the selected provider client, the in-process substrate
 
 Structurally read-only over the substrate
 -----------------------------------------
-The model is handed the discovered READ primitives, `report_knowledge_gap`,
-and `emit_document`. No tool it can reach carries a mutation prefix or a
+The model is handed the selected reads, `report_knowledge_gap`,
+and `emit_document`. No tool it can reach supports draft writes or a
 `draft_id`, so a generation run cannot enter the draft pipeline and nothing it
-writes becomes substrate truth. `report_knowledge_gap` does write — a gap
-record for a human — which is exactly why `ask/substrate.py` withholds it from
-discovery and why this package names it explicitly.
+writes becomes substrate truth. This package offers `report_knowledge_gap`
+separately because it writes a gap record for a human.
 
 What is NOT shared with `ingest`
 --------------------------------
@@ -42,8 +41,10 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, ParamSpec, Protocol
 
 import httpx
+from pydantic import JsonValue
 
 from .. import ai, ai_prompts, media, tracing
+from ..agent_tasks import ReadResult
 from ..agentloop import (
     RunTrace,
     check_budget,
@@ -55,7 +56,6 @@ from ..agentloop import append_tool_error as _append_tool_error
 from ..agentloop import append_tool_result as _append_tool_result
 from ..agentloop import first_tool_use as _first_tool_use
 from ..agentloop import serialize as _serialize
-from ..agentloop import substrate_has as _substrate_has
 from ..ask.substrate import InProcessSubstrate, SubstrateError, SubstrateReader
 from . import prompts, reads, render
 from .config import DOCTRINE_NAME, DocgenConfig
@@ -544,7 +544,10 @@ def _write(ctx: _RunContext) -> DocgenResult:
         if tool_use.name == GAP_TOOL:
             _handle_gap(tool_use, ctx)
             continue
-        _dispatch_read(tool_use.name, dict(tool_use.input or {}), tool_use.id, ctx)
+        read = _dispatch_read(tool_use.name, tool_use.input, ctx)
+        _append_tool_result(
+            ctx.messages, tool_use.id, read["content"], is_error=read["error"]
+        )
 
 
 _execute = _then_write(_open)
@@ -716,7 +719,7 @@ def _recon(ctx: _RunContext) -> Any:
     trace: TraceBuilder = ctx.trace
     args = {"query": ctx.prompt, "limit": ctx.config.limits.recon_k, "decompose": True}
     _progress(ctx, "Surveying the knowledge base")
-    if not _substrate_has(ctx.substrate, "search_statements"):
+    if not ctx.substrate.has("search_statements"):
         trace.run.notes.append("recon skipped: search_statements not available")
         return []
     try:
@@ -744,10 +747,7 @@ def _read_anchor(ctx: _RunContext, entity_id: str) -> prompts.Anchor | None:
     statements count as retrieved, so the writer may cite them directly."""
     trace: TraceBuilder = ctx.trace
     _progress(ctx, "Reading the concept the document is about")
-    if not (
-        _substrate_has(ctx.substrate, "get_entity")
-        and _substrate_has(ctx.substrate, "list_statements")
-    ):
+    if not (ctx.substrate.has("get_entity") and ctx.substrate.has("list_statements")):
         trace.run.notes.append("anchor skipped: get_entity or list_statements missing")
         return None
     statements: list[dict[str, Any]] = []
@@ -812,7 +812,7 @@ def _concept_context(ctx: _RunContext, entity_id: str) -> reads.ConceptContext |
     """Where the concept's flows start and which concepts surround it.
     Best-effort: the brief still lists the concept's statements without it."""
     trace: TraceBuilder = ctx.trace
-    if not _substrate_has(ctx.substrate, reads.CONTEXT_CALL):
+    if not ctx.substrate.has(reads.CONTEXT_CALL):
         return None
     args = {"entity_id": entity_id}
     try:
@@ -843,7 +843,7 @@ def _existing_pages(
         )
         if concept != entity_id
     ]
-    if not surrounding or not _substrate_has(ctx.substrate, reads.PAGES_CALL):
+    if not surrounding or not ctx.substrate.has(reads.PAGES_CALL):
         return []
     args = {
         "guideline_set": ctx.guideline_set,
@@ -880,8 +880,8 @@ def _progress(ctx: _RunContext, activity: str) -> None:
 
 
 def _dispatch_read(
-    name: str, arguments: dict[str, Any], tool_use_id: str, ctx: _RunContext
-) -> None:
+    name: str, arguments: dict[str, JsonValue], ctx: _RunContext
+) -> ReadResult:
     """Execute one substrate read and feed its result back.
 
     Only a successful read adds to `retrieved_ids`, which is what the emit
@@ -889,12 +889,11 @@ def _dispatch_read(
     model, never fabricated into an empty success it could then cite.
     """
     trace: TraceBuilder = ctx.trace
-    if name not in READ_TOOLS or not _substrate_has(ctx.substrate, name):
+    if name not in READ_TOOLS or not ctx.substrate.has(name):
         trace.run.record_tool_call(
             name, arguments, None, ok=False, counts_as_op=True, error="unknown tool"
         )
-        _append_tool_error(ctx.messages, tool_use_id, f"unknown tool: {name}")
-        return
+        return ReadResult(content=f"unknown tool: {name}", error=True)
     _progress(ctx, f"Reading: {name}")
     try:
         with trace.run.span(f"tool:{name}"):
@@ -903,17 +902,12 @@ def _dispatch_read(
         trace.run.record_tool_call(
             name, arguments, None, ok=False, counts_as_op=True, error=str(exc)
         )
-        _append_tool_result(
-            ctx.messages, tool_use_id, _serialize({"error": str(exc)}), is_error=True
-        )
-        return
+        return ReadResult(content=_serialize({"error": str(exc)}), error=True)
     trace.run.record_tool_call(name, arguments, result, ok=True, counts_as_op=True)
     ctx.successful_reads += 1
     sent = _serialize(result)
     found = _note_retrieved(ctx, result, sent)
-    _append_tool_result(
-        ctx.messages, tool_use_id, sent + _offer_media(ctx, found), is_error=False
-    )
+    return ReadResult(content=sent + _offer_media(ctx, found), error=False)
 
 
 def _note_retrieved(ctx: _RunContext, result: Any, sent: str) -> set[str]:
@@ -1102,7 +1096,7 @@ def _review(
     _progress(ctx, "Reviewing the document")
     statements: Any | None = None
     args = {"ids": ids}
-    if not _substrate_has(ctx.substrate, "get_statements"):
+    if not ctx.substrate.has("get_statements"):
         trace.run.notes.append(
             "review statement hydration skipped: get_statements not available"
         )
@@ -1373,7 +1367,7 @@ def _draw_flows(
 
 def _draw(ctx: _RunContext, definition: FlowDefinition) -> reads.DrawnFlow | str:
     """One flow drawn by the harness, or why it could not be."""
-    if not _substrate_has(ctx.substrate, reads.DRAW_CALL):
+    if not ctx.substrate.has(reads.DRAW_CALL):
         return "this run cannot draw flows"
     args = {"start": definition.start, "stop": definition.stop}
     try:
@@ -1407,7 +1401,7 @@ def _resolve_links(ctx: _RunContext, body: str) -> tuple[list[StoredLink], list[
         ctx.trace.unmatched_links = []
         return [], []
     resolved: dict[str, str] = {}
-    if _substrate_has(ctx.substrate, reads.LINKS_CALL):
+    if ctx.substrate.has(reads.LINKS_CALL):
         try:
             resolved = ctx.substrate.call(reads.LINKS_CALL, {"names": names})
         except SubstrateError as exc:

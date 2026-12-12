@@ -10,8 +10,6 @@ those names cannot be retired.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
-from pathlib import Path
 from typing import Any
 
 from .. import audiences, documentation_profiles
@@ -22,32 +20,7 @@ from .registry import tool
 logger = logging.getLogger(__name__)
 
 
-def _seeded_prompt_texts() -> tuple[tuple[str, str, Callable[[], Path]], ...]:
-    """Loop doctrines whose packaged defaults remain available after restart."""
-    from ..docgen.config import DOCTRINE_NAME as DOCGEN_DOCTRINE
-    from ..docgen.config import DocgenConfig
-    from ..ingest.config import DOCTRINE_NAME as INGEST_DOCTRINE
-    from ..ingest.config import IngestConfig
-
-    return (
-        (
-            "doctrine",
-            INGEST_DOCTRINE,
-            lambda: Path(IngestConfig.from_env().doctrine_path),
-        ),
-        (
-            "doctrine",
-            DOCGEN_DOCTRINE,
-            lambda: Path(DocgenConfig.from_env().doctrine_path),
-        ),
-    )
-
-
-def _is_seeded(type: str, name: str) -> bool:
-    """Whether startup seeds (type, name). Keys are compared as the store
-    stores them — stripped."""
-    key = (type.strip(), name.strip())
-    return any(key == (t, n) for t, n, _ in _seeded_prompt_texts())
+_SEEDED_DOCTRINES = {"ingest", "docgen"}
 
 
 def seed_prompt_texts() -> None:
@@ -60,23 +33,6 @@ def seed_prompt_texts() -> None:
         audiences.seed(prompts_db())
     except Exception:
         logger.warning("could not seed documentation audiences", exc_info=True)
-
-    for type, name, source in _seeded_prompt_texts():
-        try:
-            # Resolution inside the guard: `from_env` also parses that loop's
-            # numeric tunables, and one malformed op cap must not stop a
-            # server booting.
-            prompt_store.save_if_absent(
-                prompts_db(),
-                type=type,
-                name=name,
-                text=source().read_text(encoding="utf-8"),
-                created_by="seed",
-            )
-        except Exception:
-            logger.warning(
-                "could not seed prompt text %s/%s", type, name, exc_info=True
-            )
 
     try:
         prompt_defaults.keep_retired_default(
@@ -92,9 +48,16 @@ def seed_prompt_texts() -> None:
 
     for action in ai_prompts.ACTIONS:
         try:
-            since = prompt_defaults.sync(
-                prompts_db(), "doctrine", action, ai_prompts.shipped_text(action)
-            )
+            text = ai_prompts.shipped_text(action)
+            if action in _SEEDED_DOCTRINES:
+                prompt_store.save_if_absent(
+                    prompts_db(),
+                    type="doctrine",
+                    name=action,
+                    text=text,
+                    created_by="seed",
+                )
+            since = prompt_defaults.sync(prompts_db(), "doctrine", action, text)
         except Exception:
             logger.warning(
                 "could not update the shipped default for %s", action, exc_info=True
@@ -107,16 +70,6 @@ def seed_prompt_texts() -> None:
                 action,
                 since,
             )
-
-
-# --- prompt-text tools ------------------------------------------------------
-# Steering texts (doctrines, prompt preambles, guideline sets) as editable
-# rows — see `prompt_store`. Deliberately named outside `_MUTATION_PREFIXES`:
-# prompt texts are instance configuration, so an edit takes effect directly
-# and never queues onto a draft. `retire_` carries the admin gate that the
-# `delete_` prefix would otherwise have derived, and because retirement
-# lands live, the tool checks the caller's REAL role so the
-# drafter-equivalence in `auth.principal_satisfies` can't stand in for one.
 
 
 @tool(role="reader")
@@ -161,7 +114,7 @@ def retire_prompt_text(
     template is protected until another default is selected. Pass expected_version
     to reject retirement when another caller has changed the text.
     """
-    if _is_seeded(type, name):
+    if type.strip() == "doctrine" and name.strip() in _SEEDED_DOCTRINES:
         raise ValueError(
             f"prompt text '{type}/{name}' is seeded at startup and cannot be "
             f"retired: the next start would re-seed the packaged default at a "
