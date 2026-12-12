@@ -156,8 +156,8 @@ The system SHALL brief a claimed `draft_review` task, at claim time, with the in
 ### Requirement: Agent draft review verdicts
 The system SHALL validate a `draft_review` submission as the internal reviewer's assessment and corrections, refusing it with findings up to 2 times, and SHALL then act on it exactly as on the internal reviewer's assessment, with the claiming agent's principal as the reviewer.
 
-#### Scenario: Approve with corrections under review-and-apply
-- **WHEN** draft review is External agent in `review-and-apply` with `auto_apply: with_corrections` and an agent submits `changes_suggested` with a valid correction
+#### Scenario: Approve with corrections under auto-apply
+- **WHEN** draft review is External agent in `auto-apply` with `auto_apply: with_corrections` and an agent submits `changes_suggested` with a valid correction
 - **THEN** the correction is made, the draft is applied, and the recorded review names the agent's principal
 
 #### Scenario: Inconsistent verdict
@@ -237,7 +237,7 @@ The system SHALL offer a `document_review`, `plan_review`, `draft_review` or `au
 - **THEN** the approved items start their runs and each decision names A as the reviewer
 
 #### Scenario: The creator's account reviews its draft
-- **WHEN** draft review runs on an external agent in `review-and-apply` with the application gate on, writer A submitted a draft, and A claims its `draft_review` and approves it
+- **WHEN** draft review runs on an external agent in `auto-apply`, writer A submitted a draft, and A claims its `draft_review` and approves it
 - **THEN** the draft is approved and applied with A as the reviewer
 
 #### Scenario: The labeller's account reviews its grants

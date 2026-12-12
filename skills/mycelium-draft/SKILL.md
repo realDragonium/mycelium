@@ -1,6 +1,6 @@
 ---
 name: mycelium-draft
-description: Research a product domain against its codebase and propose the Mycelium statements, links and entities that document it as a submitted substrate draft, which the server's internal draft reviewer then assesses and, in review-and-apply mode, applies. Writes only onto a draft — opened with open_draft on a writer or admin connection and named by draft_id in every write, or automatic on a drafter-scoped connection — then set_draft_review_evidence and submit_draft, so nothing lands live without review. Use this whenever the operator wants a domain documented through review rather than written directly. Content rules come from mycelium-authoring (and mycelium-guide-authoring for how-to and troubleshooting content).
+description: Research a product domain against its codebase and propose the Mycelium statements, links and entities that document it as a submitted substrate draft, which the server's internal draft reviewer then assesses and, in auto-apply mode, applies. Writes only onto a draft — opened with open_draft on a writer or admin connection and named by draft_id in every write, or automatic on a drafter-scoped connection — then set_draft_review_evidence and submit_draft, so nothing lands live without review. Use this whenever the operator wants a domain documented through review rather than written directly. Content rules come from mycelium-authoring (and mycelium-guide-authoring for how-to and troubleshooting content).
 ---
 
 # Mycelium Draft Authoring
@@ -412,7 +412,7 @@ admin chose under **Settings → Draft review**:
 |---|---|---|
 | `off` | does not run | waits, submitted, for a curator, a person in the UI or an agent with `review_draft`, to approve or reject it |
 | `review-only` | records an advisory assessment; it never edits, applies or rejects | waits for a curator (person or agent), who sees the assessment |
-| `review-and-apply` | assesses, makes up to eight small corrections, then applies the draft, rejects it, or asks a person a question; it acts only while the separate **Allow applying accepted reviews** gate is on, and its assessment is advice otherwise | lands, is rejected, or waits for the answer |
+| `auto-apply` | assesses, makes up to eight small corrections, then applies the draft, rejects it, or asks a person a question | lands, is rejected, or waits for the answer |
 
 The reviewer trusts you on what the product does and judges only how the
 draft fits the existing knowledge: duplicates, contradictions, link type and
@@ -442,8 +442,7 @@ minute or two; poll sparingly.
 - `application: held` — the reviewer suggests corrections, which under
   **Only clean approvals** only a curator applies, from the draft's detail
   view. Report the corrections to the operator.
-- `review-only`, or `unapplied` under `review-and-apply` (the application gate
-  is off) — the draft waits for a curator; report the assessment.
+- `review-only` — the draft waits for a curator; report the assessment.
 - `status: failed` — failed attempts are retried by a sweep for about two and
   a half hours; a curator can start one at once with **Run again**.
 - No assessment — review is off, or on without a model or reviewer account

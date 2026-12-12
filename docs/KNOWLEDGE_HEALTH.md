@@ -125,7 +125,7 @@ other steps come back as they were saved:
 
 Every proposal is a draft with the statements it rests on as evidence, created
 by no account, so the [reviewer](DRAFT_REVIEW.md) judges and, in
-review-and-apply, applies it (a merge only under an admin reviewer); with review off it waits for a curator. An item
+auto-apply, applies it (a merge only under an admin reviewer); with review off it waits for a curator. An item
 the model leaves undecided, or decides with something the server cannot check
 (a statement it was not given, an operation outside the fixed set), is released
 `skipped`: outside agents can still claim it, and the pass does not try it

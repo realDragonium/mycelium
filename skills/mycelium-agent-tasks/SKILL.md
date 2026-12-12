@@ -199,7 +199,7 @@ for a fresh scan, and one whose names changed is refreshed and reviewed again.
 `brief.earlier_review` is the previous review, with its corrections when it
 was held for a curator: check them, keep the right ones and drop the wrong
 ones. `brief.mode` and `brief.auto_apply` say what your verdict does: in
-`review-and-apply` it is applied, rejected or held as the internal
+`auto-apply` it is applied, rejected or held as the internal
 reviewer's would be, and in `review-only` it is advice and a person decides.
 A refusal names the label, correction or reference that failed.
 

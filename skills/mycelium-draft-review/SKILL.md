@@ -20,7 +20,7 @@ does; you check that, operation by operation, and decide.
 - **The server's reviewer** (`docs/DRAFT_REVIEW.md`) runs when a draft is
   submitted, if review is on, on a server model or as `draft_review` agent
   tasks. Under `review-only` its assessment is advice; under
-  `review-and-apply` it can apply, reject, hold corrections (`held`) or ask a
+  `auto-apply` it can apply, reject, hold corrections (`held`) or ask a
   person (`needs_human`).
 - **You** decide with `review_draft` and `reopen_draft`, whatever the mode,
   `off` included. Your decision is a curator's decision: it is applied or

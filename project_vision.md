@@ -83,7 +83,7 @@ Knowledge proposals accumulate in drafts. An internal reviewer judges each
 submitted draft against the graph: duplicates, contradictions, link type and
 direction, and missing links to live neighbours. It trusts the producer on what
 the product does; it judges how the draft fits what is already known. In
-`review-and-apply` mode it can make small corrections and then apply or reject
+`auto-apply` mode it can make small corrections and then apply or reject
 the draft without a person, and ingest submits its own drafts to it. When the
 available knowledge cannot settle a question a person could answer, the
 reviewer asks that question instead of rejecting: the draft waits, a knowledge
