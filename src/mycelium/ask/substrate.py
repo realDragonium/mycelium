@@ -17,7 +17,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from pydantic import create_model
+from pydantic import JsonValue, create_model
 
 from .events import AskCancelled
 
@@ -87,7 +87,7 @@ class ToolSpec:
 
     name: str
     description: str
-    input_schema: dict
+    input_schema: dict[str, JsonValue]
 
 
 class SubstrateReader(Protocol):
@@ -103,7 +103,7 @@ class SubstrateError(RuntimeError):
     as an error tool_result rather than throwing to the caller."""
 
 
-def _json_schema_for(func: Callable[..., Any]) -> dict:
+def _json_schema_for(func: Callable[..., Any]) -> dict[str, JsonValue]:
     """Build a JSON Schema for a primitive's parameters from its signature.
 
     Mirrors how `http/tool_routes.py` derives a pydantic body model from the same
@@ -126,7 +126,7 @@ def _json_schema_for(func: Callable[..., Any]) -> dict:
     # pydantic's overloads can't tell **fields apart from its __config__-style
     # keywords, so no overload matches a plain field mapping.
     model = create_model(func.__name__ + "Args", **fields)  # type: ignore[call-overload]
-    schema: dict[str, object] = model.model_json_schema()
+    schema: dict[str, JsonValue] = model.model_json_schema()
     schema.pop("title", None)
     schema["type"] = "object"
     return schema

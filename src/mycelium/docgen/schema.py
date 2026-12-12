@@ -169,7 +169,7 @@ class DocumentWritten(BaseModel):
     #: never filed (a forced finalize has no turn left to file one in).
     gaps: list[str] = Field(default_factory=list)
     #: tool calls + args, op count, latency, tokens, grounding.
-    trace: dict = Field(default_factory=dict)
+    trace: dict[str, object] = Field(default_factory=dict)
 
 
 class NothingWritten(BaseModel):
@@ -193,7 +193,7 @@ class NothingWritten(BaseModel):
     concept_links: list[StoredLink] = Field(default_factory=list)
     flows: list[StoredFlow] = Field(default_factory=list)
     gaps: list[str] = Field(default_factory=list)
-    trace: dict = Field(default_factory=dict)
+    trace: dict[str, object] = Field(default_factory=dict)
 
 
 DocgenResult = DocumentWritten | NothingWritten
