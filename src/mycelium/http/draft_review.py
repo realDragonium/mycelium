@@ -12,8 +12,7 @@ from pydantic import BaseModel, JsonValue
 
 from .. import draft_review_settings as review_settings
 from .. import server
-from ..draft_review_runs import BacklogJob
-from ..draft_review_store import Correction
+from ..draft_review_store import BacklogJob, Correction
 from ..request_timing import TimedRoute
 from ..server.drafts import ReviewBacklog, answer_review, review_backlog
 from .access import _enforce_curator, _require_admin

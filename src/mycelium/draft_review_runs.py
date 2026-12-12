@@ -14,7 +14,7 @@ from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter
 
@@ -26,24 +26,28 @@ from . import (
     alias_suggestions,
     auth,
     automation_stops,
+    draft_answers,
     draft_corrections,
     draft_review_model,
+    draft_review_parts,
     draft_review_settings,
     draft_review_store,
     drafts_store,
-    mentions,
     model_settings,
     product_settings,
     quarantine,
     request_timing,
+    server,
     store,
     timestamps,
     workers,
 )
 from .ask.substrate import InProcessSubstrate, _json_schema_for
+from .draft_review_parts import Part
 from .draft_review_store import (
     Answer,
     Assessment,
+    BacklogJob,
     Correction,
     Label,
     LegacyCorrection,
@@ -51,15 +55,9 @@ from .draft_review_store import (
     PartReview,
     ReviewRun,
 )
-
-if TYPE_CHECKING:
-    from .server.draft_application import DraftReplay
-    from .server.draft_review import (
-        DraftReviewInspection,
-        Operation,
-        OperationKnowledge,
-        RecordKey,
-    )
+from .server import draft_application, draft_review, runtime
+from .server.draft_application import DraftReplay
+from .server.draft_review import DraftReviewInspection, RecordKey
 
 logger = logging.getLogger(__name__)
 RUNNER: Callable[[str], Assessment] | None = None
@@ -134,8 +132,6 @@ def credentials_error(settings: draft_review_settings.Snapshot) -> str | None:
 
 
 def reviewer(identity: str) -> auth.Principal:
-    from .server import runtime  # local import: loading it loads the server package
-
     principal = auth.resolve_session_user(runtime._auth_db(), identity)
     if principal is None or not auth.principal_has_real_role(principal, "writer"):
         raise ValueError(
@@ -158,8 +154,6 @@ def start(
     """`admit`, when given, decides under the admission lock whether the
     draft's latest run still qualifies, so a selection made earlier cannot
     supersede a run that finished in between."""
-    from . import server  # local import: server registers the review tools
-
     settings = _settings()
     limits = product_settings.get(product_settings.ReviewSettings)
     if settings.mode == "off":
@@ -466,20 +460,6 @@ def _in_backlog(run: ReviewRun | None, current: Mode, external: bool = False) ->
     return run.stale or run.mode != current or current == "review-and-apply"
 
 
-class BacklogJob(BaseModel):
-    """An admin's review of the backlog, one draft at a time, oldest first.
-    It lives in this process: a restart ends it, and starting it again
-    picks up the drafts still waiting."""
-
-    status: Literal["running", "paused", "finished"] = "running"
-    used_tokens: int = 0
-    reviewed: int = 0
-    remaining: int = 0
-    detail: str | None = None
-    started_at: str = Field(default_factory=timestamps.now)
-    finished_at: str | None = None
-
-
 _backlog_lock = threading.Lock()
 _backlog_job: BacklogJob | None = None
 _backlog_attempted: set[str] = set()
@@ -649,10 +629,6 @@ def _save(run: ReviewRun) -> None:
 def _failed(run: ReviewRun, detail: str) -> None:
     run.status = "failed"
     run.detail = detail
-    from .server import (
-        draft_application,  # local import: reconcile the separate substrate receipt
-    )
-
     draft_review_store.reconcile(
         drafts_store.connection(),
         run,
@@ -670,18 +646,6 @@ def _read(reader: InProcessSubstrate, name: str, args: dict[str, JsonValue]) -> 
 
 
 @dataclass(frozen=True)
-class Part:
-    """Connected operations reviewed together, with the records they touch."""
-
-    ops: list[dict[str, JsonValue]]
-    records: list[draft_review_store.Precondition]
-
-    @property
-    def refs(self) -> set[str]:
-        return {str(op["operation_ref"]) for op in self.ops}
-
-
-@dataclass(frozen=True)
 class PartContext:
     part: Part
     context: str
@@ -693,112 +657,6 @@ class Refused(ValueError):
     without a model call."""
 
 
-def _ops(inspection: DraftReviewInspection) -> list[dict[str, JsonValue]]:
-    ops = inspection["draft"].get("ops")
-    if not isinstance(ops, list):
-        raise ValueError("draft has no operation list")
-    return [op for op in ops if isinstance(op, dict)]
-
-
-def _operations(ops: list[dict[str, JsonValue]]) -> list[Operation]:
-    return [
-        (
-            str(op["operation_ref"]),
-            str(op["kind"]),
-            _payload.validate_python(op["payload"]),
-        )
-        for op in ops
-    ]
-
-
-def _whole(inspection: DraftReviewInspection) -> Part:
-    return Part(_ops(inspection), list(inspection["knowledge_preconditions"]))
-
-
-def _components(inspection: DraftReviewInspection) -> list[Part]:
-    """The draft's operations grouped so that operations naming the same
-    record, referring to each other's results (`@seq:index`), or naming an
-    entity the draft creates stay together. Records an operation only
-    mentions are context for it, not a reason to group."""
-    from .server import draft_review  # local import: loads the server package
-
-    ops = _ops(inspection)
-    knowledge = draft_review.operation_knowledge(_operations(ops))
-    parent = {str(op["operation_ref"]): str(op["operation_ref"]) for op in ops}
-
-    def find(ref: str) -> str:
-        while parent[ref] != ref:
-            parent[ref] = parent[parent[ref]]
-            ref = parent[ref]
-        return ref
-
-    for a, b in _ties(ops, knowledge):
-        parent[find(a)] = find(b)
-    preconditions = {
-        (item["kind"], item["id"]): item
-        for item in inspection["knowledge_preconditions"]
-    }
-    groups: dict[str, list[dict[str, JsonValue]]] = {}
-    for op in ops:
-        groups.setdefault(find(str(op["operation_ref"])), []).append(op)
-    parts = []
-    for members in groups.values():
-        keys: set[RecordKey] = set()
-        for op in members:
-            item = knowledge[str(op["operation_ref"])]
-            keys |= item["targets"] | item["mentioned"]
-        parts.append(
-            Part(
-                members,
-                [preconditions[key] for key in sorted(keys) if key in preconditions],
-            )
-        )
-    return parts
-
-
-def _ties(
-    ops: list[dict[str, JsonValue]], knowledge: dict[str, OperationKnowledge]
-) -> Iterator[tuple[str, str]]:
-    """Pairs of operations that must be reviewed together."""
-    owner: dict[RecordKey, str] = {}
-    by_seq = {op.get("seq"): str(op["operation_ref"]) for op in ops}
-    created: dict[str, str] = {}
-    for op in ops:
-        ref = str(op["operation_ref"])
-        for key in knowledge[ref]["targets"]:
-            yield ref, owner.setdefault(key, ref)
-        payload = op.get("payload")
-        for seq in re.findall(r'"@(\d+):\d+"', json.dumps(payload)):
-            if (producer := by_seq.get(int(seq))) is not None:
-                yield ref, producer
-        name = payload.get("name") if isinstance(payload, dict) else None
-        targets = knowledge[ref]["targets"]
-        if op.get("kind") == "upsert_entity" and isinstance(name, str):
-            if not any(kind == "entity" for kind, _ in targets):
-                created[name] = ref
-    for op in ops:
-        for text in _statement_texts([op]):
-            for name, creator in created.items():
-                if mentions.text_contains_name(text, name):
-                    yield str(op["operation_ref"]), creator
-
-
-def _seq(op: dict[str, JsonValue]) -> int:
-    seq = op.get("seq")
-    return seq if isinstance(seq, int) else 0
-
-
-def _merge(parts: list[Part]) -> Part:
-    ops = sorted(
-        (op for part in parts for op in part.ops),
-        key=_seq,
-    )
-    records = {
-        (item["kind"], item["id"]): item for part in parts for item in part.records
-    }
-    return Part(ops, [records[key] for key in sorted(records)])
-
-
 def _split(
     inspection: DraftReviewInspection,
     previous_failure: str | None = None,
@@ -808,16 +666,16 @@ def _split(
     fit one context with room for related knowledge, otherwise connected
     operations packed together up to that size."""
     reader = InProcessSubstrate()
-    whole = _whole(inspection)
+    whole = draft_review_parts.whole(inspection)
     if (
         _size(_base(reader, inspection, whole, previous_failure, answers)[0])
         <= _PART_BASE_LIMIT
     ):
         return [whole]
     parts: list[Part] = []
-    for component in _components(inspection):
+    for component in draft_review_parts.components(inspection):
         if parts:
-            merged = _merge([parts[-1], component])
+            merged = draft_review_parts.merge([parts[-1], component])
             data, _ = _base(reader, inspection, merged, previous_failure, answers)
             if _size(data) <= _PART_BASE_LIMIT:
                 parts[-1] = merged
@@ -845,7 +703,7 @@ def _summary(ops: list[dict[str, JsonValue]]) -> list[JsonValue]:
     used = 0
     for op in ops:
         payload = op.get("payload")
-        texts: list[JsonValue] = list(_statement_texts([op]))
+        texts: list[JsonValue] = list(draft_review_parts.statement_texts([op]))
         if isinstance(payload, dict) and isinstance(name := payload.get("name"), str):
             texts.append(name)
         item: dict[str, JsonValue] = {
@@ -869,8 +727,6 @@ def _base(
     answers: list[Answer] | None,
     position: tuple[int, int] = (1, 1),
 ) -> tuple[dict[str, JsonValue], list[Read]]:
-    from . import server  # local import: server registers the review tools
-
     draft = dict(inspection["draft"])
     draft.pop("review_assessment", None)
     refs = part.refs
@@ -906,7 +762,11 @@ def _base(
             "of": count,
             "scope": _PART_SCOPE,
             "other_parts": _summary(
-                [op for op in _ops(inspection) if op["operation_ref"] not in refs]
+                [
+                    op
+                    for op in draft_review_parts.draft_ops(inspection)
+                    if op["operation_ref"] not in refs
+                ]
             ),
         }
     if previous_failure:
@@ -952,7 +812,7 @@ def _context(
     position: tuple[int, int] = (1, 1),
 ) -> tuple[str, list[Read]]:
     reader = InProcessSubstrate()
-    part = part or _whole(inspection)
+    part = part or draft_review_parts.whole(inspection)
     data, reads = _base(reader, inspection, part, previous_failure, answers, position)
     existing_knowledge = data["existing_knowledge"]
     assert isinstance(existing_knowledge, list)  # built by _base
@@ -1000,11 +860,9 @@ def _stale(inspection: DraftReviewInspection) -> str | None:
     record it overwrites now says something written after its operation was,
     by a direct edit or by a newer draft applied since. A change an older
     draft wrote, even if applied later, is not newer knowledge."""
-    from .server import draft_review  # local import: loads the server package
-
     conn = store.substrate_connection()
-    for op in _ops(inspection):
-        ref, kind, payload = _operations([op])[0]
+    for op in draft_review_parts.draft_ops(inspection):
+        ref, kind, payload = draft_review_parts.operations([op])[0]
         written = op.get("created_at")
         if not isinstance(written, str):
             continue
@@ -1048,8 +906,6 @@ def _unchanged_by(kind: str, payload: dict[str, JsonValue], row: sqlite3.Row) ->
 def _authored(key: RecordKey, row: sqlite3.Row) -> str | None:
     """When the record's current content was written: the operation time of
     the applied draft that last changed it, or the change itself."""
-    from .server import draft_review  # local import: loads the server package
-
     changed = row["updated_at"] or row["created_at"]
     if not isinstance(changed, str):
         return None
@@ -1084,7 +940,7 @@ def _estimated_tokens(
 def _related_statement_ids(
     reader: InProcessSubstrate, draft: dict[str, JsonValue]
 ) -> list[str]:
-    queries = _statement_texts(draft.get("ops"))
+    queries = draft_review_parts.statement_texts(draft.get("ops"))
     if not queries:
         ops = json.dumps(draft.get("ops"), ensure_ascii=False)[:2000]
         queries = [f"{draft.get('title') or ''} {ops}"]
@@ -1112,23 +968,6 @@ def _related_statement_ids(
     ]
 
 
-def _statement_texts(ops: JsonValue) -> list[str]:
-    texts: list[str] = []
-    for op in ops if isinstance(ops, list) else []:
-        payload = op.get("payload") if isinstance(op, dict) else None
-        if not isinstance(payload, dict):
-            continue
-        if isinstance(text := payload.get("text"), str):
-            texts.append(text)
-        statements = payload.get("statements")
-        for item in statements if isinstance(statements, list) else []:
-            if isinstance(item, dict) and isinstance(
-                item_text := item.get("text"), str
-            ):
-                texts.append(item_text)
-    return texts
-
-
 @request_timing.tracked("background draft review")
 def _execute(
     run: ReviewRun,
@@ -1137,8 +976,6 @@ def _execute(
     limits: product_settings.ReviewSettings | None = None,
     instructions: ai_prompts.Snapshot | None = None,
 ) -> None:
-    from . import server  # local import: server registers the review tools
-
     try:
         principal = reviewer(settings.reviewer_id)
     except Exception as exc:
@@ -1188,7 +1025,7 @@ def _unsupported(
     unsupported = sorted(
         {
             str(op.get("kind"))
-            for op in _ops(inspection)
+            for op in draft_review_parts.draft_ops(inspection)
             if op.get("kind") not in REVIEWABLE_OPERATIONS
             and not (
                 op.get("kind") == drafts_store.ALIAS_SUGGESTION_KIND
@@ -1226,7 +1063,9 @@ def _checked(
     result = _without_redundant_tool_names(result, inspection)
     draft_review_model.validate_assessment(result)
     _validate_alias_decisions(result, part, inspection, settings)
-    others = {str(op["operation_ref"]) for op in _ops(inspection)} - part.refs
+    others = {
+        str(op["operation_ref"]) for op in draft_review_parts.draft_ops(inspection)
+    } - part.refs
     outside = [
         ref
         for correction in result.corrections
@@ -1247,7 +1086,9 @@ def _validate_alias_decisions(
 ) -> None:
     if not settings.alias_decisions:
         return
-    operations = {str(op["operation_ref"]): op for op in _ops(inspection)}
+    operations = {
+        str(op["operation_ref"]): op for op in draft_review_parts.draft_ops(inspection)
+    }
     seen: set[str] = set()
     for decision in result.alias_decisions:
         ref = decision.operation_ref
@@ -1310,7 +1151,7 @@ def _review(
                 "Split it into smaller drafts."
             )
     if reason is not None:
-        return [(_whole(inspection), _refusal(reason))], []
+        return [(draft_review_parts.whole(inspection), _refusal(reason))], []
     results = []
     for item in contexts:
         result = _assess(item.context, settings, limits, instructions)
@@ -1424,12 +1265,12 @@ def _read_record_keys(read: Read) -> set[RecordKey]:
 def _alias_record_keys(
     inspection: DraftReviewInspection,
 ) -> set[RecordKey]:
-    from .server import draft_review
-
-    knowledge = draft_review.operation_knowledge(_operations(_ops(inspection)))
+    knowledge = draft_review.operation_knowledge(
+        draft_review_parts.operations(draft_review_parts.draft_ops(inspection))
+    )
     alias_refs = {
         str(op["operation_ref"])
-        for op in _ops(inspection)
+        for op in draft_review_parts.draft_ops(inspection)
         if op.get("kind") == drafts_store.ALIAS_SUGGESTION_KIND
     }
     return {
@@ -1448,8 +1289,6 @@ def _without_record_reads(reads: list[Read], keys: set[RecordKey]) -> list[Read]
 
 
 def _validate_snapshot(inspection: DraftReviewInspection, reads: list[Read]) -> None:
-    from . import server  # local import: server registers the review tools
-
     draft_id = inspection["draft"]["id"]
     if not isinstance(draft_id, str):
         raise ValueError("invalid draft identity")
@@ -1533,8 +1372,6 @@ def _finish(
     settings: draft_review_settings.Snapshot,
     reads: list[Read],
 ) -> bool:
-    from . import server  # local import: server registers the review tools
-    from .server import draft_application
 
     with store.write_lock():
         draft_ops = drafts_store.list_ops(drafts_store.connection(), run.draft_id)
@@ -1651,8 +1488,6 @@ def _after_completed(
             else:
                 _save(run)
             return
-        from . import draft_answers
-
         draft_answers.attempt(run, inspection, settings, limits)
     except Exception:
         logger.warning("post-review action for %s failed", run.run_id, exc_info=True)
@@ -1675,8 +1510,6 @@ def _review_again_after_refresh(
 def _ask_person(
     run: ReviewRun, inspection: DraftReviewInspection, reads: list[Read]
 ) -> None:
-    from . import server  # local import: server registers the review tools
-
     conn = drafts_store.connection()
     with store.transaction(conn):
         review = server.record_draft_review(
@@ -1767,8 +1600,6 @@ def approve_corrected(
     """Make `corrections`, validated as the reviewer's are, and approve the
     corrected draft as `principal`. Nothing is changed unless the corrected
     draft is free of operation findings."""
-    from . import server  # local import: server registers the review tools
-
     conn = drafts_store.connection()
     token = auth.current_principal.set(principal)
     try:
@@ -1787,8 +1618,6 @@ def approve_corrected(
 
 def newer_knowledge(draft_id: str) -> str | None:
     """Why the draft would overwrite knowledge written after it, if it would."""
-    from . import server  # local import: server registers the review tools
-
     return _stale(server.inspect_draft_review(draft_id))
 
 
@@ -1800,10 +1629,6 @@ def _follow_up(
     # failure was the model provider's rather than the draft's. A run that
     # already recorded its review failed while applying, which
     # apply_reviewed_draft recovers.
-    from .server import (
-        draft_application,
-    )  # local import: loading it loads the server package
-
     if (
         run.mode != "review-and-apply"
         or mode() != "review-and-apply"
@@ -1829,8 +1654,6 @@ def _follow_up(
 
 
 def _reject(run: ReviewRun, settings: draft_review_settings.Snapshot) -> None:
-    from . import server  # local import: server registers the review tools
-
     reason = f"Automatic review failed twice: {run.detail}"
     with store.write_lock():
         inspection = server.inspect_draft_review(run.draft_id)
@@ -1878,11 +1701,11 @@ def _operations_of(
     return [
         draft_corrections.Operation(
             ref=str(op["operation_ref"]),
-            seq=_seq(op),
+            seq=draft_review_parts.seq(op),
             kind=str(op["kind"]),
             payload=_payload_of(op),
         )
-        for op in _ops(inspection)
+        for op in draft_review_parts.draft_ops(inspection)
     ]
 
 
@@ -1893,8 +1716,6 @@ def _payload_of(op: dict[str, JsonValue]) -> dict[str, JsonValue]:
 def _apply_corrections(draft_id: str, corrections: list[Correction]) -> None:
     """Write the corrected draft through the revision-checked correction
     tools: changed payloads, then struck operations, then appended calls."""
-    from . import server  # local import: server registers the review tools
-
     if not corrections:
         return
     operations = _operations_of(server.inspect_draft_review(draft_id))
@@ -1954,10 +1775,6 @@ def _check_correction_knowledge(
 def _supporting_preconditions(
     inspection: DraftReviewInspection, reads: list[Read]
 ) -> list[draft_review_store.Precondition]:
-    from .server import (
-        draft_review,
-    )  # local import: server defines fingerprint contracts
-
     conditions = {
         (item["kind"], item["id"]): item
         for item in inspection["knowledge_preconditions"]
@@ -2083,9 +1900,6 @@ def _validate_corrections(
 
 
 def _check_binds(name: str, payload: dict[str, JsonValue]) -> None:
-    from . import server  # local import: validate registered tool contracts
-    from .server import draft_review
-
     tools_by_name = {wrapper.__name__: wrapper for wrapper in server.TOOLS}
     if name not in server._ORIG_SIGNATURES or name not in tools_by_name:
         raise ValueError("correction names an unsupported tool")
@@ -2198,8 +2012,6 @@ def _prepare_agent_review(
     get, built now so it reflects the knowledge the agent reviews against.
     None when there is nothing for an agent to review: the run ended, the
     draft changed, or the server refuses the draft without a review."""
-    from . import server  # local import: server registers the review tools
-
     conn = drafts_store.connection()
     run = _task_run(task)
     if run.status != "running":
@@ -2227,8 +2039,6 @@ def _prepare_agent_review(
         agent_tasks.finish(conn, task.id, "failed", error=str(exc))
         return None
     if reason is not None:
-        from .server import draft_application
-
         refusal_reason = reason
         if (
             settings.reject_refused
@@ -2238,7 +2048,10 @@ def _prepare_agent_review(
             run.reviewer_id = claimant
 
             def act() -> None:
-                _record(run, [(_whole(inspection), _refusal(refusal_reason))])
+                _record(
+                    run,
+                    [(draft_review_parts.whole(inspection), _refusal(refusal_reason))],
+                )
                 run.knowledge_preconditions = inspection["knowledge_preconditions"]
                 _finish(run, inspection, settings, [])
 
@@ -2258,7 +2071,7 @@ def _prepare_agent_review(
                 result={"refused": refusal_reason, "application": run.application},
             )
             return None
-        _record(run, [(_whole(inspection), _refusal(refusal_reason))])
+        _record(run, [(draft_review_parts.whole(inspection), _refusal(refusal_reason))])
         run.status = "completed"
         run.detail = (
             "The server refuses this draft without a review; a person decides on it."
@@ -2358,8 +2171,6 @@ def _submit_agent_review(
 ) -> agent_tasks.Submitted:
     """Act on an agent's review as on the internal reviewer's assessment:
     the same checks, then `_finish` with the agent as the reviewer."""
-    from .server.draft_review import DraftReviewInspection
-
     conn = drafts_store.connection()
     run = _task_run(task)
     if run.status != "running":
@@ -2369,7 +2180,9 @@ def _submit_agent_review(
     briefed = _Briefed.model_validate(task.state)
     inspection = TypeAdapter(DraftReviewInspection).validate_python(briefed.inspection)
     settings = _task_settings.validate_json(briefed.settings)
-    ops = {str(op["operation_ref"]): op for op in _ops(inspection)}
+    ops = {
+        str(op["operation_ref"]): op for op in draft_review_parts.draft_ops(inspection)
+    }
     parts = [
         Part([ops[ref] for ref in item.refs], list(item.records))
         for item in briefed.parts

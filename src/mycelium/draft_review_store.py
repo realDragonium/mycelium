@@ -343,3 +343,17 @@ def serialized_assessment(
     run = ReviewRun.model_validate_json(body)
     run.stale = run.draft_revision != revision
     return run.model_dump(mode="json")
+
+
+class BacklogJob(BaseModel):
+    """An admin's review of the backlog, one draft at a time, oldest first.
+    It lives in this process: a restart ends it, and starting it again
+    picks up the drafts still waiting."""
+
+    status: Literal["running", "paused", "finished"] = "running"
+    used_tokens: int = 0
+    reviewed: int = 0
+    remaining: int = 0
+    detail: str | None = None
+    started_at: str = Field(default_factory=timestamps.now)
+    finished_at: str | None = None
