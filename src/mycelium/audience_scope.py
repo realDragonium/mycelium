@@ -201,8 +201,8 @@ SCOPED_SYSTEM_NOTE = (
 
 
 def _without_system(spec: ToolSpec) -> ToolSpec:
-    properties = spec.input_schema.get("properties", {})
-    if "system" not in properties:
+    properties = spec.input_schema.get("properties")
+    if not isinstance(properties, dict) or "system" not in properties:
         return spec
     schema = {
         **spec.input_schema,

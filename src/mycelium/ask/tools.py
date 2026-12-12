@@ -118,8 +118,9 @@ def build_tools(
     for spec, tool in zip(specs, tools, strict=True):
         if spec.name == "search_statements":
             schema = dict(spec.input_schema)
+            properties = schema.get("properties")
             schema["properties"] = {
-                **schema.get("properties", {}),
+                **(properties if isinstance(properties, dict) else {}),
                 "adjacency_sources": {
                     "type": "array",
                     "items": {"type": "string"},

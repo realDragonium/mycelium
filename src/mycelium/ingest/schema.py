@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, JsonValue
 
 #: The substrate mutation tools a draft op may target. A draft op's `kind` is
 #: one of these function names, or a human-reviewed alias suggestion.
@@ -36,7 +36,7 @@ class ProposedOp(BaseModel):
     #: The substrate write-tool function name this op replays as.
     op: OpKind
     #: The tool's kwargs (None-valued keys dropped at queue time).
-    payload: dict
+    payload: dict[str, JsonValue]
     #: Why this op — for a REFINEMENT, the old->new change goes here.
     rationale: str
     #: Existing statement/entity ids this op targets or links to (provenance).
@@ -58,7 +58,7 @@ class DraftCreated(BaseModel):
     #: candidates skipped as duplicates, each "candidate :: existing_id".
     skipped_duplicates: list[str] = Field(default_factory=list)
     #: tool calls + args, op count, latency, tokens, candidate ledger.
-    trace: dict = Field(default_factory=dict)
+    trace: dict[str, object] = Field(default_factory=dict)
 
 
 class NothingToIngest(BaseModel):
@@ -66,7 +66,7 @@ class NothingToIngest(BaseModel):
     #: why no draft was created (all duplicates / nothing extractable /
     #: degraded).
     reason: str
-    trace: dict = Field(default_factory=dict)
+    trace: dict[str, object] = Field(default_factory=dict)
 
 
 IngestResult = DraftCreated | NothingToIngest
