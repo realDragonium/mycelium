@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
 
-from .. import model_settings, product_settings
+from .. import ai_prompts, model_settings, product_settings
 from ..ai import Provider, ReasoningEffort
 
 #: The reasoning doctrine the inner model reads, shipped beside this package.
@@ -55,9 +55,6 @@ class IngestConfig:
             provider=selected.provider,
             reasoning_effort=selected.reasoning_effort,
             limits=limits,
-            doctrine_path=(
-                os.environ.get("MYCELIUM_INGEST_DOCTRINE_PATH")
-                or _DEFAULT_DOCTRINE_PATH
-            ),
+            doctrine_path=ai_prompts.doctrine_path(DOCTRINE_NAME),
             trace_log_path=os.environ.get("MYCELIUM_INGEST_TRACE_LOG"),
         )

@@ -11,14 +11,15 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
-from types import SimpleNamespace
 
 import pytest
 
+from docgen_helpers import written_document
 from mycelium import (
     admission,
     auth,
     doc_runs,
+    docgen,
     docs_store,
     drafts_store,
     product_settings,
@@ -37,38 +38,17 @@ def _anthropic_credentials(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _reset_doc_runs():
-    generation_loop = doc_runs._default_runner
+    generation_loop = docgen.run_docgen
     yield
     doc_runs.runs.wait_all()
-    doc_runs._default_runner = generation_loop
+    docgen.run_docgen = generation_loop
     doc_runs._waiting.clear()
-    doc_runs._in_memory_conns.clear()
 
 
 def _conn(tmp_path) -> sqlite3.Connection:
     conn = docs_store.connect(tmp_path / "mycelium-drafts.db")
     docs_store.migrate(conn)
     return conn
-
-
-def _document(**overrides) -> dict:
-    payload = {
-        "outcome": "document_written",
-        "slug": "how-to-x",
-        "title": "How to X",
-        "body": "# How to X\n\nDo the thing.\n",
-        # Never empty by default: the executor refuses to record a document
-        # that rests on nothing, so a canned one has to carry provenance.
-        "statement_ids": ["stm_1"],
-        "review": {
-            "exposure": {"status": "pass", "findings": []},
-            "conformance": {"status": "pass", "findings": []},
-            "attempts": 1,
-            "passed": True,
-        },
-    }
-    payload.update(overrides)
-    return payload
 
 
 def _start(conn, tmp_path, runner=None, **overrides) -> str:
@@ -81,7 +61,7 @@ def _start(conn, tmp_path, runner=None, **overrides) -> str:
     }
     kwargs.update(overrides)
     if runner is not None:
-        doc_runs._default_runner = runner
+        docgen.run_docgen = runner
     return doc_runs.start_run(**kwargs)
 
 
@@ -94,7 +74,7 @@ def test_row_is_running_before_the_runner_returns(tmp_path):
 
     def runner(prompt, *, guideline_set, document_type, **_):
         release.wait()
-        return SimpleNamespace(model_dump=lambda: _document())
+        return written_document()
 
     run_id = _start(conn, tmp_path, runner)
     assert docs_store.status_for(docs_store.get_run(conn, run_id)) == "running"
@@ -122,7 +102,7 @@ def test_runner_resolution_lands_on_the_run_and_the_document(tmp_path):
     def runner(prompt, *, guideline_set, document_type, **_):
         seen["guideline_set"] = guideline_set
         seen["document_type"] = document_type
-        return _document(
+        return written_document(
             guideline_set="kb-authoring",
             document_type="how-to",
             statement_ids=["stm_1", "stm_2"],
@@ -153,7 +133,9 @@ def test_runner_resolution_lands_on_the_run_and_the_document(tmp_path):
 def test_a_creation_run_never_writes_into_an_existing_document(tmp_path):
     conn = _conn(tmp_path)
     first_run_id = _start(
-        conn, tmp_path, lambda prompt, *, guideline_set, document_type, **_: _document()
+        conn,
+        tmp_path,
+        lambda prompt, *, guideline_set, document_type, **_: written_document(),
     )
     doc_runs.runs.wait_all()
     document_id = docs_store.get_run(conn, first_run_id)["document_id"]
@@ -161,7 +143,7 @@ def test_a_creation_run_never_writes_into_an_existing_document(tmp_path):
     second_run_id = _start(
         conn,
         tmp_path,
-        lambda prompt, *, guideline_set, document_type, **_: _document(
+        lambda prompt, *, guideline_set, document_type, **_: written_document(
             title="How to X safely",
             slug="how-to-x-safely",
             body="# How to X\n\nRevised.\n",
@@ -193,10 +175,10 @@ def test_an_anchored_request_creates_once_then_revises_the_same_document(
     def runner(prompt, *, revision_target=None, **kwargs):
         seen.append(revision_target)
         if revision_target is None:
-            return _document()
-        return _document(title="Doing X, retitled", slug="doing-x-retitled")
+            return written_document()
+        return written_document(title="Doing X, retitled", slug="doing-x-retitled")
 
-    monkeypatch.setattr(doc_runs, "_default_runner", runner)
+    monkeypatch.setattr(docgen, "run_docgen", runner)
     first = _anchored(conn, tmp_path, None)
     doc_runs.runs.wait_all()
     document_id = docs_store.get_run(conn, first)["document_id"]
@@ -233,7 +215,7 @@ def test_a_run_in_flight_writes_under_the_anchor_its_entity_has_now(
 
     def runner(prompt, *, guideline_set, document_type, **_):
         release.wait()
-        return _document()
+        return written_document()
 
     run_id = _anchored(conn, tmp_path, runner)
     with conn:
@@ -251,7 +233,7 @@ def test_an_anchored_document_keeps_the_identity_the_request_named(tmp_path):
     run_id = _anchored(
         conn,
         tmp_path,
-        lambda prompt, *, guideline_set, document_type, **_: _document(
+        lambda prompt, *, guideline_set, document_type, **_: written_document(
             guideline_set="other-set", document_type="reference"
         ),
     )
@@ -271,7 +253,9 @@ def test_an_anchor_without_its_full_identity_is_refused(tmp_path, overrides):
     conn = _conn(tmp_path)
 
     with pytest.raises(ValueError, match="An anchor entity needs guideline_set"):
-        _anchored(conn, tmp_path, lambda *args, **kwargs: _document(), **overrides)
+        _anchored(
+            conn, tmp_path, lambda *args, **kwargs: written_document(), **overrides
+        )
 
     assert docs_store.list_runs(conn) == []
 
@@ -290,7 +274,9 @@ def test_review_record_round_trips_onto_the_stored_document(tmp_path):
     run_id = _start(
         conn,
         tmp_path,
-        lambda prompt, *, guideline_set, document_type, **_: _document(review=review),
+        lambda prompt, *, guideline_set, document_type, **_: written_document(
+            review=review
+        ),
     )
     doc_runs.runs.wait_all()
 
@@ -309,7 +295,7 @@ def test_requested_set_and_type_reach_the_runner_and_the_row(tmp_path):
     def runner(prompt, *, guideline_set, document_type, **_):
         seen["guideline_set"] = guideline_set
         seen["document_type"] = document_type
-        return _document()
+        return written_document()
 
     run_id = _start(
         conn,
@@ -335,10 +321,9 @@ def test_nothing_written_reason_in_error_column(tmp_path):
     run_id = _start(
         conn,
         tmp_path,
-        lambda prompt, *, guideline_set, document_type, **_: {
-            "outcome": "nothing_written",
-            "reason": "substrate has nothing on this",
-        },
+        lambda prompt, *, guideline_set, document_type, **_: docgen.NothingWritten(
+            reason="substrate has nothing on this"
+        ),
     )
     doc_runs.runs.wait_all()
 
@@ -360,24 +345,28 @@ def test_a_review_rejected_document_never_enters_the_registry(tmp_path):
     run_id = _start(
         conn,
         tmp_path,
-        lambda prompt, *, guideline_set, document_type, **_: {
-            "outcome": "nothing_written",
-            "reason": reason,
-            "review": {
-                "exposure": {
-                    "status": "fail",
-                    "findings": [
-                        {
-                            "where": "credentials section",
-                            "problem": "reveals an internal token",
-                        }
-                    ],
-                },
-                "conformance": {"status": "pass", "findings": []},
-                "attempts": 2,
-                "passed": False,
-            },
-        },
+        lambda prompt, *, guideline_set, document_type, **_: (
+            docgen.NothingWritten.model_validate(
+                {
+                    "outcome": "nothing_written",
+                    "reason": reason,
+                    "review": {
+                        "exposure": {
+                            "status": "fail",
+                            "findings": [
+                                {
+                                    "where": "credentials section",
+                                    "problem": "reveals an internal token",
+                                }
+                            ],
+                        },
+                        "conformance": {"status": "pass", "findings": []},
+                        "attempts": 2,
+                        "passed": False,
+                    },
+                }
+            )
+        ),
     )
     doc_runs.runs.wait_all()
 
@@ -400,7 +389,7 @@ def test_two_runs_that_only_share_a_title_keep_their_own_pages(tmp_path):
     first_run_id = _start(
         conn,
         tmp_path,
-        lambda prompt, *, guideline_set, document_type, **_: _document(
+        lambda prompt, *, guideline_set, document_type, **_: written_document(
             slug="overview",
             title="Overview",
             body="The tutorial's overview",
@@ -412,7 +401,7 @@ def test_two_runs_that_only_share_a_title_keep_their_own_pages(tmp_path):
     second_run_id = _start(
         conn,
         tmp_path,
-        lambda prompt, *, guideline_set, document_type, **_: _document(
+        lambda prompt, *, guideline_set, document_type, **_: written_document(
             slug="overview",
             title="Overview",
             body="The reference's overview",
@@ -446,7 +435,7 @@ def test_two_runs_that_collide_on_one_page_do_not_lose_a_body(tmp_path):
     first_run_id = _start(
         conn,
         tmp_path,
-        lambda prompt, *, guideline_set, document_type, **_: _document(
+        lambda prompt, *, guideline_set, document_type, **_: written_document(
             slug="getting-started",
             title="Getting Started",
             body=first_body,
@@ -458,7 +447,7 @@ def test_two_runs_that_collide_on_one_page_do_not_lose_a_body(tmp_path):
     second_run_id = _start(
         conn,
         tmp_path,
-        lambda prompt, *, guideline_set, document_type, **_: _document(
+        lambda prompt, *, guideline_set, document_type, **_: written_document(
             slug="getting-started",
             title="Getting Started",
             body="# Getting started with billing\n",
@@ -491,7 +480,7 @@ def test_a_run_whose_page_was_rewritten_says_so(tmp_path):
     first_run_id = _start(
         conn,
         tmp_path,
-        lambda prompt, *, guideline_set, document_type, **_: _document(
+        lambda prompt, *, guideline_set, document_type, **_: written_document(
             body="First body", **common
         ),
     )
@@ -542,10 +531,9 @@ def test_a_run_that_wrote_nothing_is_not_superseded(tmp_path):
     run_id = _start(
         conn,
         tmp_path,
-        lambda prompt, *, guideline_set, document_type, **_: {
-            "outcome": "nothing_written",
-            "reason": "the substrate had nothing to say",
-        },
+        lambda prompt, *, guideline_set, document_type, **_: docgen.NothingWritten(
+            reason="the substrate had nothing to say"
+        ),
     )
     doc_runs.runs.wait_all()
 
@@ -578,7 +566,9 @@ def test_unwritable_document_fails_the_run_rather_than_claiming_one(tmp_path):
     run_id = _start(
         conn,
         tmp_path,
-        lambda prompt, *, guideline_set, document_type, **_: _document(slug="   "),
+        lambda prompt, *, guideline_set, document_type, **_: written_document(
+            slug="   "
+        ),
     )
     doc_runs.runs.wait_all()
 
@@ -597,7 +587,7 @@ def test_a_document_with_no_statement_ids_is_not_recorded(tmp_path):
     run_id = _start(
         conn,
         tmp_path,
-        lambda prompt, *, guideline_set, document_type, **_: _document(
+        lambda prompt, *, guideline_set, document_type, **_: written_document(
             statement_ids=[]
         ),
     )
@@ -608,24 +598,6 @@ def test_a_document_with_no_statement_ids_is_not_recorded(tmp_path):
     assert "rests on nothing is not recorded" in row["error"]
     assert row["document_id"] is None
     assert docs_store.list_documents(conn) == []
-
-
-def test_unknown_runner_outcome_fails_rather_than_reading_as_a_refusal(tmp_path):
-    conn = _conn(tmp_path)
-
-    run_id = _start(
-        conn,
-        tmp_path,
-        lambda prompt, *, guideline_set, document_type, **_: {
-            "outcome": "failed",
-            "error": "the runner's own word for it",
-        },
-    )
-    doc_runs.runs.wait_all()
-
-    row = docs_store.get_run(conn, run_id)
-    assert row["outcome"] == "failed"
-    assert "unknown outcome: 'failed'" in row["error"]
 
 
 def test_a_thread_that_never_starts_finishes_the_row(tmp_path, monkeypatch):
@@ -643,14 +615,13 @@ def test_a_thread_that_never_starts_finishes_the_row(tmp_path, monkeypatch):
         _start(
             conn,
             tmp_path,
-            lambda prompt, *, guideline_set, document_type, **_: _document(),
+            lambda prompt, *, guideline_set, document_type, **_: written_document(),
         )
 
     (row,) = docs_store.list_runs(conn)
     assert docs_store.status_for(row) == "failed"
     assert "failed to start: RuntimeError" in row["error"]
     assert row["id"] not in doc_runs.runs
-    assert doc_runs._in_memory_conns == {}
 
 
 def test_in_memory_runs_reuse_the_handed_connection(tmp_path):
@@ -664,7 +635,7 @@ def test_in_memory_runs_reuse_the_handed_connection(tmp_path):
     def runner(prompt, *, guideline_set, document_type, **_):
         started.set()
         release.wait()
-        return _document()
+        return written_document()
 
     try:
         run_id = _start(conn, tmp_path, runner)
@@ -679,8 +650,6 @@ def test_in_memory_runs_reuse_the_handed_connection(tmp_path):
         row = docs_store.get_run(conn, run_id)
         assert row["outcome"] == "document_written"
         assert docs_store.get_document(conn, row["document_id"])["slug"] == "how-to-x"
-        # Nothing accumulates in either registry once the run is over.
-        assert doc_runs._in_memory_conns == {}
         assert run_id not in doc_runs.runs
     finally:
         release.set()
@@ -688,13 +657,9 @@ def test_in_memory_runs_reuse_the_handed_connection(tmp_path):
         conn.close()
 
 
-def test_the_default_runner_is_the_generation_loop(tmp_path, monkeypatch):
-    """A run drives `docgen.run_docgen` with what the request named. Stubbed
-    at the package boundary — `_default_runner` imports it on the worker
-    thread, so a monkeypatch there is what the run actually calls, and no
-    model is reached."""
-    from mycelium import docgen
-
+def test_generation_receives_the_requested_profile_and_instructions(
+    tmp_path, monkeypatch
+):
     conn = _conn(tmp_path)
     seen = {}
 
@@ -722,7 +687,9 @@ def test_the_default_runner_is_the_generation_loop(tmp_path, monkeypatch):
         seen.update(
             prompt=prompt, guideline_set=guideline_set, document_type=document_type
         )
-        return _document(guideline_set=guideline_set, document_type=document_type)
+        return written_document(
+            guideline_set=guideline_set, document_type=document_type
+        )
 
     monkeypatch.setattr(docgen, "run_docgen", fake_run_docgen)
 
@@ -742,7 +709,6 @@ def test_the_default_runner_is_the_generation_loop(tmp_path, monkeypatch):
 def test_the_generation_loop_reports_progress_and_its_summary_onto_the_run(
     tmp_path, monkeypatch
 ):
-    from mycelium import docgen
 
     conn = _conn(tmp_path)
     during = {}
@@ -750,7 +716,7 @@ def test_the_generation_loop_reports_progress_and_its_summary_onto_the_run(
     def fake_run_docgen(prompt, *, run_id=None, on_progress=None, **_kwargs):
         on_progress({"activity": "Model turn 1", "turns": 0})
         during.update(docs_store.serialize_run(docs_store.get_run(conn, run_id)))
-        return _document(trace={"summary": {"activity": None, "turns": 3}})
+        return written_document(trace={"summary": {"activity": None, "turns": 3}})
 
     monkeypatch.setattr(docgen, "run_docgen", fake_run_docgen)
 
@@ -799,7 +765,7 @@ def test_runs_over_the_bound_wait_and_start_in_admission_order(tmp_path):
     def runner(prompt, *, guideline_set, document_type, **_):
         started.append(prompt)
         release.wait()
-        return {"outcome": "nothing_written", "reason": "done"}
+        return docgen.NothingWritten(reason="done")
 
     running = _start(conn, tmp_path, runner, prompt="first")
     waiting = [_start(conn, tmp_path, runner, prompt=p) for p in ("second", "third")]
@@ -829,9 +795,9 @@ def test_a_restart_readmits_unfinished_runs_in_their_order(tmp_path):
     def runner(prompt, *, guideline_set, document_type, **_):
         started.append(prompt)
         release.wait()
-        return {"outcome": "nothing_written", "reason": "done"}
+        return docgen.NothingWritten(reason="done")
 
-    doc_runs._default_runner = runner
+    docgen.run_docgen = runner
     prompts = ["document login", "document invoices", "document exports"]
     run_ids = [
         docs_store.create_run(conn, prompt=prompt, created_by=None, provider="claude")
@@ -864,9 +830,9 @@ def test_a_restart_finishes_a_run_whose_document_was_written(tmp_path):
     def runner(prompt, *, guideline_set, document_type, **_):
         nonlocal called
         called = True
-        return {"outcome": "nothing_written", "reason": "done"}
+        return docgen.NothingWritten(reason="done")
 
-    doc_runs._default_runner = runner
+    docgen.run_docgen = runner
     run_id = docs_store.create_run(
         conn, prompt="document invoice exports", created_by=None, provider="claude"
     )
@@ -926,10 +892,7 @@ def test_a_run_that_cannot_be_admitted_again_fails_with_why(tmp_path):
 def test_a_run_interrupted_by_more_restarts_than_its_limit_fails(tmp_path):
     conn = _conn(tmp_path)
     set_product(product_settings.DocgenSettings(restart_retries=1))
-    doc_runs._default_runner = lambda *_a, **_k: {
-        "outcome": "nothing_written",
-        "reason": "x",
-    }
+    docgen.run_docgen = lambda *_a, **_k: docgen.NothingWritten(reason="x")
     run_id = docs_store.create_run(
         conn, prompt="document invoices", created_by=None, provider="claude"
     )
@@ -960,7 +923,7 @@ def test_bound_is_db_derived(tmp_path, monkeypatch):
     run_id = _start(
         conn,
         tmp_path,
-        lambda prompt, *, guideline_set, document_type, **_: _document(),
+        lambda prompt, *, guideline_set, document_type, **_: written_document(),
     )
 
     assert docs_store.status_for(docs_store.get_run(conn, run_id)) == "queued"
@@ -976,7 +939,7 @@ def test_concurrent_starts_race_one_runs_one_waits(tmp_path, monkeypatch):
 
     def runner(prompt, *, guideline_set, document_type, **_):
         release.wait()
-        return {"outcome": "nothing_written", "reason": "done"}
+        return docgen.NothingWritten(reason="done")
 
     def start():
         barrier.wait()
@@ -1002,20 +965,18 @@ def test_run_holds_a_shared_model_loop_slot(tmp_path, monkeypatch):
     set_product(product_settings.ConcurrencySettings(model_loops=1))
     admission._model_loop_budget.cache_clear()
 
-    db_path = tmp_path / "mycelium-drafts.db"
     conn = _conn(tmp_path)
-    run_id = docs_store.create_run(conn, prompt="p", created_by=None)
-    docs_store.mark_started(conn, run_id)
     observed = {}
 
     def runner(prompt, *, guideline_set, document_type, **_):
         observed["another_slot_available"] = admission._model_loop_budget().acquire(
             blocking=False
         )
-        return {"outcome": "nothing_written", "reason": "test"}
+        return docgen.NothingWritten(reason="test")
 
     try:
-        doc_runs._execute_run(run_id, "p", None, None, str(db_path), runner)
+        run_id = _start(conn, tmp_path, runner)
+        doc_runs.runs.wait_all()
     finally:
         admission._model_loop_budget.cache_clear()
 
@@ -1059,9 +1020,9 @@ def test_request_documentation_returns_a_running_row(_stores):
 
     def runner(prompt, *, guideline_set, document_type, **_):
         release.wait()
-        return _document()
+        return written_document()
 
-    doc_runs._default_runner = runner
+    docgen.run_docgen = runner
 
     # Held open, so "returns immediately with a running row" is what is
     # asserted rather than a race the worker usually loses.
@@ -1081,8 +1042,8 @@ def test_named_set_and_type_must_exist(_stores):
     _, prompts_conn = _stores
     _save_set(prompts_conn, "kb-authoring", ["guidance", "how-to", "reference"])
     _save_set(prompts_conn, "internal-doc", ["guidance", "how-to"])
-    doc_runs._default_runner = lambda prompt, *, guideline_set, document_type, **_: (
-        _document()
+    docgen.run_docgen = lambda prompt, *, guideline_set, document_type, **_: (
+        written_document()
     )
 
     with pytest.raises(ValueError) as unknown_set:
@@ -1108,8 +1069,8 @@ def test_named_set_and_type_must_exist(_stores):
 def test_a_document_type_without_a_set_is_left_to_the_run(_stores):
     """Nothing to check it against until a set is chosen, and refusing on a
     guess would be worse than letting the run resolve both."""
-    doc_runs._default_runner = lambda prompt, *, guideline_set, document_type, **_: (
-        _document()
+    docgen.run_docgen = lambda prompt, *, guideline_set, document_type, **_: (
+        written_document()
     )
 
     row = server.request_documentation("p", document_type="anything-at-all")
@@ -1174,10 +1135,9 @@ def test_request_documentation_is_registered_outside_the_model_loop_set():
 
 
 def test_a_drafter_is_refused_and_a_writer_is_not(_stores):
-    doc_runs._default_runner = lambda prompt, *, guideline_set, document_type, **_: {
-        "outcome": "nothing_written",
-        "reason": "done",
-    }
+    docgen.run_docgen = lambda prompt, *, guideline_set, document_type, **_: (
+        docgen.NothingWritten(reason="done")
+    )
 
     token = auth.current_principal.set(
         auth.Principal(id="d", name="Drafter", role="drafter", type="human")
@@ -1209,12 +1169,11 @@ def test_a_refused_draft_reaches_the_run_row_but_not_the_registry(tmp_path):
     run_id = _start(
         conn,
         tmp_path,
-        lambda prompt, *, guideline_set, document_type, **_: {
-            "outcome": "nothing_written",
-            "reason": "the document failed review: exposure: Steps - names Auth0",
-            "title": "Configuring single sign-on",
-            "body": "# Configuring single sign-on\n\nProvision an Auth0 organization.\n",
-        },
+        lambda prompt, *, guideline_set, document_type, **_: docgen.NothingWritten(
+            reason="the document failed review: exposure: Steps - names Auth0",
+            title="Configuring single sign-on",
+            body="# Configuring single sign-on\n\nProvision an Auth0 organization.\n",
+        ),
     )
     doc_runs.runs.wait_all()
 
@@ -1239,8 +1198,8 @@ def test_an_anchor_must_name_an_entity_and_becomes_the_request_identity(_stores)
     try:
         entity = store.create_entity(substrate, "Single sign-on")
         substrate.commit()
-        doc_runs._default_runner = lambda prompt, *, guideline_set, document_type, **_: (
-            _document()
+        docgen.run_docgen = lambda prompt, *, guideline_set, document_type, **_: (
+            written_document()
         )
         identity = {"guideline_set": "kb-authoring", "document_type": "how-to"}
 
@@ -1273,8 +1232,8 @@ def test_merging_an_anchor_entity_moves_its_document_to_the_target(_stores):
         source = store.create_entity(substrate, "SSO")
         target = store.create_entity(substrate, "Single sign-on")
         substrate.commit()
-        doc_runs._default_runner = lambda prompt, *, guideline_set, document_type, **_: (
-            _document()
+        docgen.run_docgen = lambda prompt, *, guideline_set, document_type, **_: (
+            written_document()
         )
         run = server.request_documentation(
             "p",
@@ -1302,22 +1261,24 @@ def test_a_refused_run_is_retried_with_its_notes_kept_out_of_the_request(_stores
 
     def runner(prompt, *, guideline_set, document_type, **_):
         seen.append({"prompt": prompt})
-        return {
-            "outcome": "nothing_written",
-            "reason": "the document failed review: conformance: Options - no table",
-            "trace": {"summary": {"turns": 3}},
-            "review": {
-                "exposure": {"status": "pass", "findings": []},
-                "conformance": {
-                    "status": "fail",
-                    "findings": [{"where": "Options", "problem": "no table"}],
+        return docgen.NothingWritten.model_validate(
+            {
+                "outcome": "nothing_written",
+                "reason": "the document failed review: conformance: Options - no table",
+                "trace": {"summary": {"turns": 3}},
+                "review": {
+                    "exposure": {"status": "pass", "findings": []},
+                    "conformance": {
+                        "status": "fail",
+                        "findings": [{"where": "Options", "problem": "no table"}],
+                    },
+                    "attempts": 2,
+                    "passed": False,
                 },
-                "attempts": 2,
-                "passed": False,
-            },
-        }
+            }
+        )
 
-    doc_runs._default_runner = runner
+    docgen.run_docgen = runner
     finding = {"check": "conformance", "where": "Options", "problem": "no table"}
     token = auth.current_principal.set(
         auth.Principal(id="w", name="Writer", role="writer", type="human")
@@ -1341,8 +1302,8 @@ def test_a_refused_run_is_retried_with_its_notes_kept_out_of_the_request(_stores
 
 
 def test_only_a_run_that_wrote_nothing_is_retried(_stores):
-    doc_runs._default_runner = lambda prompt, *, guideline_set, document_type, **_: (
-        _document()
+    docgen.run_docgen = lambda prompt, *, guideline_set, document_type, **_: (
+        written_document()
     )
     token = auth.current_principal.set(
         auth.Principal(id="w", name="Writer", role="writer", type="human")

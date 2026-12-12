@@ -1,7 +1,7 @@
 """Reads only a documentation run has: a flow drawn from one statement, and
 what the opening brief says about a concept beyond its statements.
 
-`DocumentationSubstrate` adds them to the discovered read primitives, so they
+`DocumentationSubstrate` adds them to the shared domain reads, so they
 are dispatched, recorded and scoped as every other read is. They read this
 thread's substrate connection through unqualified table names, which is what
 makes the audience boundary hold: `audience_scope.ScopedSubstrate` wraps each
@@ -18,7 +18,6 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
 
 from .. import docs_store, drafts_store, store
-from ..agentloop import substrate_has
 from ..ask.substrate import SubstrateError, SubstrateReader, ToolSpec
 from . import flows, render
 from .tools import PREVIEW_TOOL
@@ -451,7 +450,7 @@ class DocumentationSubstrate:
         return [*self._inner.tool_specs(), _PREVIEW_SPEC]
 
     def has(self, name: str) -> bool:
-        return name in self._OWN or substrate_has(self._inner, name)
+        return name in self._OWN or self._inner.has(name)
 
     def call(self, name: str, arguments: dict[str, Any]) -> Any:
         if name not in self._OWN:

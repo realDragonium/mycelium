@@ -5,8 +5,8 @@ is made of — the loop, its prompts, its tools, its doctrine — `doc_runs` hol
 its rows land.
 
 The loop resolves which guideline set and document type the request wants,
-gathers from the substrate through the read primitives `ask/substrate.py`
-discovers, and terminates on a document plus the statement ids it rests on.
+gathers evidence through the shared domain reads, and returns a document
+with the statement ids it rests on.
 It has no write tool, so nothing it produces can enter the draft pipeline or
 become substrate truth.
 """

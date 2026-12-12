@@ -283,6 +283,9 @@ def test_combined_retrieval_reduces_model_round_trips_for_the_same_evidence():
         def __init__(self):
             self.reads = Reads()
 
+        def has(self, name: str) -> bool:
+            return any(spec.name == name for spec in self.tool_specs())
+
         def tool_specs(self):
             return [
                 ToolSpec(name, name, {"type": "object"})

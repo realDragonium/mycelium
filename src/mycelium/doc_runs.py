@@ -2,8 +2,7 @@
 
 A generation run is one long agent loop rather than a drainable queue, so each
 run gets one daemon thread; the concurrency bound is counted from the database
-and therefore survives a restart; and `finally: finish_run` means no runner
-crash can leave a row unfinished once the worker starts.
+and therefore survives a restart. External agents record results directly.
 
 A run admitted while the bound is full waits, unstarted, in `_waiting` and
 starts in admission order as running ones finish. The wait lives in this
@@ -29,12 +28,13 @@ import logging
 import sqlite3
 import threading
 from collections.abc import Callable, Sequence
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Literal
 
 from . import (
     admission,
     ai,
     ai_prompts,
+    docgen,
     docs_store,
     model_settings,
     product_settings,
@@ -48,6 +48,7 @@ from .docgen.schema import (
     STORED_FLOWS,
     CurrentDocument,
     DocgenResult,
+    DocumentWritten,
     ExistingDocument,
     RefusedDraft,
     ReviewCheck,
@@ -69,7 +70,6 @@ QUARANTINE_RESTART_ERROR = (
 _spawn_lock = threading.Lock()
 runs = workers.Runs("docgen")
 _waiting: dict[str, Callable[[sqlite3.Connection], None]] = {}
-_in_memory_conns: dict[str, sqlite3.Connection] = {}
 
 
 def start_run(
@@ -328,36 +328,6 @@ def _agent_pair(
     return pairs[0]
 
 
-def record_result(
-    run_id: str,
-    result: DocgenResult,
-    *,
-    prompt: str,
-    guideline_set: str,
-    document_type: str,
-    revision_target: RevisionTarget | None,
-    anchor_entity_id: str | None,
-) -> None:
-    """Record an outside agent's finished run exactly as a worker records an
-    internal run's result."""
-    from . import drafts_store
-
-    conn = drafts_store.connection()
-    db_path = _db_path(conn)
-    if not db_path:
-        _in_memory_conns[run_id] = conn
-    _execute_run(
-        run_id,
-        prompt,
-        guideline_set,
-        document_type,
-        db_path,
-        lambda *_args, **_kwargs: result,
-        revision_target=revision_target,
-        anchor_entity_id=anchor_entity_id,
-    )
-
-
 def _db_path(conn: sqlite3.Connection) -> str:
     rows = conn.execute("PRAGMA database_list").fetchall()
     main = next((row for row in rows if row["name"] == "main"), None)
@@ -404,38 +374,69 @@ def _launch(
     docs_store.mark_started(conn, run_id)
     db_path = _db_path(conn)
 
-    # Tests and occasional embedded use can run against :memory:. In
-    # that case there is no file path for the worker to reopen, so
-    # reuse the already thread-safe connection handed to start_run.
-    if not db_path:
-        _in_memory_conns[run_id] = conn
-
+    @request_timing.tracked("background documentation run")
     def run() -> None:
         ai.usage.attribute(run_id=run_id)
-        _execute_run(
-            run_id,
-            prompt,
-            guideline_set,
-            document_type,
-            db_path,
-            _default_runner,
-            config,
-            target,
-            profiles,
-            instructions,
-            review_instructions,
-            anchor_entity_id,
-            writer_anchor,
-            review_notes,
-            refused_draft,
-        )
+        # An in-memory database can only be reached on its original connection.
+        worker = None
+        try:
+            try:
+                worker = docs_store.connect(db_path) if db_path else conn
+
+                def progress(update: RunSummary) -> None:
+                    assert worker is not None
+                    docs_store.record_progress(worker, run_id, update)
+
+                with admission.model_loop_slot():
+                    result = docgen.run_docgen(
+                        prompt,
+                        guideline_set=guideline_set,
+                        document_type=document_type,
+                        config=config,
+                        revision_target=target,
+                        profiles=profiles,
+                        instructions=instructions,
+                        review_instructions=review_instructions,
+                        anchor_entity_id=writer_anchor,
+                        run_id=run_id,
+                        on_progress=progress,
+                        review_notes=review_notes,
+                        refused_draft=refused_draft,
+                    )
+            except Exception as exc:
+                logger.exception("documentation run failed: %s", run_id)
+                if worker is None:
+                    # Retry a failed connection once to release the run's slot.
+                    worker = docs_store.connect(db_path)
+                docs_store.finish_run(
+                    worker,
+                    run_id,
+                    outcome="failed",
+                    error=f"{type(exc).__name__}: {exc}",
+                )
+            else:
+                record_result(
+                    worker,
+                    run_id,
+                    result,
+                    guideline_set=guideline_set,
+                    document_type=document_type,
+                    revision_target=target,
+                    anchor_entity_id=anchor_entity_id,
+                    profiles=profiles,
+                )
+            _start_waiting(worker)
+        except Exception:
+            logger.exception("could not finalize documentation run %s", run_id)
+        finally:
+            if worker is not None and db_path:
+                worker.close()
 
     runs.spawn(run_id, run)
 
 
 def _fail_start(conn: sqlite3.Connection, run_id: str, exc: Exception) -> None:
     """A run that never got its worker must not stay unfinished."""
-    _in_memory_conns.pop(run_id, None)
     try:
         docs_store.finish_run(
             conn,
@@ -565,11 +566,10 @@ def _record_profile(
     conn.commit()
 
 
-def _review_notes(review: object) -> list[ReviewNote]:
+def _review_notes(record: ReviewRecord | None) -> list[ReviewNote]:
     """The failed checks' findings of a review the runner reported."""
-    if review is None:
+    if record is None:
         return []
-    record = ReviewRecord.model_validate(review)
     checks: list[tuple[Literal["exposure", "conformance"], ReviewCheck]] = [
         ("exposure", record.exposure),
         ("conformance", record.conformance),
@@ -582,244 +582,82 @@ def _review_notes(review: object) -> list[ReviewNote]:
     ]
 
 
-def _default_runner(
-    prompt: str,
-    *,
-    guideline_set: str | None = None,
-    document_type: str | None = None,
-    config: DocgenConfig | None = None,
-    revision_target: RevisionTarget | None = None,
-    profiles: CatalogueSnapshot | None = None,
-    instructions: ai_prompts.Snapshot | None = None,
-    review_instructions: ai_prompts.Snapshot | None = None,
-    anchor_entity_id: str | None = None,
-    run_id: str | None = None,
-    on_progress: Callable[[RunSummary], None] | None = None,
-    review_notes: Sequence[ReviewNote] = (),
-    refused_draft: RefusedDraft | None = None,
-) -> Any:
-    """The real generation loop.
-
-    Imported inside the call, on the worker thread: the loop pulls the
-    provider client, and requesting a documentation run must not be what makes
-    an instance that never generates pay for it. Anything the loop cannot
-    survive comes back as an exception here and lands on the row's `error`,
-    which is where a caller polling the run will read it."""
-    from .docgen import run_docgen
-
-    return run_docgen(
-        prompt,
-        guideline_set=guideline_set,
-        document_type=document_type,
-        config=config,
-        revision_target=revision_target,
-        profiles=profiles,
-        instructions=instructions,
-        review_instructions=review_instructions,
-        anchor_entity_id=anchor_entity_id,
-        run_id=run_id,
-        on_progress=on_progress,
-        review_notes=review_notes,
-        refused_draft=refused_draft,
-    )
-
-
-@request_timing.tracked("background documentation run")
-def _execute_run(
+def record_result(
+    conn: sqlite3.Connection,
     run_id: str,
-    prompt: str,
+    result: DocgenResult,
+    *,
     guideline_set: str | None,
     document_type: str | None,
-    db_path: str,
-    runner: Callable[..., Any],
-    config: DocgenConfig | None = None,
-    revision_target: RevisionTarget | None = None,
+    revision_target: RevisionTarget | None,
+    anchor_entity_id: str | None,
     profiles: CatalogueSnapshot | None = None,
-    instructions: ai_prompts.Snapshot | None = None,
-    review_instructions: ai_prompts.Snapshot | None = None,
-    anchor_entity_id: str | None = None,
-    writer_anchor: str | None = None,
-    review_notes: Sequence[ReviewNote] = (),
-    refused_draft: RefusedDraft | None = None,
-) -> None:
-    own_conn = None
-    conn = _in_memory_conns.pop(run_id, None)
-
-    outcome = "failed"
+) -> Literal["document_written", "nothing_written", "failed"]:
+    """Record the writer's result and report the outcome that actually landed."""
+    target = revision_target.document if revision_target else None
     document_id = None
     error = None
-    draft_title = None
-    draft_body = None
-    draft_concept_links: list[dict[str, object]] | None = None
-    draft_flows: list[dict[str, object]] | None = None
-    matched_document_id = None
-    summary = None
-
+    outcome: Literal["document_written", "nothing_written", "failed"]
+    summary = result.trace.get("summary")
+    if not isinstance(summary, dict):
+        summary = None
     try:
-        # Inside the try: a failed connect must still reach the finally-side
-        # finalization attempt, never strand the row as 'running'.
-        if conn is None:
-            own_conn = docs_store.connect(db_path)
-            conn = own_conn
-
-        def progress(update: RunSummary) -> None:
-            assert conn is not None
-            docs_store.record_progress(conn, run_id, update)
-
-        # A generation run is a model loop like `ask` and `ingest`, so it draws
-        # on the same budget rather than a private one — otherwise the two caps
-        # add up and the box holds more model contexts than either intended.
-        # The wait happens on this daemon thread, which costs nothing shared,
-        # and the saved documentation run limit already bounds how many can be
-        # queued behind it. The row stays 'running' while waiting, which is honest:
-        # the run has been accepted and nothing else needs to happen to it.
-        with admission.model_loop_slot():
-            if runner is _default_runner:
-                result = runner(
-                    prompt,
-                    guideline_set=guideline_set,
-                    document_type=document_type,
-                    config=config,
-                    revision_target=revision_target,
-                    profiles=profiles,
-                    instructions=instructions,
-                    review_instructions=review_instructions,
-                    anchor_entity_id=writer_anchor,
-                    run_id=run_id,
-                    on_progress=progress,
-                    review_notes=review_notes,
-                    refused_draft=refused_draft,
-                )
-            else:
-                result = runner(
-                    prompt, guideline_set=guideline_set, document_type=document_type
-                )
-        payload = result.model_dump() if hasattr(result, "model_dump") else dict(result)
-        trace = payload.get("trace")
-        summary = trace.get("summary") if isinstance(trace, dict) else None
-        # The request may have named neither, in which case the run chose. Put
-        # the choice on the row before the outcome is decided, so a run that
-        # settled on a set and then found nothing to say still shows what it
-        # was trying to write. COALESCE in the store means a runner that
-        # reports neither leaves whatever the request named standing. A
-        # revision or an anchored request named both as part of its identity.
-        fixed = revision_target is not None or anchor_entity_id is not None
-        selected_set = (
-            guideline_set if fixed else payload.get("guideline_set") or guideline_set
-        )
-        selected_type = (
-            document_type if fixed else payload.get("document_type") or document_type
-        )
+        # A revision or an anchored request already has a fixed identity.
+        if target is None and anchor_entity_id is None:
+            guideline_set = result.guideline_set or guideline_set
+            document_type = result.document_type or document_type
         docs_store.mark_started(
-            conn,
-            run_id,
-            guideline_set=guideline_set if fixed else payload.get("guideline_set"),
-            document_type=document_type if fixed else payload.get("document_type"),
+            conn, run_id, guideline_set=guideline_set, document_type=document_type
         )
-        reported = payload.get("outcome")
-        matched_document_id = (
-            revision_target.document.id if revision_target is not None else None
-        )
-        if profiles is not None and selected_set and selected_type:
-            _record_profile(conn, run_id, profiles, selected_set, selected_type)
-        if reported not in ("document_written", "nothing_written"):
-            # Not folded into `nothing_written`: a runner that returns junk, or
-            # reports its own failure, would otherwise be recorded as a clean
-            # refusal with no reason. Raising lands it on `error` as what it is.
-            raise ValueError(f"runner returned an unknown outcome: {reported!r}")
-        if reported == "document_written":
-            # The loop refuses an ungrounded document at its emit gate; this is
-            # the same rule at the place that actually records one, so "a
-            # stored document cites the statements it rests on" holds however
-            # the runner was wired. Raising rather than downgrading to
-            # `nothing_written`: a runner reporting a document with no
-            # provenance is broken, and that belongs on `error`.
-            if not payload.get("statement_ids"):
-                raise ValueError(
-                    "runner reported a document with no statement ids; a "
-                    "document that rests on nothing is not recorded"
-                )
-            draft_title = payload["title"]
-            draft_body = payload["body"]
-            # Written before `outcome` is set, so a rejected document (a
-            # refused collision, blank slug, or unwritable DB) finishes the run
-            # failed rather than claiming a document that is not there. A
-            # creation run never writes into an existing document.
+        if profiles is not None and guideline_set and document_type:
+            _record_profile(conn, run_id, profiles, guideline_set, document_type)
+
+        if isinstance(result, DocumentWritten):
+            if not result.statement_ids:
+                raise ValueError("a document that rests on nothing is not recorded")
             document_id = docs_store.upsert_document(
                 conn,
-                slug=revision_target.document.slug
-                if revision_target is not None
-                else payload["slug"],
-                title=payload["title"],
-                body=payload["body"],
-                guideline_set=selected_set,
-                document_type=selected_type,
-                statement_ids=payload.get("statement_ids"),
-                cited_statements=payload.get("cited_statements"),
-                concept_links=payload.get("concept_links") or (),
-                flows=payload.get("flows") or (),
-                # The loop and DocumentWritten enforce that review ran; a
-                # result without the record is stored with `{}`.
-                review=payload.get("review"),
+                slug=target.slug if target else result.slug,
+                title=result.title,
+                body=result.body,
+                guideline_set=guideline_set,
+                document_type=document_type,
+                statement_ids=result.statement_ids,
+                cited_statements=result.cited_statements,
+                concept_links=[link.model_dump() for link in result.concept_links],
+                flows=[flow.model_dump() for flow in result.flows],
+                review=result.review.model_dump(),
                 run_id=run_id,
-                updates=revision_target.document.id
-                if revision_target is not None
-                else None,
-                expected_revision=revision_target.revision
-                if revision_target is not None
-                else None,
-                replacing=revision_target.document.body_digest
-                if revision_target is not None
-                else None,
-                anchor_entity_id=anchor_entity_id if revision_target is None else None,
+                updates=target.id if target else None,
+                expected_revision=revision_target.revision if revision_target else None,
+                replacing=target.body_digest if target else None,
+                anchor_entity_id=anchor_entity_id if target is None else None,
             )
-            outcome = "document_written"
-            draft_title = None
-            draft_body = None
         else:
-            outcome = "nothing_written"
-            # Keeping the reason verbatim is how a rejected document's review
-            # findings reach the run row; a bare status would discard them.
-            error = payload.get("reason")
-            if summary is not None and (notes := _review_notes(payload.get("review"))):
+            error = result.reason
+            if summary is not None and (notes := _review_notes(result.review)):
                 summary = {**summary, "review_findings": notes}
-            # The findings quote a document, so the document is kept beside
-            # them. Present only when one was written and refused.
-            draft_title = payload.get("title")
-            draft_body = payload.get("body")
-            if payload.get("body"):
-                draft_concept_links = payload.get("concept_links") or []
-                draft_flows = payload.get("flows") or []
+        outcome = result.outcome
     except Exception as exc:
         logger.exception("documentation run failed: %s", run_id)
         outcome = "failed"
-        document_id = None
         error = f"{type(exc).__name__}: {exc}"
-    finally:
-        try:
-            if conn is None:
-                # The connect above failed; one fresh attempt so the row is
-                # not left 'running' holding a capacity slot. If this fails
-                # too, the startup restart sweep is the backstop.
-                conn = own_conn = docs_store.connect(db_path)
-            docs_store.finish_run(
-                conn,
-                run_id,
-                outcome=outcome,
-                document_id=document_id,
-                error=error,
-                draft_title=draft_title,
-                draft_body=draft_body,
-                draft_concept_links=draft_concept_links,
-                draft_flows=draft_flows,
-                matched_document_id=matched_document_id,
-                summary=summary,
-            )
-            # This run is still in `runs` here, so `runs.wait_all` never sees
-            # an empty set while queued runs are still to start.
-            _start_waiting(conn)
-        except Exception:  # noqa: BLE001
-            logger.exception("could not finalize documentation run %s", run_id)
-        finally:
-            if own_conn is not None:
-                own_conn.close()
+
+    # Preserve a refused or conflicting draft for inspection and retry.
+    keep = document_id is None and result.body is not None
+    docs_store.finish_run(
+        conn,
+        run_id,
+        outcome=outcome,
+        document_id=document_id,
+        error=error,
+        draft_title=result.title if document_id is None else None,
+        draft_body=result.body if keep else None,
+        draft_concept_links=[link.model_dump() for link in result.concept_links]
+        if keep
+        else None,
+        draft_flows=[flow.model_dump() for flow in result.flows] if keep else None,
+        matched_document_id=target.id if target else None,
+        summary=summary,
+    )
+    return outcome

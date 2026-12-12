@@ -8,7 +8,6 @@ Each test maps to an acceptance criterion in the spec.
 from __future__ import annotations
 
 import json
-import types
 
 import pytest
 
@@ -628,45 +627,8 @@ def test_substrate_read_failure_is_surfaced_not_fabricated():
 
 
 # --------------------------------------------------------------------------- #
-# Substrate seam: discovery + retry (criterion #8)
+# Substrate seam: domain reads + retry (criterion #8)
 # --------------------------------------------------------------------------- #
-
-
-def _reader(name):
-    def fn(**kwargs):
-        return {"ok": name}
-
-    fn.__name__ = name
-    fn._mycelium_required_role = "reader"
-    return fn
-
-
-def _writer(name):
-    def fn(**kwargs):
-        return {}
-
-    fn.__name__ = name
-    fn._mycelium_required_role = "writer"
-    return fn
-
-
-def test_discovery_auto_includes_new_read_primitive_excludes_writes():
-    """#8 — discovery is denylist-based: a new reader tool appears with no code
-    change; writers and the denylist are excluded."""
-    stub = types.SimpleNamespace(
-        TOOLS=[
-            _reader("search_widgets"),  # a hypothetical FUTURE read primitive
-            _reader("report_knowledge_gap"),  # denylisted (reader-role write)
-            _reader("ask"),  # denylisted (self)
-            _writer("upsert_widget"),  # a write — excluded by role
-        ]
-    )
-    sub = InProcessSubstrate(stub)
-    names = {s.name for s in sub.tool_specs()}
-    assert "search_widgets" in names  # auto-discovered, no edit needed
-    assert "report_knowledge_gap" not in names
-    assert "ask" not in names
-    assert "upsert_widget" not in names
 
 
 def test_ids_present_in_matches_statement_identity_not_a_shared_prefix():
@@ -711,7 +673,7 @@ def test_serialize_keeps_a_complete_id_before_a_trailing_newline():
     assert statement_id in serialize(result)
 
 
-def test_substrate_retries_once_then_raises():
+def test_substrate_retries_once_then_raises(monkeypatch):
     """The substrate seam retries a transient failure once, then surfaces it."""
     state = {"n": 0}
 
@@ -721,22 +683,17 @@ def test_substrate_retries_once_then_raises():
             raise RuntimeError("transient")
         return {"ok": True}
 
-    flaky.__name__ = "search_flaky"
-    flaky._mycelium_required_role = "reader"
-
     def always_fail(**kw):
         return (_ for _ in ()).throw(RuntimeError("down"))
 
-    always_fail.__name__ = "search_dead"
-    always_fail._mycelium_required_role = "reader"
+    sub = InProcessSubstrate()
+    monkeypatch.setitem(sub._funcs, "search_statements", flaky)
+    monkeypatch.setitem(sub._funcs, "get_entity", always_fail)
 
-    stub = types.SimpleNamespace(TOOLS=[flaky, always_fail])
-    sub = InProcessSubstrate(stub)
-
-    assert sub.call("search_flaky", {}) == {"ok": True}
+    assert sub.call("search_statements", {}) == {"ok": True}
     assert state["n"] == 2  # one retry, then success
     with pytest.raises(SubstrateError):
-        sub.call("search_dead", {})
+        sub.call("get_entity", {})
 
 
 def test_existing_read_primitives_and_writes_untouched():
@@ -748,7 +705,7 @@ def test_existing_read_primitives_and_writes_untouched():
     assert "ask" in names
     assert {"search_statements", "get_statements"} <= names
     # ask is reader-role and not offered back to the inner model
-    sub = InProcessSubstrate(server)
+    sub = InProcessSubstrate()
     inner = {s.name for s in sub.tool_specs()}
     assert "ask" not in inner
     assert "upsert_statement" not in inner
@@ -756,23 +713,8 @@ def test_existing_read_primitives_and_writes_untouched():
 
 
 def test_the_inner_loop_is_offered_exactly_the_domain_readers():
-    """Every reader tool describes the domain the substrate is about.
-
-    Asserted as an exact set, not as a disjointness: a new reader-role tool
-    lands in live discovery automatically, so an exact set is what forces
-    someone to decide which side it belongs on. A test that only checked the
-    known bookkeeping tools were absent would stay green while the next one
-    walked in.
-
-    The vocabulary readers are offered. Seeding leaves link types and statement
-    kinds populated on an empty substrate, but they describe how the domain is
-    written down rather than describing this instance, and the ingest
-    doctrine names them.
-    """
-    from mycelium import server
-    from mycelium.ask.substrate import InProcessSubstrate
-
-    discovered = {spec.name for spec in InProcessSubstrate(server).tool_specs()}
+    """Keep the model's read surface in sync with the Ask contract."""
+    discovered = {spec.name for spec in InProcessSubstrate().tool_specs()}
 
     assert discovered == {
         "discover_facts",

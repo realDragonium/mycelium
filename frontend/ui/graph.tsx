@@ -6,7 +6,7 @@ import { fitCamera, neighbourhood } from './graph-fit';
 import { KindTag, RecordTag } from './lib';
 import { usePrefs, type Prefs } from './prefs';
 import { useRouter } from './router';
-import { substrate, type IndexedRecord, type Statement, type SubstrateData, type SubstrateIndex, type When } from './data';
+import { substrate, walkWhenLeaves, type IndexedRecord, type Statement, type SubstrateData, type SubstrateIndex, type When } from './data';
 
 // Low enough to fit the baked entity layout, which entities are pinned to.
 const MIN_ZOOM = 0.05;
@@ -40,18 +40,6 @@ interface GraphDrawState {
 interface EntityPositions { nodes: { id: string; x: number; y: number }[] }
 interface PositionMap { map: Record<string, Point> }
 interface SelectedNeighbor { dir: 'out' | 'in'; link_type: string; target: IndexedRecord }
-
-// Walk a when-clause tree and yield every leaf statement_id. Tolerates the
-// legacy flat-string form. Same shape as the helper in data.ts —
-// duplicated here so this file stays standalone.
-function* walkWhenLeavesG(when: When | undefined): Generator<string> {
-  if (!when) return;
-  if (typeof when === 'string') { yield when; return; }
-  if ('statement_id' in when) { yield when.statement_id; return; }
-  if (when.op && Array.isArray(when.of)) {
-    for (const child of when.of) yield* walkWhenLeavesG(child);
-  }
-}
 
 const LINK_TYPE_COLORS_LIGHT: Record<string, string> = {
   'contains':   '#6b3a8c',
@@ -99,7 +87,7 @@ const STMT_ENTITY_EDGE_BY_KIND: Record<string, string> = {
   capability: 'applies-to',
   event:      'involves',
 };
-const stmtEntityEdgeType = (claimKind: string | undefined) => claimKind ? STMT_ENTITY_EDGE_BY_KIND[claimKind] || 'mentions' : 'mentions';
+const stmtEntityEdgeType = (claimKind: string) => STMT_ENTITY_EDGE_BY_KIND[claimKind] || 'mentions';
 const KNOWN_STMT_ENTITY_TYPES = new Set(Object.values(STMT_ENTITY_EDGE_BY_KIND));
 
 // `data` and `index` are optional — when omitted, GraphView reads the
@@ -162,7 +150,7 @@ function GraphView({ focusId = null, data: dataProp, index: indexProp, embedded 
     // STMT_ENTITY_EDGE_BY_KIND.
     const s = new Set<string>();
     data.links.forEach(l => s.add(l.link_type));
-    (data.entity_links || []).forEach(l => s.add(l.link_type));
+    data.entity_links.forEach(l => s.add(l.link_type));
     KNOWN_STMT_ENTITY_TYPES.forEach(t => s.add(t));
     return s;
   });
@@ -174,7 +162,7 @@ function GraphView({ focusId = null, data: dataProp, index: indexProp, embedded 
   useEffectG(() => {
     const seen = new Set<string>();
     data.links.forEach(l => seen.add(l.link_type));
-    (data.entity_links || []).forEach(l => seen.add(l.link_type));
+    data.entity_links.forEach(l => seen.add(l.link_type));
     setActiveTypes(prev => {
       let changed = false;
       const next = new Set(prev);
@@ -208,7 +196,7 @@ function GraphView({ focusId = null, data: dataProp, index: indexProp, embedded 
     // until they earn their own type in STMT_ENTITY_EDGE_BY_KIND.
     data.statements.forEach(b => {
       const link_type = stmtEntityEdgeType(b.kind);
-      (b.mentions || []).forEach(eid => edges.push({
+      b.mentions.forEach(eid => edges.push({
         source: b.id, target: eid, link_type, kind: 'mention',
       }));
     });
@@ -216,7 +204,7 @@ function GraphView({ focusId = null, data: dataProp, index: indexProp, embedded 
     // Tagged with kind: 'entity' so we can render them distinctly from
     // statement-links — typically slightly thicker and drawn last so
     // structural relationships read above the statement cloud.
-    (data.entity_links || []).forEach(l => edges.push({
+    data.entity_links.forEach(l => edges.push({
       source: l.from, target: l.to, link_type: l.link_type, kind: 'entity',
     }));
     return { nodes, edges };
@@ -479,7 +467,7 @@ function GraphView({ focusId = null, data: dataProp, index: indexProp, embedded 
         // toward its equilibrium position between all of them — but it
         // always starts close to a real entity, not in dead space.
         const stmt = stmtById[n.id];
-        const ents = stmt && stmt.mentions ? stmt.mentions.filter(eid => entityPos[eid]) : [];
+        const ents = stmt ? stmt.mentions.filter(eid => entityPos[eid]) : [];
         let ax: number, ay: number;
         if (ents.length) {
           const anchorId = ents.reduce(
@@ -1073,7 +1061,7 @@ function GraphView({ focusId = null, data: dataProp, index: indexProp, embedded 
         // Only record the hit if the marker is actually visible (not
         // dimmed-out by a selection that excludes both endpoints).
         let firstLeaf: string | null = null;
-        for (const lid of walkWhenLeavesG(e.when)) { firstLeaf = lid; break; }
+        for (const lid of walkWhenLeaves(e.when)) { firstLeaf = lid; break; }
         if (firstLeaf && sim.idMap[firstLeaf]) {
           sim.condHits.push({ x: mx, y: my, leafId: firstLeaf });
         }
@@ -1095,7 +1083,7 @@ function GraphView({ focusId = null, data: dataProp, index: indexProp, embedded 
         ctx.lineWidth = 0.8;
         ctx.setLineDash([2, 3]);
         ctx.globalAlpha = 0.55 * baseAlpha;
-        for (const leafId of walkWhenLeavesG(e.when)) {
+        for (const leafId of walkWhenLeaves(e.when)) {
           const cn = sim.idMap[leafId];
           if (!cn) continue;
           if (s.neighborhood && !s.neighborhood.has(cn.id)) continue;
@@ -1277,7 +1265,7 @@ function GraphView({ focusId = null, data: dataProp, index: indexProp, embedded 
   const { allTypes, typeCounts } = useMemoG(() => {
     const counts: Record<string, number> = {};
     data.links.forEach(l => { counts[l.link_type] = (counts[l.link_type] || 0) + 1; });
-    (data.entity_links || []).forEach(l => { counts[l.link_type] = (counts[l.link_type] || 0) + 1; });
+    data.entity_links.forEach(l => { counts[l.link_type] = (counts[l.link_type] || 0) + 1; });
     // Statement→entity edges are synthesized from each statement's
     // `mentions` array; their type is derived from the statement's claim
     // kind via `stmtEntityEdgeType` (state→describes, capability→applies-
@@ -1285,7 +1273,7 @@ function GraphView({ focusId = null, data: dataProp, index: indexProp, embedded 
     // the toolbar can toggle and show their volume.
     data.statements.forEach(b => {
       const t = stmtEntityEdgeType(b.kind);
-      const m = (b.mentions || []).length;
+      const m = b.mentions.length;
       counts[t] = (counts[t] || 0) + m;
     });
     KNOWN_STMT_ENTITY_TYPES.forEach(t => { if (!(t in counts)) counts[t] = 0; });
@@ -1311,7 +1299,7 @@ function GraphView({ focusId = null, data: dataProp, index: indexProp, embedded 
         if (target) out.push({ dir: 'in', link_type: l.link_type, target });
       });
       const selfType = stmtEntityEdgeType(selected.claimKind);
-      (selected.mentions || []).forEach(eid => {
+      selected.mentions.forEach(eid => {
         const target = idx.byId[eid];
         if (target) out.push({ dir: 'out', link_type: selfType, target });
       });
@@ -1410,7 +1398,7 @@ function GraphView({ focusId = null, data: dataProp, index: indexProp, embedded 
             <div>
               <div style={{display:'flex', gap:6, alignItems:'center', flexWrap:'wrap'}}>
                 <RecordTag kind={selected.kind} />
-                {selected.kind === 'statement' && selected.claimKind && (
+                {selected.kind === 'statement' && (
                   <KindTag kind={selected.claimKind} />
                 )}
               </div>
@@ -1465,7 +1453,7 @@ function GraphView({ focusId = null, data: dataProp, index: indexProp, embedded 
                       {n.dir === 'out' ? '↗ ' : '↙ '}{n.link_type}
                     </span>
                     <span style={{fontSize:12.5, color:'var(--ink)', lineHeight:1.4}}>
-                      {n.target.kind === 'entity' ? n.target.name : (n.target.title || n.target.text?.slice(0, 80))}
+                      {n.target.kind === 'entity' ? n.target.name : n.target.title}
                     </span>
                   </div>
                 ))}

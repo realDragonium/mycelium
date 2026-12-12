@@ -147,7 +147,7 @@ export function StatementText({ statement, className }: { statement: Pick<Statem
   const idx = substrate.index;
   const { text } = statement;
   const surfaces: { surface: string; entity: Entity }[] = [];
-  for (const id of statement.mentions || []) {
+  for (const id of statement.mentions) {
     const entity = idx.entities[id];
     if (!entity) continue;
     surfaces.push({ surface: entity.name, entity });

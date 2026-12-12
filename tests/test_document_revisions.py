@@ -11,8 +11,10 @@ from pathlib import Path
 
 import pytest
 
+from docgen_helpers import written_document
 from mycelium import (
     doc_runs,
+    docgen,
     docs_store,
     drafts_store,
     product_settings,
@@ -142,23 +144,21 @@ def test_selected_internal_revision_is_captured_and_concurrent_edit_keeps_failed
 
     def runner(
         prompt: str, *, revision_target: RevisionTarget | None = None, **kwargs: object
-    ) -> dict[str, object]:
+    ) -> docgen.DocumentWritten:
         assert revision_target is not None
         seen.append(revision_target)
         entered.set()
         assert release.wait(3)
-        return {
-            "outcome": "document_written",
-            "slug": "wrong-slug",
-            "title": "New title",
-            "body": "Attempted revision",
-            "statement_ids": ["stm_source"],
-            "matched_document_id": "wrong-document",
-            "guideline_set": "wrong-profile",
-            "document_type": "wrong-type",
-        }
+        return written_document(
+            slug="wrong-slug",
+            title="New title",
+            body="Attempted revision",
+            statement_ids=["stm_source"],
+            guideline_set="wrong-profile",
+            document_type="wrong-type",
+        )
 
-    monkeypatch.setattr(doc_runs, "_default_runner", runner)
+    monkeypatch.setattr(docgen, "run_docgen", runner)
     run_id = doc_runs.start_run(
         prompt="Clarify this",
         guideline_set=None,
@@ -205,18 +205,17 @@ def test_explicit_revision_preserves_identity_and_records_result_backlink(
 ) -> None:
     document_id = document(db)
 
-    def runner(prompt: str, **kwargs: object) -> dict[str, object]:
-        return {
-            "outcome": "document_written",
-            "slug": "changed",
-            "title": "New title",
-            "body": "Second body",
-            "statement_ids": ["stm_source"],
-            "guideline_set": "different",
-            "document_type": "other",
-        }
+    def runner(prompt: str, **kwargs: object) -> docgen.DocumentWritten:
+        return written_document(
+            slug="changed",
+            title="New title",
+            body="Second body",
+            statement_ids=["stm_source"],
+            guideline_set="different",
+            document_type="other",
+        )
 
-    monkeypatch.setattr(doc_runs, "_default_runner", runner)
+    monkeypatch.setattr(docgen, "run_docgen", runner)
     run_id = doc_runs.start_run(
         prompt="Clarify",
         guideline_set=None,
@@ -636,10 +635,12 @@ def _export_flow() -> StoredFlow:
 def _refusing(seen: dict[str, object], **draft: object):
     """A runner that records what it was given and refuses with `draft`."""
 
-    def runner(prompt: str, **kwargs: object) -> dict[str, object]:
+    def runner(prompt: str, **kwargs: object) -> docgen.NothingWritten:
         seen.clear()
         seen.update(kwargs)
-        return {"outcome": "nothing_written", "reason": "refused", **draft}
+        return docgen.NothingWritten.model_validate(
+            {"outcome": "nothing_written", "reason": "refused", **draft}
+        )
 
     return runner
 
@@ -649,8 +650,8 @@ def test_a_refused_draft_keeps_the_links_and_flows_its_writer_submitted(
 ) -> None:
     stored = _export_flow().model_dump(mode="json")
     monkeypatch.setattr(
-        doc_runs,
-        "_default_runner",
+        docgen,
+        "run_docgen",
         _refusing(
             {}, title="Exports", body=FLOW_BODY, concept_links=LINKS, flows=[stored]
         ),
@@ -684,7 +685,7 @@ def test_a_retry_with_review_notes_hands_the_writer_the_refused_draft(
         draft_flows=[flow.model_dump(mode="json")],
     )
     seen: dict[str, object] = {}
-    monkeypatch.setattr(doc_runs, "_default_runner", _refusing(seen))
+    monkeypatch.setattr(docgen, "run_docgen", _refusing(seen))
     notes = [{"check": "conformance", "where": "Steps", "problem": "Not numbered."}]
 
     def retry(**extra: object) -> None:

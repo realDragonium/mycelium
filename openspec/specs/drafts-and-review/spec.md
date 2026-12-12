@@ -514,7 +514,7 @@ The system SHALL resolve a payload value of the form `@<seq>:<index>` at replay 
 - **THEN** at replay the link targets the id of the first statement that batch created
 
 ### Requirement: Tolerating obsolete operations at replay
-The system SHALL skip, rather than fail on, an operation whose tool no longer exists and drop payload keys the tool no longer accepts when replaying a draft, while reporting both as operation findings (`obsolete_tool`, `unknown_parameters:…`) that block recording an accepted review and reviewed application but not manual approval.
+When replaying a draft, the system SHALL skip operations whose tool is no longer registered for draft writes and drop payload keys the tool no longer accepts. Both findings (`obsolete_tool`, `unknown_parameters:…`) SHALL block recording an accepted review and reviewed application while allowing manual approval.
 
 #### Scenario: Old draft with a removed tool
 - **WHEN** a curator approves a draft containing an operation for a tool that has since been removed

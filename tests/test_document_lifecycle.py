@@ -14,7 +14,8 @@ from pathlib import Path
 import httpx
 import pytest
 
-from mycelium import doc_runs, docs_store
+from docgen_helpers import written_document
+from mycelium import doc_runs, docgen, docs_store
 from mycelium.docgen import publication
 from product_settings_helpers import set_destination
 from settings_helpers import assume_configured_models
@@ -414,15 +415,14 @@ def test_a_publish_overwrites_the_file_whatever_was_changed_on_github(
 ):
     def runner(prompt, *, revision_target=None, **kwargs):
         assert revision_target is not None
-        return {
-            "outcome": "document_written",
-            "slug": "ignored",
-            "title": "SSO",
-            "body": revision_target.current.body + f"\n{prompt}\n",
-            "statement_ids": ["stm_1"],
-        }
+        return written_document(
+            slug="ignored",
+            title="SSO",
+            body=revision_target.current.body + f"\n{prompt}\n",
+            statement_ids=["stm_1"],
+        )
 
-    monkeypatch.setattr(doc_runs, "_default_runner", runner)
+    monkeypatch.setattr(docgen, "run_docgen", runner)
     document_id = _document(conn)
     path = "docs/sso.md"
     branch = f"mycelium/docs/sso-{document_id}"

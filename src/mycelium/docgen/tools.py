@@ -8,7 +8,7 @@ Four kinds of tool reach the model contexts:
     a tool no prompt mentions costs tokens without being used;
   * `report_knowledge_gap`, named explicitly because it is the one thing
     `ask/substrate.py` deliberately withholds. It carries `role="reader"` but
-    writes a knowledge-gap record, so auto-discovery excludes it and every
+    writes a knowledge-gap record, so the domain reads exclude it and every
     loop that wants it says so. A generation run wants it: a guideline
     section the substrate cannot support is a gap to file, not a paragraph to
     invent;
@@ -40,8 +40,7 @@ EMIT_TOOL = "emit_document"
 GAP_TOOL = "report_knowledge_gap"
 RESOLVE_TOOL = "choose_guideline_set"
 REVIEW_TOOL = "record_review"
-#: A documentation-only read, added by `reads.DocumentationSubstrate` rather
-#: than discovered from the server's tools.
+#: A documentation-only read added by `reads.DocumentationSubstrate`.
 PREVIEW_TOOL = "preview_flow"
 
 #: The reads the system prompt, the doctrine and the shipped guidance tell a

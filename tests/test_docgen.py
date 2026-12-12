@@ -42,7 +42,6 @@ from mycelium.docgen.tools import (
     REVIEW_TOOL,
     build_tools,
 )
-from mycelium.server import draft_queue
 
 # --------------------------------------------------------------------------- #
 # Fakes
@@ -245,46 +244,25 @@ def test_the_writer_is_told_todays_date_for_the_frontmatter(kb_set, monkeypatch)
 # --------------------------------------------------------------------------- #
 
 
-def _reader(name):
-    def fn(**kwargs):
-        return {"ok": name}
-
-    fn.__name__ = name
-    fn._mycelium_required_role = "reader"
-    return fn
-
-
-def _writer(name):
-    def fn(**kwargs):
-        return {}
-
-    fn.__name__ = name
-    fn._mycelium_required_role = "writer"
-    return fn
-
-
 def test_a_run_is_offered_only_the_reads_its_prompts_name():
-    stub = types.SimpleNamespace(
-        TOOLS=[
-            _reader("search_statements"),
-            _reader("search_widgets"),  # a read no docgen prompt names
-            _reader("report_knowledge_gap"),  # withheld by discovery
-            _writer("upsert_widget"),
-        ]
-    )
-    names = [t["name"] for t in build_tools(InProcessSubstrate(stub).tool_specs())]
-
-    assert names == ["search_statements", GAP_TOOL, EMIT_TOOL]
+    specs = [
+        ToolSpec(name, name, _MIN_SCHEMA)
+        for name in ("search_statements", "search_widgets")
+    ]
+    assert [t["name"] for t in build_tools(specs)] == [
+        "search_statements",
+        GAP_TOOL,
+        EMIT_TOOL,
+    ]
 
 
-def test_the_gap_report_is_offered_although_discovery_withholds_it():
+def test_the_gap_report_is_offered_separately_from_domain_reads():
     """`report_knowledge_gap` is reader-role but writes a record, so
-    auto-discovery excludes it. A generation run wants it, and says so here —
+    the domain reads exclude it. A generation run wants it, and says so here —
     which is the only reason it is in the list."""
-    from mycelium import server
 
-    discovered = {s.name for s in InProcessSubstrate(server).tool_specs()}
-    offered = {t["name"] for t in build_tools(InProcessSubstrate(server).tool_specs())}
+    discovered = {s.name for s in InProcessSubstrate().tool_specs()}
+    offered = {t["name"] for t in build_tools(InProcessSubstrate().tool_specs())}
 
     assert GAP_TOOL not in discovered
     assert GAP_TOOL in offered
@@ -292,12 +270,12 @@ def test_the_gap_report_is_offered_although_discovery_withholds_it():
 
 def test_no_tool_the_model_sees_can_reach_the_substrate_or_a_draft():
     """The structural read-only guarantee, against the REAL registry: no
-    mutation-prefixed tool, and no `draft_id` on anything."""
+    draftable write and no `draft_id` on anything."""
     from mycelium import server
 
-    tools = build_tools(InProcessSubstrate(server).tool_specs())
+    tools = build_tools(InProcessSubstrate().tool_specs())
     for tool in tools:
-        assert not tool["name"].startswith(draft_queue._MUTATION_PREFIXES), tool["name"]
+        assert tool["name"] not in server._ORIG_SIGNATURES
         assert "draft_id" not in (tool["input_schema"].get("properties") or {})
 
 

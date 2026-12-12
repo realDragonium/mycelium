@@ -351,7 +351,7 @@ function scopedSubstrate(ops: DraftOp[], full: SubstrateData): SubstrateData {
   }
 
   const scopedEnt = new Set(touchedEnt), scopedStm = new Set(touchedStm);
-  for (const l of full.entity_links || []) {
+  for (const l of full.entity_links) {
     if (touchedEnt.has(l.from)) scopedEnt.add(l.to);
     if (touchedEnt.has(l.to)) scopedEnt.add(l.from);
   }
@@ -373,7 +373,7 @@ function scopedSubstrate(ops: DraftOp[], full: SubstrateData): SubstrateData {
     ],
     names: [...full.names.filter(nm => scopedEnt.has(nm.entity)), ...synthNames],
     links: [...full.links.filter(l => scopedStm.has(l.from) && scopedStm.has(l.to)), ...synthLinks.filter(l => inScope(l.from) && inScope(l.to))],
-    entity_links: [...(full.entity_links || []).filter(l => scopedEnt.has(l.from) && scopedEnt.has(l.to)), ...synthEntLinks],
+    entity_links: [...full.entity_links.filter(l => scopedEnt.has(l.from) && scopedEnt.has(l.to)), ...synthEntLinks],
   };
 }
 

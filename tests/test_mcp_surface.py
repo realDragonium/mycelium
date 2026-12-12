@@ -100,14 +100,16 @@ def test_bounded_reads_refuse_an_oversized_limit_in_process(name):
         getattr(server, name)(limit=101, **query)
 
 
-def test_draft_redirection_is_declared_by_the_decorator() -> None:
+def test_draft_redirection_is_declared_by_the_decorator(monkeypatch) -> None:
+    monkeypatch.setattr(server.registry, "TOOLS", [])
+    monkeypatch.setattr(server.registry, "_ORIG_SIGNATURES", {})
+
+    @server.tool(role="writer", real_role=True)
     def upsert_widget() -> None: ...
 
-    def list_widgets() -> None: ...
+    @server.registry.draftable_tool(role="writer")
+    def create_widget() -> None: ...
 
-    with pytest.raises(TypeError, match="draftable_tool"):
-        server.tool(role="writer")(upsert_widget)
-    with pytest.raises(TypeError, match="@tool"):
-        server.registry.draftable_tool(role="reader")(list_widgets)
-    assert "upsert_widget" not in _registered()
-    assert "list_widgets" not in _registered()
+    assert set(server.registry._ORIG_SIGNATURES) == {"create_widget"}
+    assert "draft_id" in create_widget.__annotations__
+    assert "draft_id" not in upsert_widget.__annotations__

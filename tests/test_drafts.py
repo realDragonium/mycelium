@@ -598,7 +598,8 @@ def test_saved_mixed_addition_is_rejected_after_reference_resolution(
         )
 
 
-def test_submit_then_approve_replays_to_substrate(tmp_path, monkeypatch):
+@pytest.mark.parametrize("obsolete_kind", ["retired_mutation", "list_entities"])
+def test_submit_then_approve_replays_to_substrate(tmp_path, monkeypatch, obsolete_kind):
     client = _app(tmp_path, monkeypatch)
     with client:
         # Drafter queues two upserts.
@@ -613,7 +614,7 @@ def test_submit_then_approve_replays_to_substrate(tmp_path, monkeypatch):
             retired_seq = drafts_store.add_op(
                 runtime.drafts_db(),
                 draft_id=draft_id,
-                kind="retired_mutation",
+                kind=obsolete_kind,
                 payload={},
                 created_by="d1",
             )
@@ -629,7 +630,7 @@ def test_submit_then_approve_replays_to_substrate(tmp_path, monkeypatch):
         assert body["skipped"] == 1
         assert body["results"][-1] == {
             "seq": retired_seq,
-            "kind": "retired_mutation",
+            "kind": obsolete_kind,
             "skipped": "obsolete_tool",
         }
 

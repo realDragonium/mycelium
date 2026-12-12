@@ -188,10 +188,8 @@ def _replay_draft_op(
     if kind == drafts_store.ALIAS_SUGGESTION_KIND:
         return {"seq": seq, "kind": kind, "skipped": kind}, []
     wrapper = tools_by_name.get(kind)
-    if wrapper is None:
-        # The tool was removed since this op was queued — notably
-        # `add_mentions` / `remove_mentions`, now that mentions are derived.
-        # Such an op is obsolete; skip it rather than fail the whole draft.
+    sig = _ORIG_SIGNATURES.get(kind)
+    if wrapper is None or sig is None:
         return {"seq": seq, "kind": kind, "skipped": "obsolete_tool"}, []
 
     payload = _json.loads(op["payload_json"])
@@ -211,10 +209,8 @@ def _replay_draft_op(
     # Drop payload keys the tool no longer accepts (e.g. a stale `mentions` /
     # `strict_mentions` on a queued upsert_statement) so an old draft replays
     # cleanly instead of raising on an unexpected kwarg.
-    sig = _ORIG_SIGNATURES.get(kind)
-    if sig is not None:
-        for key in [key for key in payload if key not in sig.parameters]:
-            payload.pop(key)
+    for key in [key for key in payload if key not in sig.parameters]:
+        payload.pop(key)
     try:
         result = wrapper(**payload)
     except Exception as ex:

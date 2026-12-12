@@ -222,7 +222,11 @@ none does. Leaving MCP is reversible: add the name back to `MCP_TOOLS`.
 
 Internal draft review (`draft_review_runs.py`) calls `inspect_draft_review`,
 `record_draft_review`, `append_draft_correction` and `apply_reviewed_draft` as Python
-functions. The Ask, Ingest and Documentation loops discover their read tools
-from `server.TOOLS`; the Documentation loop is then offered only the reads its
-prompts name (`docgen.tools.READ_TOOLS`). Neither path goes through MCP, so the
-smaller MCP surface does not change what those loops can call.
+functions. Ask, Ingest and Documentation share the reader tools in
+`server.TOOLS` that `ask.substrate._DOMAIN_READS` explicitly lists.
+Documentation further limits those reads to `docgen.tools.READ_TOOLS`.
+These calls run in-process, independently of the MCP tool list.
+
+Register a substrate write with `@draftable_tool` so it can be queued and
+used in draft corrections. A `@draft_listing_tool` can display queued
+operations of its declared kind without becoming a write.

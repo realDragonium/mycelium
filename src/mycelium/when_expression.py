@@ -168,19 +168,16 @@ def _canonicalize_inner(expr: WhenExpression) -> WhenExpression:
         h = _hash_node(c)
         if h not in seen:
             seen[h] = c
-    deduped = list(seen.values())
 
     # Collapse single-child. After dedup it's possible to collapse even
     # when the input had multiple children that all reduced to the same
     # subtree (e.g. AND(X, X) → AND(X) → X).
-    if len(deduped) == 1:
-        return deduped[0]
+    if len(seen) == 1:
+        return next(iter(seen.values()))
 
     # Commutativity: sort children by their canonical hash so AND(X, Y)
     # and AND(Y, X) produce identical output.
-    deduped.sort(key=_hash_node)
-
-    return {"op": op, "of": deduped}
+    return {"op": op, "of": [seen[h] for h in sorted(seen)]}
 
 
 def canonicalize(expr: UncheckedWhen) -> WhenExpression:
@@ -191,6 +188,16 @@ def canonicalize(expr: UncheckedWhen) -> WhenExpression:
     return _canonicalize_inner(validate(expr))
 
 
+def canonical_with_hash(
+    expr: WhenExpression | None,
+) -> tuple[WhenExpression | None, str]:
+    """Normalize a validated tree once for both the stored nodes and link identity."""
+    if expr is None:
+        return None, HASH_NONE
+    tree = _canonicalize_inner(expr)
+    return tree, _hash_node(tree)
+
+
 def hash_canonical(expr: UncheckedWhen | None) -> str:
     """Deterministic SHA-256 hex of the canonical tree.
 
@@ -199,9 +206,7 @@ def hash_canonical(expr: UncheckedWhen | None) -> str:
     constraint behaves correctly across multiple unconditional links
     between the same endpoints.
     """
-    if expr is None:
-        return HASH_NONE
-    return _hash_node(canonicalize(expr))
+    return canonical_with_hash(validate(expr) if expr is not None else None)[1]
 
 
 # ─── leaf walking ───────────────────────────────────────────────────────────

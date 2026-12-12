@@ -27,6 +27,7 @@ import logging
 import re
 import time
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -34,12 +35,12 @@ import httpx
 from pydantic import JsonValue
 
 from .. import ai, ai_prompts, link_rules, tracing
+from ..agent_tasks import ReadResult
 from ..agentloop import RunTrace, check_budget, model_turn
 from ..agentloop import append_tool_error as _append_tool_error
 from ..agentloop import append_tool_result as _append_tool_result
 from ..agentloop import first_tool_use as _first_tool_use
 from ..agentloop import serialize as _serialize
-from ..agentloop import substrate_has as _substrate_has
 from ..agentloop import tool_uses as _tool_uses
 
 # Reuse ask's read seam wholesale — do NOT duplicate it.
@@ -343,14 +344,13 @@ def _execute(
         # Only a SUCCESSFUL read counts toward the floor — a SubstrateError
         # gathered no data. It still counts toward the op cap (recorded).
         for tool_use in tool_uses:
-            if tool_use.name != EMIT_TOOL and _dispatch_read(
-                tool_use.name,
-                dict(tool_use.input),
-                tool_use.id,
-                substrate,
-                trace,
-                messages,
-            ):
+            if tool_use.name == EMIT_TOOL:
+                continue
+            read = _dispatch_read(tool_use.name, tool_use.input, substrate, trace.run)
+            _append_tool_result(
+                messages, tool_use.id, read["content"], is_error=read["error"]
+            )
+            if not read["error"]:
                 reads_after_vocab.append(tool_use.name)
 
         # ---- Terminal: emit_draft (gated by the floor + ledger well-formedness) ----
@@ -448,7 +448,7 @@ def _existing_statements(
 ) -> dict[str, directions.Statement]:
     """Kind and text of the existing statements a draft links to; whatever
     cannot be read is left out, so fewer edges get checked."""
-    if not ids or not _substrate_has(ctx.substrate, "get_statements"):
+    if not ids or not ctx.substrate.has("get_statements"):
         return {}
     arguments = {"ids": ids}
     try:
@@ -497,7 +497,7 @@ def _fetch_vocab(substrate: SubstrateReader, trace: TraceBuilder) -> dict[str, A
     Failures are recorded but never fatal — the model can still reconcile."""
     vocab: dict[str, Any] = {}
     for key, name in _VOCAB_CALLS:
-        if not _substrate_has(substrate, name):
+        if not substrate.has(name):
             vocab[key] = []
             trace.run.record_tool_call(
                 name, {}, None, ok=False, counts_as_op=True, error="unknown tool"
@@ -520,35 +520,29 @@ def _fetch_vocab(substrate: SubstrateReader, trace: TraceBuilder) -> dict[str, A
 
 def _dispatch_read(
     name: str,
-    arguments: dict[str, Any],
-    tool_use_id: str,
+    arguments: dict[str, JsonValue],
     substrate: SubstrateReader,
-    trace: TraceBuilder,
-    messages: list[dict[str, Any]],
-) -> bool:
-    """Execute one read; return True only if it succeeded (so the caller knows
-    whether it counts toward the floor)."""
-    if not _substrate_has(substrate, name):
-        trace.run.record_tool_call(
-            name, arguments, None, ok=False, counts_as_op=True, error="unknown tool"
+    trace: RunTrace | None = None,
+) -> ReadResult:
+    result: object = None
+    error = None
+    if not substrate.has(name):
+        error = "unknown tool"
+        content = f"unknown tool: {name}"
+    else:
+        try:
+            with trace.span(f"tool:{name}") if trace else nullcontext():
+                result = substrate.call(name, arguments)
+        except SubstrateError as exc:
+            error = str(exc)
+            content = _serialize({"error": error})
+        else:
+            content = _serialize(result)
+    if trace:
+        trace.record_tool_call(
+            name, arguments, result, ok=error is None, counts_as_op=True, error=error
         )
-        _append_tool_error(messages, tool_use_id, f"unknown tool: {name}")
-        return False
-    try:
-        with trace.run.span(f"tool:{name}"):
-            result = substrate.call(name, arguments)
-        trace.run.record_tool_call(name, arguments, result, ok=True, counts_as_op=True)
-        _append_tool_result(messages, tool_use_id, _serialize(result), is_error=False)
-        return True
-    except SubstrateError as exc:
-        # Absence/failure is reported, never fabricated into an empty success.
-        trace.run.record_tool_call(
-            name, arguments, None, ok=False, counts_as_op=True, error=str(exc)
-        )
-        _append_tool_result(
-            messages, tool_use_id, _serialize({"error": str(exc)}), is_error=True
-        )
-        return False
+    return ReadResult(content=content, error=error is not None)
 
 
 def _forced_finalize(reason: str, ctx: _RunContext) -> IngestResult:

@@ -1,7 +1,7 @@
 """Tool wiring for the inner model.
 
 Two kinds of tool reach the model:
-  * the discovered read primitives (from `substrate.tool_specs()`), and
+  * the shared domain reads (from `substrate.tool_specs()`), and
   * two **terminal** tools — `submit_answer` and `request_clarification` —
     that the model calls to finish. Forcing the answer through a strict tool
     schema (rather than free-text JSON) is what makes the structured output

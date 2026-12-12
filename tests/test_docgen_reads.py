@@ -23,9 +23,8 @@ from mycelium.docgen.tools import PREVIEW_TOOL, READ_TOOLS, build_tools
 
 
 def _preview(ctx: loop._RunContext, **arguments) -> dict:
-    loop._dispatch_read(PREVIEW_TOOL, arguments, "tu", ctx)
-    result = ctx.messages[-1]["content"][-1]
-    assert not result["is_error"], result["content"]
+    result = loop._dispatch_read(PREVIEW_TOOL, arguments, ctx)
+    assert not result["error"], result["content"]
     return json.loads(result["content"])
 
 
@@ -119,9 +118,9 @@ def test_a_malformed_preview_is_an_error_not_a_drawing(db):
     _corpus(db)
     ctx = _context(INTERNAL)
 
-    loop._dispatch_read(PREVIEW_TOOL, {"stop": "stm_1"}, "tu", ctx)
+    result = loop._dispatch_read(PREVIEW_TOOL, {"stop": "stm_1"}, ctx)
 
-    assert ctx.messages[-1]["content"][-1]["is_error"] is True
+    assert result["error"] is True
     assert ctx.retrieved_ids == set()
 
 
@@ -149,9 +148,8 @@ def test_the_harness_draws_the_same_flow_inside_the_audience(db):
 
 
 def test_the_preview_is_offered_to_documentation_and_not_to_ask():
-    from mycelium import server
 
-    discovered = {spec.name for spec in InProcessSubstrate(server).tool_specs()}
+    discovered = {spec.name for spec in InProcessSubstrate().tool_specs()}
     offered = {tool["name"] for tool in build_tools(_substrate().tool_specs())}
 
     assert PREVIEW_TOOL in READ_TOOLS

@@ -67,15 +67,8 @@ interface GlossaryEntry {
   usage_count: number;
 }
 
-type GlossaryResponse = GlossaryEntry[] | { result?: GlossaryEntry[] };
-
 const entryKey = (tab: GlossaryTab, entry: GlossaryEntry): string =>
   tab.keyField === 'kind' ? entry.kind || '' : entry.link_type || '';
-
-async function fetchGlossary(endpoint: string): Promise<GlossaryEntry[]> {
-  const data = await getJSON<GlossaryResponse>(endpoint);
-  return Array.isArray(data) ? data : (data.result || []);
-}
 
 function GlossaryScreen() {
   const [activeTab, setActiveTab] = useG<GlossaryTabId>('kinds');
@@ -105,7 +98,7 @@ function GlossaryTab({ tab }: { tab: GlossaryTab }) {
   const reload = useCBG(async () => {
     setError(null);
     try {
-      setEntries(await fetchGlossary(tab.endpoints.list));
+      setEntries(await getJSON<GlossaryEntry[]>(tab.endpoints.list));
     } catch (e) {
       setError(errorMessage(e));
     } finally {

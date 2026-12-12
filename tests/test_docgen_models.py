@@ -308,7 +308,7 @@ def test_admission_captures_model_before_worker_wait(monkeypatch, tmp_path):
         entered.set()
         assert release.wait(5)
         observed.append(config)
-        return {"outcome": "nothing_written", "reason": "fixture"}
+        return docgen.NothingWritten(reason="fixture")
 
     monkeypatch.setattr(docgen, "run_docgen", fake_run)
     try:
@@ -367,9 +367,9 @@ def test_http_selection_and_real_role(monkeypatch, tmp_path, role, expected):
     monkeypatch.setattr(prompt_store, "connection", lambda: prompts)
     monkeypatch.setattr(prompt_store, "is_configured", lambda: True)
     monkeypatch.setattr(
-        doc_runs,
-        "_default_runner",
-        lambda *_, **__: {"outcome": "nothing_written", "reason": "fixture"},
+        docgen,
+        "run_docgen",
+        lambda *_, **__: docgen.NothingWritten(reason="fixture"),
     )
     try:
         client = TestClient(app)

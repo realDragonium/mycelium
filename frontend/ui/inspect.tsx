@@ -10,27 +10,23 @@ import { MediaPanel } from './media';
 
 /* ============================ when-conditions ============================ */
 // A when-tree as one line: leaves are statement titles, groups use AND / OR.
-// Older substrates emitted a flat statement-id string.
 function whenText(when: When): string {
   const idx = substrate.index;
-  if (typeof when === 'string') return idx.statements[when]?.title || when;
   if ('statement_id' in when) return idx.statements[when.statement_id]?.title || when.statement_id;
-  const sep = when.op === 'and' ? ' AND ' : when.op === 'or' ? ' OR ' : ` ${when.op.toUpperCase()} `;
-  const inner = when.of.map(whenText).join(sep);
-  return when.op === 'not' ? `NOT (${inner})` : `(${inner})`;
+  if (when.op === 'not') return `NOT (${whenText(when.of[0])})`;
+  return `(${when.of.map(whenText).join(when.op === 'and' ? ' AND ' : ' OR ')})`;
 }
 
 // The single statement a leaf condition points at; composite trees have none.
 function whenLeafId(when: When): string | null {
-  if (typeof when === 'string') return when;
   return 'statement_id' in when ? when.statement_id : null;
 }
 
 // A when-tree as nested blocks: each group labelled, its children stacked.
 function WhenTree({ when }: { when: When }) {
   const idx = substrate.index;
-  if (typeof when === 'string' || 'statement_id' in when) {
-    const id = typeof when === 'string' ? when : when.statement_id;
+  if ('statement_id' in when) {
+    const id = when.statement_id;
     return <span className="leaf">{idx.statements[id]?.title || id}</span>;
   }
   const label = when.op === 'and' ? 'all of these must hold:' : when.op === 'or' ? 'at least one of these must hold:' : 'this must not hold:';

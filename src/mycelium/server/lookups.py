@@ -136,7 +136,7 @@ def retrieve_context(
     )
 
 
-@draft_listing_tool(role="reader")
+@draft_listing_tool(role="reader", kind="upsert_statement")
 def list_statements(
     limit: ResultLimit = 50,
     offset: int = 0,

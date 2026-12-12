@@ -38,7 +38,6 @@ from ..agentloop import append_tool_error as _append_tool_error
 from ..agentloop import append_tool_result as _append_tool_result
 from ..agentloop import first_tool_use as _first_tool_use
 from ..agentloop import serialize as _serialize
-from ..agentloop import substrate_has as _substrate_has
 from ..agentloop import tool_uses as _tool_uses
 from . import prompts
 from .config import AskConfig
@@ -500,7 +499,7 @@ def _dispatch_read(
 ) -> bool:
     """Execute one read; return True only if it succeeded (so the caller knows
     whether it counts toward the floor)."""
-    if not _substrate_has(substrate, name):
+    if not substrate.has(name):
         trace.run.record_tool_call(
             name, arguments, None, ok=False, counts_as_op=True, error="unknown tool"
         )

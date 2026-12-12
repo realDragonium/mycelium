@@ -518,10 +518,9 @@ def test_a_restore_brings_back_the_edits_instead_of_re_seeding(tmp_path, monkeyp
         assert [v["deleted"] for v in retired] == [True, False]
 
 
-def test_a_malformed_saved_loop_setting_does_not_block_startup(tmp_path, monkeypatch):
-    """Resolving where a doctrine comes from parses that loop's whole config,
-    so an unrelated bad tunable must degrade to an unseeded doctrine rather
-    than abort the server."""
+def test_prompt_seeding_and_editing_are_independent_of_loop_settings(
+    tmp_path, monkeypatch
+):
     with contextlib.closing(store.connect(tmp_path / "mycelium.db")) as substrate:
         store.migrate(substrate)
     conn = prompt_store.connect(tmp_path / "mycelium-prompts.db")
@@ -530,10 +529,16 @@ def test_a_malformed_saved_loop_setting_does_not_block_startup(tmp_path, monkeyp
         "INSERT INTO product_settings VALUES ('ingest', 1, ?)",
         ('{"kind":"ingest","op_cap":"not-a-number"}',),
     )
+    conn.execute("INSERT INTO model_settings VALUES ('docgen', 1, '{}')")
     conn.close()
     client = _app(tmp_path, monkeypatch)
     with client:
         names = [
             p["name"] for p in server.list_prompt_texts(type="doctrine")["prompt_texts"]
         ]
-        assert names == [n for n in DOCTRINES if n != "ingest"]
+        assert names == list(DOCTRINES)
+        assert client.get("/api/ai-instructions").status_code == 200
+        for action in DOCTRINES:
+            assert client.get(f"/api/ai-instructions/{action}").json()["current"][
+                "text"
+            ] == _doctrine_file(action)

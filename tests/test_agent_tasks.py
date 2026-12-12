@@ -250,6 +250,54 @@ def test_an_external_agent_writes_inside_the_audience_and_its_gates(
     assert done["agent_task"]["status"] == "done"
 
 
+def test_a_document_collision_fails_both_the_submission_and_the_run(
+    client,  # noqa: F811
+    monkeypatch,
+):
+    admin = _bearer("admin")
+    public, _, _ = _corpus(client, admin)
+    _external_documentation(client, admin, monkeypatch)
+    monkeypatch.setattr(loop, "_review", _passing)
+    writer = _bearer("writer")
+    from mycelium import runtime
+
+    conn = runtime.drafts_db()
+    original = docs_store.upsert_document(
+        conn,
+        slug="export-a-workspace",
+        title="Export a workspace",
+        body="Original",
+        guideline_set="kb-authoring",
+        document_type="how-to",
+    )
+    run = _request(client, writer)
+    [task] = _call(client, writer, "claim_agent_task", kind="documentation")["tasks"]
+    _call(
+        client,
+        writer,
+        "read_for_agent_task",
+        task_id=task["id"],
+        tool="get_statements",
+        arguments={"ids": [public]},
+    )
+    response = _call(
+        client,
+        writer,
+        "submit_agent_task",
+        task_id=task["id"],
+        result=_document(public),
+    )
+    done = _call(client, writer, "get_documentation_run", run_id=run["id"])
+    assert (
+        response["status"]
+        == done["outcome"]
+        == done["agent_task"]["status"]
+        == "failed"
+    )
+    assert "replace a stored body" in done["error"]
+    assert docs_store.get_document(conn, original)["body"] == "Original"
+
+
 def test_an_agent_reviews_a_document_and_its_refusal_returns_findings(
     client,  # noqa: F811
     monkeypatch,

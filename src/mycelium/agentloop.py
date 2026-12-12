@@ -32,7 +32,7 @@ from .product_settings import LoopLimits
 from .tracing import SpanRecorder
 
 if TYPE_CHECKING:
-    from .ask.substrate import SubstrateReader, ToolSpec
+    from .ask.substrate import ToolSpec
 
 _TRACE_WRITE_LOCK = threading.Lock()
 
@@ -140,13 +140,6 @@ def serialize(result: object) -> str:
         kept = re.sub(r"stm_\w*\Z", "", kept)
         text = kept + "\n…[truncated]"
     return text
-
-
-def substrate_has(substrate: SubstrateReader, name: str) -> bool:
-    has = getattr(substrate, "has", None)
-    if callable(has):
-        return bool(has(name))
-    return any(spec.name == name for spec in substrate.tool_specs())
 
 
 def collect_statement_ids(obj: object, acc: set[str]) -> None:

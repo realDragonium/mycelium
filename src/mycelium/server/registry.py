@@ -25,8 +25,6 @@ from .. import hosts as _hosts
 from .. import link_authoring
 from ..admission import _MODEL_LOOP_TOOLS, _offloaded, _run_tool
 from .draft_queue import (
-    _LIST_TOOL_KINDS,
-    _MUTATION_PREFIXES,
     DraftReceipt,
     QueuedOp,
     _list_from_draft,
@@ -298,29 +296,11 @@ def _check_role(name: str, required: str, real_role: bool) -> _auth.Principal | 
 
 
 def _register(
-    func: Callable[..., object],
     wrapper: Callable[..., object],
     *,
     required: _auth.Role,
     real_role: bool,
-    draftable: bool,
 ) -> None:
-    """Record `wrapper` in `TOOLS`, with the gate `gate_of` reads back.
-
-    `draftable` is what the decorator declared, and the name rule in
-    `draft_queue` is what the wrapper acts on; refusing a mismatch keeps the
-    declared result type honest.
-    """
-    name = func.__name__
-    if name.startswith(_MUTATION_PREFIXES) or name in _LIST_TOOL_KINDS:
-        if not draftable:
-            raise TypeError(
-                f"'{name}' can be routed onto a draft; register it with "
-                "@draftable_tool or @draft_listing_tool"
-            )
-        _add_draft_id_to_signature(func, wrapper)
-    elif draftable:
-        raise TypeError(f"'{name}' cannot be routed onto a draft; use @tool")
     wrapper.__dict__.update(
         _mycelium_required_role=required, _mycelium_real_role=real_role
     )
@@ -370,7 +350,7 @@ def tool(
             _check_role(name, role, real_role)
             return _run_tool(lambda: func(*args, **kwargs), budgeted=budgeted)
 
-        _register(func, wrapper, required=role, real_role=real_role, draftable=False)
+        _register(wrapper, required=role, real_role=real_role)
         return wrapper
 
     return _decorate
@@ -407,7 +387,8 @@ def draftable_tool(
                 return _queue_draft_op(redirect, name, _draft_payload(bound), principal)
             return _run_tool(lambda: func(*args, **kwargs), budgeted=False)
 
-        _register(func, wrapper, required=role, real_role=False, draftable=True)
+        _ORIG_SIGNATURES[name] = _add_draft_id_to_signature(func, wrapper)
+        _register(wrapper, required=role, real_role=False)
         return wrapper
 
     return _decorate
@@ -428,13 +409,11 @@ def _draft_payload(bound: inspect.BoundArguments) -> dict[str, Any]:
 
 
 def draft_listing_tool(
-    *, role: _auth.Role
+    *, role: _auth.Role, kind: str
 ) -> Callable[[Callable[P, R]], Callable[P, R | list[QueuedOp]]]:
     """Register a list read that can show a draft's queued ops instead.
 
-    Called with a `draft_id`, it answers with that draft's ops of the kinds
-    `_LIST_TOOL_KINDS` maps it to rather than reading the substrate. The
-    published signature gains the optional `draft_id`.
+    With a `draft_id`, return just the queued operations of `kind`.
     """
 
     def _decorate(func: Callable[P, R]) -> Callable[P, R | list[QueuedOp]]:
@@ -445,10 +424,11 @@ def draft_listing_tool(
             _check_role(name, role, False)
             draft_id = _pop_draft_id(kwargs)
             if draft_id is not None:
-                return _list_from_draft(draft_id, _LIST_TOOL_KINDS[name])
+                return _list_from_draft(draft_id, kind)
             return _run_tool(lambda: func(*args, **kwargs), budgeted=False)
 
-        _register(func, wrapper, required=role, real_role=False, draftable=True)
+        _add_draft_id_to_signature(func, wrapper)
+        _register(wrapper, required=role, real_role=False)
         return wrapper
 
     return _decorate
@@ -462,7 +442,7 @@ _ORIG_SIGNATURES: dict[str, inspect.Signature] = {}
 
 def _add_draft_id_to_signature(
     func: Callable[..., object], wrapper: Callable[..., object]
-) -> None:
+) -> inspect.Signature:
     """Splice an optional `draft_id: str | None = None` onto the wrapper's
     public signature. The MCP server's tool-schema introspection and tool_routes.py's
     body-model generation both read `inspect.signature(wrapper)`, so
@@ -478,7 +458,6 @@ def _add_draft_id_to_signature(
     own globalns before building the new Parameter list.
     """
     sig = inspect.signature(func)
-    _ORIG_SIGNATURES[func.__name__] = sig
 
     resolved = inspect.get_annotations(func, eval_str=True)
     params: list[inspect.Parameter] = []
@@ -502,6 +481,7 @@ def _add_draft_id_to_signature(
     new_sig = sig.replace(parameters=params, return_annotation=return_ann)
     wrapper.__dict__["__signature__"] = new_sig
     wrapper.__annotations__ = {**resolved, "draft_id": str | None, "return": return_ann}
+    return sig
 
 
 def publish(order: Sequence[str]) -> None:
