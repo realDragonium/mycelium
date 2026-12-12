@@ -26,12 +26,11 @@ from mycelium import (
 from mycelium.docgen import destinations, publication
 from mycelium.docgen.destinations import (
     DeliveryDocument,
-    DestinationConfig,
     DestinationError,
 )
 from mycelium.docgen.github_destination import (
+    GitHubConfig,
     deliver,
-    parse_config,
     pull_request_state,
 )
 from product_settings_helpers import set_destination
@@ -55,23 +54,18 @@ def _blob_id(content: str) -> str:
 CONTENT_SHA = _blob_id("# Configuring SSO\n")
 
 
-def _config(**overrides) -> DestinationConfig:
-    generic = {
-        "name": overrides.pop("name", "knowledge-base"),
-        "type": overrides.pop("type", "github"),
-        "path_template": overrides.pop(
-            "path_template", "docs/{guideline_set}/{slug}.{document_type}.md"
-        ),
-    }
-    settings = {
+def _config(**overrides) -> GitHubConfig:
+    fields = {
+        "name": "knowledge-base",
+        "path_template": "docs/{guideline_set}/{slug}.{document_type}.md",
         "owner": "acme",
         "repo": "handbook",
         "token_env": "DOCS_GITHUB_TOKEN",
         "host": "github.com",
         "base_branch": "docs-main",
     }
-    settings.update(overrides)
-    return DestinationConfig(**generic, settings=settings)
+    fields.update(overrides)
+    return GitHubConfig(**fields)
 
 
 def _entry(*, path_template="docs/{slug}.md", **settings_overrides) -> dict:
@@ -738,13 +732,13 @@ def test_path_templates_that_can_escape_or_name_unknown_fields_are_refused(
 )
 def test_a_crafted_host_cannot_redirect_the_credential(host):
     with pytest.raises(DestinationError):
-        parse_config(_config(host=host))
+        _config(host=host)
 
 
 @pytest.mark.parametrize("host", ["ghe.example:0", "ghe.example:65536"])
 def test_host_ports_are_validated(host):
     with pytest.raises(DestinationError, match="port must be between"):
-        parse_config(_config(host=host))
+        _config(host=host)
 
 
 @pytest.mark.parametrize(
@@ -753,26 +747,7 @@ def test_host_ports_are_validated(host):
 )
 def test_invalid_git_branch_names_are_refused(base_branch):
     with pytest.raises(DestinationError, match="valid Git branch name"):
-        parse_config(_config(base_branch=base_branch))
-
-
-def test_unknown_github_configuration_fields_are_refused():
-    with pytest.raises(DestinationError, match="unknown field"):
-        parse_config(_config(api_url="https://evil.example"))
-
-
-def test_a_non_object_type_specific_config_is_refused():
-    broken = DestinationConfig(
-        name="broken", type="github", path_template="docs/{slug}.md", settings=None
-    )
-
-    with pytest.raises(DestinationError, match="config must be a JSON object"):
-        parse_config(broken)
-
-
-def test_an_unsupported_destination_type_is_refused():
-    with pytest.raises(DestinationError, match="unsupported type"):
-        destinations.destination_coordinates(_config(type="unsupported"))
+        _config(base_branch=base_branch)
 
 
 @pytest.mark.parametrize(
@@ -788,20 +763,7 @@ def test_an_unsupported_destination_type_is_refused():
 )
 def test_repository_coordinates_and_token_names_are_validated_fail_closed(field, value):
     with pytest.raises(DestinationError):
-        parse_config(_config(**{field: value}))
-
-
-@pytest.mark.parametrize(
-    ("field", "value"),
-    [
-        ("host", ["github.com"]),
-        ("owner", {"name": "acme"}),
-        ("base_branch", True),
-    ],
-)
-def test_non_string_github_configuration_fields_are_refused_fail_closed(field, value):
-    with pytest.raises(DestinationError):
-        parse_config(_config(**{field: value}))
+        _config(**{field: value})
 
 
 def test_document_values_cannot_render_a_path_outside_the_destination():

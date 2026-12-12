@@ -23,9 +23,9 @@ from mycelium.docgen import flows, publication
 from mycelium.docgen.destinations import (
     Delivery,
     DeliveryDocument,
-    DestinationConfig,
     DestinationError,
 )
+from mycelium.docgen.github_destination import GitHubConfig
 from mycelium.docgen.schema import (
     RefusedDraft,
     RevisionTarget,
@@ -245,9 +245,9 @@ def test_publication_tracks_actual_revision_after_concurrent_generation_and_sett
 
     configure(monkeypatch)
     document_id = document(db)
-    calls: list[tuple[DestinationConfig, DeliveryDocument]] = []
+    calls: list[tuple[GitHubConfig, DeliveryDocument]] = []
 
-    def deliver(config: DestinationConfig, item: DeliveryDocument) -> Delivery:
+    def deliver(config: GitHubConfig, item: DeliveryDocument) -> Delivery:
         calls.append((config, item))
         if len(calls) == 1:
             revise(db, document_id, "Second body", 1)
@@ -277,7 +277,7 @@ def test_publication_tracks_actual_revision_after_concurrent_generation_and_sett
     )
     prompt_store.connection().commit()
     publication.publish(server._drafts_db(), document_id, "docs", expected_revision=2)
-    assert destinations.destination_coordinates(calls[1][0]) == {
+    assert calls[1][0].coordinates() == {
         "host": "github.com",
         "owner": "team",
         "repo": "handbook",
@@ -330,7 +330,7 @@ def test_failed_publication_can_retry_and_binding_host_drift_is_rejected(
     document_id = document(db)
     calls = 0
 
-    def deliver(config: DestinationConfig, item: DeliveryDocument) -> Delivery:
+    def deliver(config: GitHubConfig, item: DeliveryDocument) -> Delivery:
         nonlocal calls
         calls += 1
         if calls == 1:
@@ -382,7 +382,7 @@ def test_two_publications_cannot_complete_out_of_revision_order(
     second_entered = threading.Event()
     errors: list[Exception] = []
 
-    def deliver(config: DestinationConfig, item: DeliveryDocument) -> Delivery:
+    def deliver(config: GitHubConfig, item: DeliveryDocument) -> Delivery:
         if item.body == "First body":
             first_entered.set()
             assert release_first.wait(3)

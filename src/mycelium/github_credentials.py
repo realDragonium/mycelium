@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import sqlite3
 from collections.abc import Mapping
+from dataclasses import dataclass
 
 from pydantic import (
     BaseModel,
@@ -94,13 +95,24 @@ def choices() -> list[Choice]:
     ]
 
 
-def documentation_settings(
+@dataclass(frozen=True)
+class Credential:
+    """The host a binding may send its credential to, and the one reference
+    that names the credential."""
+
+    host: str
+    token_env: str | None = None
+    connection: str | None = None
+
+
+def documentation_credential(
     name: str, owner: str, repo: str, conn: sqlite3.Connection | None = None
-) -> dict[str, str]:
+) -> Credential:
     from . import github_connections
 
     if name.startswith(github_connections.PREFIX):
         connection = github_connections.resolve(name, conn)
         connection.require_target(owner, repo)
-        return {"host": connection.host, "connection": connection.name}
-    return resolve(name, conn).model_dump()
+        return Credential(host=connection.host, connection=connection.name)
+    binding = resolve(name, conn)
+    return Credential(host=binding.host, token_env=binding.token_env)

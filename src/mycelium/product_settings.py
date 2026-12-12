@@ -34,7 +34,7 @@ from .model_settings import Conflict, Unavailable
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
-    from .docgen.destinations import DestinationConfig
+    from .docgen.github_destination import GitHubConfig
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS product_settings (
@@ -327,46 +327,31 @@ class DestinationSettings(SettingsModel):
     base_branch: str = Field(min_length=1, max_length=200)
     binding: str = Field(min_length=1, max_length=200)
 
-    def destination(self, conn: sqlite3.Connection | None = None) -> DestinationConfig:
-        from .docgen.destinations import DestinationConfig
+    def destination(self, conn: sqlite3.Connection | None = None) -> GitHubConfig:
+        from .docgen.github_destination import GitHubConfig
 
-        binding = github_credentials.documentation_settings(
+        credential = github_credentials.documentation_credential(
             self.binding, self.owner, self.repo, conn
         )
-        return DestinationConfig(
-            self.name,
-            "github",
-            self.path_template,
-            {
-                **self.model_dump(exclude={"name", "path_template", "binding"}),
-                **binding,
-            },
+        return GitHubConfig(
+            name=self.name,
+            path_template=self.path_template,
+            owner=self.owner,
+            repo=self.repo,
+            base_branch=self.base_branch,
+            host=credential.host,
+            token_env=credential.token_env,
+            connection=credential.connection,
         )
 
     @model_validator(mode="after")
     def validate_coordinates(self) -> DestinationSettings:
-        from .docgen.destinations import (
-            DestinationConfig,
-            DestinationError,
-            _validate_path_template,
-        )
-        from .docgen.github_destination import parse_config
+        from .docgen.destinations import DestinationError, _validate_path_template
+        from .docgen.github_destination import validate_repository
 
         try:
             _validate_path_template(self.name, self.path_template)
-            parse_config(
-                DestinationConfig(
-                    self.name,
-                    "github",
-                    self.path_template,
-                    {
-                        "owner": self.owner,
-                        "repo": self.repo,
-                        "base_branch": self.base_branch,
-                        "token_env": "BINDING",
-                    },
-                )
-            )
+            validate_repository(self.name, self.owner, self.repo, self.base_branch)
         except DestinationError:
             raise ValueError(
                 "Destination repository, branch, or path template is invalid."
@@ -645,7 +630,7 @@ def validate_secrets(settings: Body, *, conn: sqlite3.Connection | None = None) 
         return
     bindings = github_credentials.load(conn)
     for item in settings.destinations:
-        github_credentials.documentation_settings(
+        github_credentials.documentation_credential(
             item.binding, item.owner, item.repo, conn
         )
     credentials = [

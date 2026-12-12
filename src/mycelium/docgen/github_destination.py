@@ -30,7 +30,6 @@ from .. import media_formats
 from .destinations import (
     Delivery,
     DeliveryDocument,
-    DestinationConfig,
     DestinationError,
     MediaFile,
     _scrub,
@@ -43,9 +42,6 @@ _HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]+)?\Z")
 _TOKEN_ENV_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\Z")
 _BRANCH_PART_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\Z")
 _OBJECT_ID_RE = re.compile(r"^(?:[0-9A-Fa-f]{40}|[0-9A-Fa-f]{64})\Z")
-_CONFIG_FIELDS = frozenset(
-    {"owner", "repo", "token_env", "connection", "host", "base_branch"}
-)
 _ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
 _ACTIVE_CREDENTIALS: ContextVar[tuple[str, ...]] = ContextVar(
     "document_delivery_credentials", default=()
@@ -136,91 +132,62 @@ def _parse(
         return model.model_validate(payload)
     except ValidationError:
         raise DestinationError(
-            f"destination {config.destination.name!r} returned an invalid {name} "
-            "response"
+            f"destination {config.name!r} returned an invalid {name} response"
         ) from None
 
 
 @dataclass(frozen=True)
 class GitHubConfig:
-    destination: DestinationConfig
+    """A GitHub destination. Constructing one validates where it publishes and
+    which credential it names, so holders need not check again."""
+
+    name: str
+    path_template: str
     owner: str
     repo: str
-    token_env: str | None
     base_branch: str
-    host: str = "github.com"
+    host: str
+    token_env: str | None = None
     connection: str | None = None
 
-    @classmethod
-    def parse(cls, destination: DestinationConfig) -> GitHubConfig:
-        entry = destination.settings
-        if not isinstance(entry, dict):
-            raise DestinationError(
-                f"destination {destination.name!r} config must be a JSON object"
-            )
-        if set(entry) - _CONFIG_FIELDS:
-            raise DestinationError(
-                f"destination {destination.name!r} config contains an unknown field"
-            )
-
-        owner = _required_string(destination.name, entry, "owner")
-        repo = _required_string(destination.name, entry, "repo")
-        if ("token_env" in entry) == ("connection" in entry):
+    def __post_init__(self) -> None:
+        validate_repository(self.name, self.owner, self.repo, self.base_branch)
+        _validate_host(self.name, self.host)
+        if (self.token_env is None) == (self.connection is None):
             raise DestinationError(
                 "A GitHub destination requires exactly one credential reference."
             )
-        token_env = (
-            _required_string(destination.name, entry, "token_env")
-            if "token_env" in entry
-            else None
-        )
-        connection = (
-            _required_string(destination.name, entry, "connection")
-            if "connection" in entry
-            else None
-        )
-        base_branch = _required_string(destination.name, entry, "base_branch")
-        host = _optional_string(destination.name, entry, "host", "github.com")
-        return cls(
-            destination=destination,
-            owner=_validate(destination.name, "owner", owner, _OWNER_REPO_RE),
-            repo=_validate(destination.name, "repo", repo, _OWNER_REPO_RE),
-            token_env=_validate(destination.name, "token_env", token_env, _TOKEN_ENV_RE)
-            if token_env is not None
-            else None,
-            connection=connection,
-            base_branch=_validate_branch(destination.name, base_branch),
-            host=_validate_host(destination.name, host),
-        )
+        if self.token_env is not None:
+            _validate(self.name, "token_env", self.token_env, _TOKEN_ENV_RE)
+
+    def coordinates(self) -> dict[str, str]:
+        return {
+            "host": self.host,
+            "owner": self.owner,
+            "repo": self.repo,
+            "base_branch": self.base_branch,
+        }
 
 
-def parse_config(destination: DestinationConfig) -> GitHubConfig:
-    return GitHubConfig.parse(destination)
-
-
-def coordinates(destination: DestinationConfig) -> dict[str, str]:
-    config = GitHubConfig.parse(destination)
-    return {
-        "host": config.host,
-        "owner": config.owner,
-        "repo": config.repo,
-        "base_branch": config.base_branch,
-    }
+def validate_repository(name: str, owner: str, repo: str, base_branch: str) -> None:
+    _validate(name, "owner", owner, _OWNER_REPO_RE)
+    _validate(name, "repo", repo, _OWNER_REPO_RE)
+    _validate_branch(name, base_branch)
 
 
 def deliver(
-    destination: DestinationConfig,
+    config: GitHubConfig,
     document: DeliveryDocument,
     env: Mapping[str, str] | None = None,
     *,
     client: httpx.Client | None = None,
 ) -> Delivery:
     return _call(
-        destination,
+        config,
         env,
         client,
         "delivery",
-        lambda active, config, token: _deliver(active, config, document, token),
+        lambda active, token: _deliver(active, config, document, token),
     )
 
 
@@ -258,15 +225,13 @@ def _with_media_files(
 
 
 def pull_request_state(
-    destination: DestinationConfig,
+    config: GitHubConfig,
     number: int,
     env: Mapping[str, str] | None = None,
     *,
     client: httpx.Client | None = None,
 ) -> PullRequestState:
-    def fetch(
-        active: httpx.Client, config: GitHubConfig, token: str
-    ) -> PullRequestState:
+    def fetch(active: httpx.Client, token: str) -> PullRequestState:
         payload = _request_json(active, config, token, "GET", f"/pulls/{number}")
         pull = _parse(config, _Pull, payload, "pull request")
         if (
@@ -274,33 +239,30 @@ def pull_request_state(
             or pull.base.ref != config.base_branch
         ):
             raise DestinationError(
-                f"destination {config.destination.name!r} returned an invalid pull "
-                "request response"
+                f"destination {config.name!r} returned an invalid pull request response"
             )
         if pull.merged:
             return "merged"
         if pull.state in ("open", "closed"):
             return "open" if pull.state == "open" else "closed"
         raise DestinationError(
-            f"destination {config.destination.name!r} returned an invalid pull "
-            "request response"
+            f"destination {config.name!r} returned an invalid pull request response"
         )
 
-    return _call(destination, env, client, "pull request read", fetch)
+    return _call(config, env, client, "pull request read", fetch)
 
 
 _Result = TypeVar("_Result")
 
 
 def _call(
-    destination: DestinationConfig,
+    config: GitHubConfig,
     env: Mapping[str, str] | None,
     client: httpx.Client | None,
     action: str,
-    operation: Callable[[httpx.Client, GitHubConfig, str], _Result],
+    operation: Callable[[httpx.Client, str], _Result],
 ) -> _Result:
     """Run one operation with the destination's credential, scrubbing every error."""
-    config = GitHubConfig.parse(destination)
     e = os.environ if env is None else env
     token = _access_token(config, e)
     credentials = tuple(_configured_credentials(e, token))
@@ -312,15 +274,15 @@ def _call(
     context = _ACTIVE_CREDENTIALS.set(credentials)
     try:
         if client is not None:
-            return operation(client, config, token)
+            return operation(client, token)
         with _client(config, token) as owned_client:
-            return operation(owned_client, config, token)
+            return operation(owned_client, token)
     except DestinationError as exc:
         raise DestinationError(_scrub(str(exc), list(credentials))) from None
     except Exception as exc:
         raise DestinationError(
             _scrub(
-                f"destination {destination.name!r} {action} failed: {exc}",
+                f"destination {config.name!r} {action} failed: {exc}",
                 list(credentials),
             )
         ) from None
@@ -332,7 +294,7 @@ def _deleted_in_review(
     config: GitHubConfig, path: str, branch: str
 ) -> DestinationError:
     return DestinationError(
-        f"destination {config.destination.name!r} has no {path} on {branch}: "
+        f"destination {config.name!r} has no {path} on {branch}: "
         "someone deleted it in the open pull request. Restore the file there, or "
         "close the pull request if the document should not be published."
     )
@@ -378,7 +340,7 @@ def _deliver(
     document: DeliveryDocument,
     token: str,
 ) -> Delivery:
-    path = document.delivered_path or render_path(config.destination, document)
+    path = document.delivered_path or render_path(config, document)
     document, media_files = _with_media_files(document, path)
     branch = _branch_name(config, document)
     credentials = list(_ACTIVE_CREDENTIALS.get()) or [token]
@@ -388,12 +350,12 @@ def _deliver(
         for value in (path, branch)
     ):
         raise DestinationError(
-            f"destination {config.destination.name!r} derived a credential-bearing "
+            f"destination {config.name!r} derived a credential-bearing "
             "coordinate from the document"
         )
     if branch == config.base_branch:
         raise DestinationError(
-            f"destination {config.destination.name!r} derived its configured base "
+            f"destination {config.name!r} derived its configured base "
             "branch from the document"
         )
     reuse_branch = (
@@ -415,7 +377,7 @@ def _deliver(
         if current.content_revision == intended_revision and not media_files:
             reference = _review(config, document, branch, client, token)
             return Delivery(
-                destination=config.destination.name,
+                destination=config.name,
                 path=path,
                 reference=reference,
                 content_revision=intended_revision,
@@ -446,7 +408,7 @@ def _deliver(
     )
     reference = _review(config, document, branch, client, token)
     return Delivery(
-        destination=config.destination.name,
+        destination=config.name,
         path=path,
         reference=reference,
         content_revision=content_sha,
@@ -479,8 +441,7 @@ def _delivery_base(
     )
     if token and token in parent_sha:
         raise DestinationError(
-            f"destination {config.destination.name!r} returned an invalid branch "
-            "response"
+            f"destination {config.name!r} returned an invalid branch response"
         )
     if not reuse_branch:
         base_sha, tree_sha = _base(config, client, token)
@@ -541,7 +502,7 @@ def _file(
     file = _parse(config, _File, payload, "file")
     if file.encoding != "base64":
         raise DestinationError(
-            f"destination {config.destination.name!r} returned an invalid file response"
+            f"destination {config.name!r} returned an invalid file response"
         )
     content_revision = _object_id(config, file.sha, "file")
     try:
@@ -550,11 +511,11 @@ def _file(
         )
     except (ValueError, UnicodeDecodeError):
         raise DestinationError(
-            f"destination {config.destination.name!r} returned an invalid file response"
+            f"destination {config.name!r} returned an invalid file response"
         ) from None
     if content_revision != _git_blob_id(body):
         raise DestinationError(
-            f"destination {config.destination.name!r} returned an invalid file response"
+            f"destination {config.name!r} returned an invalid file response"
         )
     return CurrentDocument(body=body, content_revision=content_revision)
 
@@ -592,7 +553,7 @@ def _blob(
     content_sha = _sha(config, payload, "blob")
     if content_sha != expected_sha:
         raise DestinationError(
-            f"destination {config.destination.name!r} returned an invalid blob response"
+            f"destination {config.name!r} returned an invalid blob response"
         )
     return content_sha
 
@@ -611,7 +572,7 @@ def _media_blob(
     content_sha = _sha(config, payload, "blob")
     if content_sha != _git_object_id(item.data):
         raise DestinationError(
-            f"destination {config.destination.name!r} returned an invalid blob response"
+            f"destination {config.name!r} returned an invalid blob response"
         )
     return content_sha
 
@@ -708,8 +669,7 @@ def _set_branch(
         or returned.object.sha != commit_sha
     ):
         raise DestinationError(
-            f"destination {config.destination.name!r} returned an invalid branch "
-            "update response"
+            f"destination {config.name!r} returned an invalid branch update response"
         )
 
 
@@ -770,14 +730,13 @@ def _review_reference(config: GitHubConfig, payload: JsonValue, branch: str) -> 
         != _ascii_lower(f"{config.owner}/{config.repo}")
     ):
         raise DestinationError(
-            f"destination {config.destination.name!r} returned an invalid review "
-            "response"
+            f"destination {config.name!r} returned an invalid review response"
         )
     reference = pull.html_url
     credentials = list(_ACTIVE_CREDENTIALS.get())
     if any(credential and credential in reference for credential in credentials):
         raise DestinationError(
-            f"destination {config.destination.name!r} returned a credential-bearing "
+            f"destination {config.name!r} returned a credential-bearing "
             "review reference"
         )
     return reference
@@ -787,8 +746,7 @@ def _pull_number(config: GitHubConfig, reference: str) -> int:
     """The number in a reference `_valid_reference` accepted: `.../pull/<n>`."""
     if not _valid_reference(config, reference):
         raise DestinationError(
-            f"destination {config.destination.name!r} returned an invalid review "
-            "response"
+            f"destination {config.name!r} returned an invalid review response"
         )
     return int(reference.rsplit("/", 1)[1])
 
@@ -907,7 +865,7 @@ def _request_json(
     except httpx.HTTPError as exc:
         raise DestinationError(
             _scrub(
-                f"destination {config.destination.name!r} request failed: {exc}",
+                f"destination {config.name!r} request failed: {exc}",
                 credentials,
             )
         ) from None
@@ -920,24 +878,24 @@ def _request_json(
         return None
     if branch_moved_on_conflict and response.status_code in {409, 422}:
         raise DestinationError(
-            f"destination {config.destination.name!r} branch moved during delivery"
+            f"destination {config.name!r} branch moved during delivery"
         )
     if not response.is_success:
         detail = _scrub(response.text, credentials)[:500]
         raise DestinationError(
-            f"destination {config.destination.name!r} request failed with HTTP "
+            f"destination {config.name!r} request failed with HTTP "
             f"{response.status_code}: {detail}"
         ) from None
     try:
         payload = response.json()
     except ValueError:
         raise DestinationError(
-            f"destination {config.destination.name!r} returned an invalid JSON response"
+            f"destination {config.name!r} returned an invalid JSON response"
         ) from None
     expected_type = list if expect_list else dict
     if not isinstance(payload, expected_type):
         raise DestinationError(
-            f"destination {config.destination.name!r} returned an invalid response"
+            f"destination {config.name!r} returned an invalid response"
         )
     return payload
 
@@ -977,8 +935,7 @@ def _branch_name(config: GitHubConfig, document: DeliveryDocument) -> str:
     parts = (document.slug, document.id)
     if any(not _BRANCH_PART_RE.match(part) or ".." in part for part in parts):
         raise DestinationError(
-            f"destination {config.destination.name!r} cannot derive a branch from "
-            "the document"
+            f"destination {config.name!r} cannot derive a branch from the document"
         )
     return f"mycelium/docs/{document.slug}-{document.id}"
 
@@ -990,8 +947,7 @@ def _sha(config: GitHubConfig, payload: JsonObject, object_name: str) -> str:
 def _object_id(config: GitHubConfig, value: object, object_name: str) -> str:
     if not isinstance(value, str) or not _OBJECT_ID_RE.fullmatch(value):
         raise DestinationError(
-            f"destination {config.destination.name!r} returned an invalid "
-            f"{object_name} response"
+            f"destination {config.name!r} returned an invalid {object_name} response"
         )
     return value
 
@@ -1069,7 +1025,8 @@ def _validate_host(name: str, value: str) -> str:
 
 def _validate_branch(name: str, value: str) -> str:
     invalid = (
-        not value.isascii()
+        not value
+        or not value.isascii()
         or value.startswith(("-", "/", "."))
         or value.endswith(("/", "."))
         or "//" in value
@@ -1087,22 +1044,4 @@ def _validate_branch(name: str, value: str) -> str:
             f"destination {name!r} has an invalid 'base_branch' value "
             "(must be a valid Git branch name)"
         )
-    return value
-
-
-def _required_string(name: str, entry: dict[str, object], field: str) -> str:
-    value = entry.get(field)
-    if not isinstance(value, str) or not value.strip():
-        raise DestinationError(
-            f"destination {name!r} is missing required config field {field!r}"
-        )
-    return value
-
-
-def _optional_string(
-    name: str, entry: dict[str, object], field: str, default: str
-) -> str:
-    value = entry.get(field, default)
-    if not isinstance(value, str) or not value.strip():
-        raise DestinationError(f"destination {name!r} has an invalid {field!r} value")
     return value
