@@ -5,12 +5,13 @@ import sqlite3
 
 import pytest
 
-import test_ask as ask_fixtures
-import test_docgen as doc_fixtures
+import ask_helpers
+import docgen_helpers
+import model_fakes
+from app_helpers import _app
 from mycelium import ai, ai_prompts, auth, draft_review_model, prompt_store
 from mycelium import documentation_profiles as profiles
 from mycelium.draft_review_store import Assessment
-from test_prompt_texts import _app
 
 
 @pytest.fixture
@@ -115,29 +116,29 @@ def test_editor_api_lists_all_actions_previews_unsaved_text_and_checks_roles(
 
 def test_ask_keeps_one_snapshot_across_turns_and_next_run_uses_edit(db, monkeypatch):
     save(db, "ask", "FIRST ASK INSTRUCTIONS")
-    create = ask_fixtures.FakeAnthropic.create
+    create = model_fakes.FakeAnthropic.create
 
     def changing_create(self, **kwargs):
         save(db, "ask", "LATER ASK INSTRUCTIONS")
         return create(self, **kwargs)
 
-    monkeypatch.setattr(ask_fixtures.FakeAnthropic, "create", changing_create)
+    monkeypatch.setattr(model_fakes.FakeAnthropic, "create", changing_create)
     responses = [
-        ask_fixtures._message(
-            [ask_fixtures._tool_use("search_statements", {"query": "retry"})]
+        model_fakes._message(
+            [model_fakes._tool_use("search_statements", {"query": "retry"})]
         ),
-        ask_fixtures._message(
+        model_fakes._message(
             [
-                ask_fixtures._tool_use(
+                model_fakes._tool_use(
                     "search_statements", {"query": "retry", "adjacency_sources": ["s1"]}
                 )
             ]
         ),
-        ask_fixtures._message(
-            [ask_fixtures._tool_use("submit_answer", ask_fixtures._submit_input())]
+        model_fakes._message(
+            [model_fakes._tool_use("submit_answer", ask_helpers._submit_input())]
         ),
     ]
-    result, client, _ = ask_fixtures._run(responses)
+    result, client, _ = ask_helpers._run(responses)
     assert len(client.calls) >= 3
     for request in client.calls:
         system = json.dumps(request["system"])
@@ -145,13 +146,13 @@ def test_ask_keeps_one_snapshot_across_turns_and_next_run_uses_edit(db, monkeypa
         assert "LATER ASK INSTRUCTIONS" not in system
         assert "ANTI-PREMATURE-CLOSURE" in system
     assert result.trace["prompts"][0]["version"] == 1
-    later, client, _ = ask_fixtures._run(responses)
+    later, client, _ = ask_helpers._run(responses)
     assert "LATER ASK INSTRUCTIONS" in json.dumps(client.calls[0]["system"])
     assert later.trace["prompts"][0]["version"] > 1
 
 
 def test_document_writer_and_reviewer_keep_separate_admitted_instructions(db):
-    doc_fixtures._save_set(
+    docgen_helpers._save_set(
         db,
         "kb-authoring",
         {"guidance": "Use facts", "exposure": "Public only", "how-to": "Steps"},
@@ -164,10 +165,10 @@ def test_document_writer_and_reviewer_keep_separate_admitted_instructions(db):
     )
     save(db, "docgen", "LATER WRITER")
     save(db, "document_review", "LATER REVIEWER")
-    client = doc_fixtures.FakeAnthropic(
-        [doc_fixtures._emit(), doc_fixtures._review_ok()]
+    client = model_fakes.FakeAnthropic(
+        [docgen_helpers._emit(), docgen_helpers._review_ok()]
     )
-    result = doc_fixtures._run(
+    result = docgen_helpers._run(
         client,
         guideline_set="kb-authoring",
         document_type="how-to",

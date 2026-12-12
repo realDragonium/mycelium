@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from docgen_helpers import _profile
 from mycelium import (
     audiences,
     auth,
@@ -14,8 +15,8 @@ from mycelium import (
     setup_checklist,
     store,
 )
+from review_helpers import _app
 from settings_helpers import save_model, set_review_controls
-from test_reviewed_application import _app
 
 
 @pytest.fixture
@@ -73,7 +74,6 @@ def test_steps_complete_from_saved_settings(client, monkeypatch):
         ),
         auth.LOCAL_ADMIN,
     )
-    from test_document_maintenance import _profile
 
     _profile(None, "external-technical")
     set_review_controls(mode="off")

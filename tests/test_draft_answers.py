@@ -16,8 +16,8 @@ from mycelium import (
 )
 from mycelium.draft_review_store import Answer, Assessment, ReviewRun
 from product_settings_helpers import set_product
+from review_helpers import _principal
 from settings_helpers import save_model, set_review_controls
-from test_reviewed_application import _principal
 
 
 def _assessment(label: str) -> Assessment:

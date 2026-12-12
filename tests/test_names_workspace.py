@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from app_helpers import _app
 from mycelium import (
     auth,
     backup,
@@ -16,7 +17,6 @@ from mycelium import (
 )
 from mycelium import names_workspace as names
 from mycelium.server import names_workspace as workspace_tools
-from test_auth import _app
 
 
 @pytest.fixture

@@ -18,6 +18,7 @@ from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 from starlette.middleware.sessions import SessionMiddleware
 
+from github_delivery_helpers import _document, _responses
 from mycelium import (
     auth,
     github_app,
@@ -410,8 +411,6 @@ def test_jwt_is_signed_and_short_lived(app_config: github_app.AppConfig):
 
 
 def test_app_token_flows_through_pr_delivery(web: TestClient):
-    from test_document_destinations import _document, _responses
-
     name = connect(web)
     config = github_destination.GitHubConfig(
         name="docs",

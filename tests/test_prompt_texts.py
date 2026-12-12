@@ -5,35 +5,15 @@ import pathlib
 import sqlite3
 
 import pytest
-from fastapi.testclient import TestClient
 
-from mycelium import auth, auth_store, prompt_store, runtime, server, store
+from app_helpers import _app, _reset_server
+from mycelium import auth, prompt_store, runtime, server, store
 
 
 def _conn() -> sqlite3.Connection:
     conn = prompt_store.connect(":memory:")
     prompt_store.migrate(conn)
     return conn
-
-
-def _reset_server() -> None:
-    store.reset_substrate()
-    auth_store.reset()
-    prompt_store.reset()
-    runtime.ctx = None
-
-
-def _app(tmp_path, monkeypatch, *, auth_mode: str = "off"):
-    monkeypatch.setenv("MYCELIUM_DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("MYCELIUM_AUTH", auth_mode)
-    monkeypatch.setenv("MYCELIUM_SESSION_SECRET", "test-session-secret")
-    _reset_server()
-    from mycelium import embed
-
-    monkeypatch.setattr(embed, "embed", lambda t: [0.0] * 768)
-    from mycelium.http import create_app
-
-    return TestClient(create_app())
 
 
 @contextlib.contextmanager

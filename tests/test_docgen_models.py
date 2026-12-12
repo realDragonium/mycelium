@@ -10,6 +10,7 @@ import httpx
 import pytest
 from pydantic import JsonValue
 
+from docgen_helpers import FakeGapReporter, _substrate
 from mycelium import (
     ai,
     auth,
@@ -23,7 +24,6 @@ from mycelium.docgen.config import DocgenConfig, model_choices, resolve_provider
 from mycelium.docgen.loop import _execute
 from mycelium.docgen.schema import DocumentWritten, NothingWritten
 from settings_helpers import assume_configured_models, save_model
-from test_docgen import FakeGapReporter, _substrate
 
 
 @pytest.fixture(autouse=True)

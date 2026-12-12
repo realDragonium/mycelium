@@ -7,7 +7,7 @@ import sqlite3
 import pytest
 from fastapi.testclient import TestClient
 
-import test_oauth as oauth_flow
+import oauth_helpers
 from mycelium import auth, auth_store, embed, runtime, store
 
 ISSUER = "https://issuer"
@@ -271,7 +271,7 @@ def _block_admin_domain() -> None:
 
 def test_oauth_code_exchange_refuses_a_user_blocked_since_consent(client):
     raw = _admin_headers()["Authorization"].removeprefix("Bearer ")
-    consent, client_id, verifier = oauth_flow._consent(client, admin_bearer=raw)
+    consent, client_id, verifier = oauth_helpers._consent(client, admin_bearer=raw)
     _block_admin_domain()
     from urllib.parse import parse_qs, urlparse
 
@@ -291,9 +291,9 @@ def test_oauth_code_exchange_refuses_a_user_blocked_since_consent(client):
 
 def test_oauth_refresh_refuses_a_user_blocked_since_the_grant(client):
     raw = _admin_headers()["Authorization"].removeprefix("Bearer ")
-    r, client_id, _, _ = oauth_flow._full_flow(client, admin_bearer=raw)
+    r, client_id, _, _ = oauth_helpers._full_flow(client, admin_bearer=raw)
     _block_admin_domain()
-    r = oauth_flow._refresh(client, r.json()["refresh_token"], client_id)
+    r = oauth_helpers._refresh(client, r.json()["refresh_token"], client_id)
     assert r.json()["error"] == "invalid_grant"
 
 

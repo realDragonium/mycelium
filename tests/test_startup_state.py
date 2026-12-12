@@ -13,8 +13,8 @@ from mycelium import draft_review_runs, quarantine, request_timing, tracing
 from mycelium.docgen import destinations, github_destination
 from mycelium.http import create_app, main
 from mycelium.server import startup
+from review_helpers import _app
 from settings_helpers import set_review_controls
-from test_reviewed_application import _app
 
 
 @pytest.fixture

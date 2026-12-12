@@ -7,6 +7,7 @@ import json
 
 import pytest
 
+from app_helpers import _app
 from mycelium import (
     ai,
     audiences,
@@ -272,8 +273,6 @@ def test_unknown_duplicate_and_dismissed_proposals_are_dropped():
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    from test_prompt_texts import _app
-
     monkeypatch.setattr(
         doc_runs,
         "_default_runner",

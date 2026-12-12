@@ -17,6 +17,7 @@ from mycelium import (
     store,
     timestamps,
 )
+from review_helpers import _app
 
 # Now rather than a fixed date: "connect next" filters claims by the clock.
 NOW = datetime.now(UTC)
@@ -617,8 +618,6 @@ def test_summaries_count_holders_and_outcomes(conn, drafts):
 
 @pytest.fixture
 def app(tmp_path, monkeypatch):
-    from test_reviewed_application import _app
-
     with _app(tmp_path, monkeypatch) as client:
         yield client
 

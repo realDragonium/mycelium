@@ -6,8 +6,9 @@ from collections.abc import Sequence
 import httpx
 from pydantic import JsonValue, TypeAdapter
 
-import test_ask as ask_fixtures
-import test_ingest as ingest_fixtures
+import ask_helpers
+import ingest_helpers
+import model_fakes
 from mycelium import ai
 from mycelium.ask import run_ask
 from mycelium.ask.config import AskConfig
@@ -51,25 +52,25 @@ def _transport(
 def test_openai_question_batches_reads_and_retains_grounded_answer(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "test-only")
     responses = [
-        ask_fixtures._message(
+        model_fakes._message(
             [
-                ask_fixtures._tool_use("search_statements", {"query": "retry"}, "one"),
-                ask_fixtures._tool_use(
+                model_fakes._tool_use("search_statements", {"query": "retry"}, "one"),
+                model_fakes._tool_use(
                     "search_statements", {"query": "embed retry"}, "two"
                 ),
             ]
         ),
-        ask_fixtures._message(
+        model_fakes._message(
             [
-                ask_fixtures._tool_use(
+                model_fakes._tool_use(
                     "search_statements",
                     {"query": "retry conditions", "adjacency_sources": ["s1"]},
                     "adj",
                 )
             ]
         ),
-        ask_fixtures._message(
-            [ask_fixtures._tool_use("submit_answer", ask_fixtures._submit_input())]
+        model_fakes._message(
+            [model_fakes._tool_use("submit_answer", ask_helpers._submit_input())]
         ),
     ]
     requests: list[dict[str, JsonValue]] = []
@@ -77,7 +78,7 @@ def test_openai_question_batches_reads_and_retains_grounded_answer(monkeypatch):
         result = run_ask(
             "why does it retry?",
             client=client,
-            substrate=ask_fixtures.FakeSubstrate(
+            substrate=ask_helpers.FakeSubstrate(
                 {
                     "recon": [{"id": "stm_1", "text": "retry"}],
                     "search_statements": [{"id": "stm_1", "text": "retry"}],
@@ -101,22 +102,18 @@ def test_openai_question_batches_reads_and_retains_grounded_answer(monkeypatch):
 
 def test_openai_ingest_reconciles_and_only_emits_a_draft(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "test-only")
-    responses = ingest_fixtures._reconcile_then_adjacency() + [
-        ingest_fixtures._message(
-            [
-                ingest_fixtures._tool_use(
-                    "emit_draft", ingest_fixtures._good_new_op_emit()
-                )
-            ]
+    responses = ingest_helpers._reconcile_then_adjacency() + [
+        model_fakes._message(
+            [model_fakes._tool_use("emit_draft", ingest_helpers._good_new_op_emit())]
         )
     ]
     requests: list[dict[str, JsonValue]] = []
-    emitter = ingest_fixtures.FakeEmitter()
+    emitter = ingest_helpers.FakeEmitter()
     with httpx.Client(transport=_transport(responses, requests)) as client:
         result = run_ingest(
             "An invite is submitted.",
             client=client,
-            substrate=ingest_fixtures.FakeSubstrate(),
+            substrate=ingest_helpers.FakeSubstrate(),
             emitter=emitter,
             config=IngestConfig(provider="openai", model="ingestion-model"),
         )

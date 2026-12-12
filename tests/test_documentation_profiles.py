@@ -7,6 +7,7 @@ from dataclasses import asdict
 
 import pytest
 
+from app_helpers import _app
 from mycelium import (
     ai_prompts,
     audiences,
@@ -17,7 +18,6 @@ from mycelium import (
     server,
 )
 from mycelium import documentation_profiles as profiles
-from test_prompt_texts import _app
 
 
 @pytest.fixture

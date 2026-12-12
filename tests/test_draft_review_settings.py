@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 import httpx
 import pytest
 
+from backup_helpers import _seed_substrate
 from mycelium import (
     auth,
     backup,
@@ -23,17 +24,18 @@ from mycelium import (
     draft_review_settings as settings,
 )
 from mycelium.server import draft_application
-from settings_helpers import assume_configured_models, offer_models
-from test_backup import _seed_substrate
-from test_internal_draft_review import (
+from review_helpers import (
+    _accepted_review,
     _assessment,
     _draft,
+    _principal,
     _request,
     _result,
-    _set_review_controls,
     _set_review_model,
 )
-from test_internal_draft_review import running_app as running_app
+from review_helpers import running_app as running_app
+from settings_helpers import assume_configured_models, offer_models
+from settings_helpers import set_review_controls as _set_review_controls
 
 
 @pytest.fixture(autouse=True)
@@ -1026,8 +1028,6 @@ def test_off_save_repairs_review_setup_without_credentials(
 def test_manual_application_permission_is_independent_of_automatic_review_setup(
     configured_app,
 ):
-    from test_reviewed_application import _accepted_review, _principal
-
     client, _ = configured_app
     draft_id = _draft()
     assert (
@@ -1054,8 +1054,6 @@ def test_manual_application_permission_is_independent_of_automatic_review_setup(
 def test_manual_application_checks_permission_after_waiting_for_write_lock(
     configured_app, monkeypatch
 ):
-    from test_reviewed_application import _accepted_review, _principal
-
     client, _ = configured_app
     draft_id = _draft()
     assert (

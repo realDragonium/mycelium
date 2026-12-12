@@ -6,15 +6,11 @@ mismatch, replayed code, expired code, wrong redirect_uri, OAuth
 endpoints 404 when auth is off).
 """
 
-import base64
-import hashlib
-import re
-import secrets
-
 import pytest
 from fastapi.testclient import TestClient
 
 from mycelium import auth, auth_store, runtime, store
+from oauth_helpers import _consent, _consent_id, _full_flow, _pkce_pair, _refresh
 
 
 def _reset_server() -> None:
@@ -47,28 +43,6 @@ def _admin_bearer(conn) -> tuple[str, str]:
         )
         raw, _ = auth.issue_token(conn, user_id=uid, name="bootstrap", scope="admin")
     return raw, uid
-
-
-def _consent_id(html: str) -> str:
-    """Read the consent id out of the rendered page.
-
-    The form carries nothing else, so a test that wants to answer a consent
-    has to go through the page — the same as a browser.
-    """
-    m = re.search(r'name="consent_id" value="([^"]+)"', html)
-    assert m, f"no consent_id in consent page: {html[:400]}"
-    return m.group(1)
-
-
-def _pkce_pair() -> tuple[str, str]:
-    """Returns (code_verifier, code_challenge_S256)."""
-    verifier = secrets.token_urlsafe(48)
-    challenge = (
-        base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest())
-        .rstrip(b"=")
-        .decode("ascii")
-    )
-    return verifier, challenge
 
 
 # --- discovery ------------------------------------------------------------
@@ -265,91 +239,6 @@ def test_register_refuses_oversized_metadata(tmp_path, monkeypatch, body):
 
 
 # --- authorize → token ---------------------------------------------------
-
-
-def _full_flow(
-    client,
-    *,
-    admin_bearer: str,
-    redirect_uri: str = "http://localhost:6274/cb",
-    resource: str | None = None,
-    token_resource: str | None = None,
-):
-    """Drive the OAuth flow end-to-end as a logged-in admin. Returns the
-    raw token response — the caller asserts its status, so failure modes
-    can be driven through the same path as the happy one."""
-    consent, client_id, verifier = _consent(
-        client, admin_bearer=admin_bearer, redirect_uri=redirect_uri, resource=resource
-    )
-    from urllib.parse import parse_qs, urlparse
-
-    code = parse_qs(urlparse(consent.headers["location"]).query)["code"][0]
-    r = client.post(
-        "/token",
-        data={
-            "grant_type": "authorization_code",
-            "code": code,
-            "redirect_uri": redirect_uri,
-            "client_id": client_id,
-            "code_verifier": verifier,
-            **(
-                {"resource": token_resource if token_resource else resource}
-                if (resource or token_resource)
-                else {}
-            ),
-        },
-    )
-    return r, client_id, verifier, code
-
-
-def _consent(
-    client,
-    *,
-    admin_bearer: str,
-    redirect_uri: str = "http://localhost:6274/cb",
-    resource: str | None = None,
-):
-    """Register a client and drive it through consent. Returns the consent
-    redirect unasserted, so a test can inspect an authorization-stage
-    rejection as easily as a successful code."""
-    # Register the client (anonymous).
-    reg = client.post(
-        "/register",
-        json={"client_name": "Test client", "redirect_uris": [redirect_uri]},
-    ).json()
-    client_id = reg["client_id"]
-
-    verifier, challenge = _pkce_pair()
-    state = secrets.token_urlsafe(8)
-
-    # /authorize as the authenticated user (admin bearer impersonates the
-    # session — bearer auth and cookie auth both populate the principal).
-    r = client.get(
-        "/authorize",
-        params={
-            "client_id": client_id,
-            "redirect_uri": redirect_uri,
-            "response_type": "code",
-            "code_challenge": challenge,
-            "code_challenge_method": "S256",
-            "state": state,
-            "scope": "mcp",
-            **({"resource": resource} if resource else {}),
-        },
-        headers={"Authorization": f"Bearer {admin_bearer}"},
-    )
-    assert r.status_code == 200, r.text
-    # Approve. The form carries only the consent id; everything else is read
-    # back from the row written when the page was rendered.
-    r = client.post(
-        "/authorize/decide",
-        data={"consent_id": _consent_id(r.text), "decision": "allow"},
-        headers={"Authorization": f"Bearer {admin_bearer}"},
-        follow_redirects=False,
-    )
-    assert r.status_code == 302, r.text
-    assert r.headers["location"].startswith(redirect_uri)
-    return r, client_id, verifier
 
 
 def test_full_oauth_flow(tmp_path, monkeypatch):
@@ -1113,17 +1002,6 @@ def test_an_unknown_consent_is_refused(tmp_path, monkeypatch):
 
 
 # --- access-token expiry and refresh ----------------------------------------
-
-
-def _refresh(client, refresh_token: str, client_id: str):
-    return client.post(
-        "/token",
-        data={
-            "grant_type": "refresh_token",
-            "refresh_token": refresh_token,
-            "client_id": client_id,
-        },
-    )
 
 
 def _status_as(client, access_token: str) -> int:

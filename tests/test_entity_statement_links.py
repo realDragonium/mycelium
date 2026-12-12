@@ -2,46 +2,8 @@
 
 from __future__ import annotations
 
-import zlib
-
-import numpy as np
-from fastapi.testclient import TestClient
-
-from mycelium import embed, runtime, store
-
-
-def _embed(text: str) -> list[float]:
-    rng = np.random.default_rng(zlib.crc32(text.encode()) & 0xFFFFFFFF)
-    return rng.standard_normal(768).astype(np.float32).tolist()
-
-
-def _client(tmp_path, monkeypatch):
-    monkeypatch.setattr(embed, "embed", _embed)
-    monkeypatch.setenv("MYCELIUM_DATA_DIR", str(tmp_path))
-    store.reset_substrate()
-    runtime.ctx = None
-    from mycelium.http import create_app
-
-    return TestClient(create_app())
-
-
-def _stmt(client, text):
-    return client.post(
-        "/upsert-statement",
-        json={
-            "kind": "event",
-            "text": text,
-            "mentions": [],
-            "links": [],
-            "allow_phrasing_violations": True,
-        },
-    ).json()["statement_id"]
-
-
-def _entity(client, name):
-    return client.post("/upsert-entity", json={"name": name, "description": ""}).json()[
-        "entity_id"
-    ]
+from app_helpers import _client, _entity, _stmt
+from mycelium import store
 
 
 def test_add_links_rejects_mixed_batch_before_any_mutation(tmp_path, monkeypatch):

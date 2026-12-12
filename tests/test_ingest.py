@@ -19,6 +19,17 @@ from dataclasses import replace
 
 import pytest
 
+from ingest_helpers import (
+    _DEFAULT_KINDS,
+    FakeEmitter,
+    FakeSubstrate,
+    _emit_input,
+    _good_new_op_emit,
+    _ledger_row,
+    _op,
+    _reconcile_then_adjacency,
+)
+from model_fakes import _MIN_SCHEMA, FakeAnthropic, _message, _text, _tool_use
 from mycelium.ai import Usage
 from mycelium.ask.substrate import SubstrateError, ToolSpec
 from mycelium.ingest import (
@@ -30,215 +41,6 @@ from mycelium.ingest import (
 from mycelium.ingest.draft import RegistryError
 from mycelium.ingest.tools import EMIT_TOOL, build_tools, parse_emit_input
 from mycelium.product_settings import IngestSettings
-
-# --------------------------------------------------------------------------- #
-# Fakes
-# --------------------------------------------------------------------------- #
-
-
-def _usage(i: int = 10, o: int = 5):
-    return types.SimpleNamespace(
-        input_tokens=i,
-        output_tokens=o,
-        cache_read_input_tokens=0,
-        cache_creation_input_tokens=0,
-    )
-
-
-def _text(t: str):
-    return types.SimpleNamespace(type="text", text=t)
-
-
-def _tool_use(name: str, inp: dict, id: str = "tu"):
-    return types.SimpleNamespace(type="tool_use", id=id, name=name, input=inp)
-
-
-def _message(blocks, stop="tool_use"):
-    return types.SimpleNamespace(content=list(blocks), stop_reason=stop, usage=_usage())
-
-
-class FakeAnthropic:
-    """Scripts a sequence of model responses; records each request's kwargs."""
-
-    def __init__(self, responses):
-        self._responses = list(responses)
-        self.calls: list[dict] = []
-        self.messages = self  # so `client.messages.create(...)` lands here
-
-    def with_options(self, **_kw):
-        return self
-
-    def create(self, **kwargs):
-        self.calls.append(kwargs)
-        if not self._responses:
-            raise AssertionError("FakeAnthropic ran out of scripted responses")
-        return self._responses.pop(0)
-
-
-_MIN_SCHEMA = {"type": "object", "properties": {"query": {"type": "string"}}}
-
-#: The read surface the loop expects: vocab tools + reconcile/adjacency reads.
-_READ_NAMES = (
-    "list_statement_kinds",
-    "list_link_types",
-    "list_entity_link_types",
-    "search_statements",
-    "search_statements",
-    "grep_statements",
-    "discover_facts",
-    "find_duplicates",
-    "get_statements",
-)
-
-
-class FakeSubstrate:
-    """Canned read-primitive results; records calls."""
-
-    def __init__(self, results: dict | None = None):
-        self._results = results or {}
-        self.calls: list[tuple[str, dict]] = []
-        self._specs = [ToolSpec(n, n, _MIN_SCHEMA) for n in _READ_NAMES]
-
-    def tool_specs(self):
-        return list(self._specs)
-
-    def has(self, name):
-        return name in {s.name for s in self._specs}
-
-    def call(self, name, arguments):
-        self.calls.append((name, dict(arguments)))
-        value = self._results.get(name, [])
-        if isinstance(value, Exception):
-            raise SubstrateError(str(value))
-        if callable(value):
-            return value(arguments)
-        return value
-
-
-class FakeEmitter:
-    """Records the created draft + queued ops in memory. Mirrors
-    InProcessDraftEmitter's contract without a DB."""
-
-    def __init__(self, valid_kinds: set[str] | None = None):
-        self._valid = valid_kinds if valid_kinds is not None else set(_DEFAULT_KINDS)
-        self.created: list[str | None] = []
-        self.queued: list[tuple[str, str, dict]] = []  # (draft_id, kind, payload)
-        self.submitted: list[str] = []
-        self._n = 0
-
-    def valid_kinds(self) -> set[str]:
-        return set(self._valid)
-
-    def allowed_keys(self, kind: str) -> set[str]:
-        # The real emitter's answer, so the unexpected-key filter is exercised
-        # against real signatures.
-        from mycelium import server
-        from mycelium.ingest.draft import InProcessDraftEmitter
-
-        return InProcessDraftEmitter(server).allowed_keys(kind)
-
-    def create(
-        self,
-        *,
-        title: str | None,
-        kind: str,
-        payload: dict,
-        source_text: str | None = None,
-    ) -> tuple[str, int]:
-        draft_id = f"drf_{self._n + 1}"
-        seq = self.add_op(draft_id, kind, payload, source_text=source_text)
-        self._n += 1
-        self.created.append(title)
-        return draft_id, seq
-
-    def add_op(
-        self, draft_id: str, kind: str, payload: dict, *, source_text: str | None = None
-    ) -> int:
-        # mirror InProcessDraftEmitter: drop None-valued keys at queue time
-        clean = {k: v for k, v in payload.items() if v is not None}
-        self.queued.append((draft_id, kind, clean))
-        return len(self.queued)
-
-    def submit_aliases(self, draft_id: str) -> None:
-        self.submitted.append(draft_id)
-
-
-_DEFAULT_KINDS = {
-    "upsert_statement",
-    "upsert_statements",
-    "upsert_entity",
-    "add_links",
-    "add_entity_links",
-    "patch_statement",
-    "replace_text",
-    "merge_statements",
-    "search_statements",  # also a registered tool name
-}
-
-
-# --------------------------------------------------------------------------- #
-# emit_draft input builders
-# --------------------------------------------------------------------------- #
-
-
-def _op(op: str, payload: dict, rationale: str = "because", targets=None) -> dict:
-    return {
-        "op": op,
-        "payload_json": json.dumps(payload),
-        "rationale": rationale,
-        "targets_existing": list(targets or []),
-    }
-
-
-def _ledger_row(
-    candidate, classification, matched=None, considered=None, note=""
-) -> dict:
-    return {
-        "candidate": candidate,
-        "classification": classification,
-        "matched_against": list(matched or []),
-        "link_candidates_considered": list(considered or []),
-        "note": note,
-    }
-
-
-def _emit_input(ops=None, ledger=None, flagged=None, skipped=None) -> dict:
-    return {
-        "ops": list(ops or []),
-        "ledger": list(ledger or []),
-        "flagged": list(flagged or []),
-        "skipped_duplicates": list(skipped or []),
-    }
-
-
-def _good_new_op_emit():
-    """A well-formed emit: one NEW upsert_statement with a complete ledger."""
-    return _emit_input(
-        ops=[
-            _op(
-                "upsert_statement",
-                {"kind": "event", "text": "an invite is submitted", "links": []},
-                targets=["stm_99"],
-            )
-        ],
-        ledger=[
-            _ledger_row(
-                "an invite is submitted",
-                "new",
-                matched=["stm_99"],
-                considered=["stm_99"],
-                note="links to invite flow",
-            )
-        ],
-    )
-
-
-def _reconcile_then_adjacency():
-    """Two read turns that satisfy the floor (reconcile + adjacency)."""
-    return [
-        _message([_tool_use("discover_facts", {"texts": ["an invite is submitted"]})]),
-        _message([_tool_use("search_statements", {"query": "invite"})]),
-    ]
 
 
 def _run(responses, results=None, emitter=None, **config_over):
@@ -269,7 +71,7 @@ def _run(responses, results=None, emitter=None, **config_over):
 
 def test_build_tools_exposes_reads_plus_emit_only_no_write_tool():
     """The inner model's tool set = discovered reads + emit_draft, never a write."""
-    specs = [ToolSpec(n, n, _MIN_SCHEMA) for n in _READ_NAMES]
+    specs = [ToolSpec(n, n, _MIN_SCHEMA) for n in FakeSubstrate.tool_names]
     tools = build_tools(specs)
     names = {t["name"] for t in tools}
     assert EMIT_TOOL in names

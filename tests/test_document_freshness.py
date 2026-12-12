@@ -6,6 +6,14 @@ import json
 
 import pytest
 
+from docgen_corpus import (
+    EXTERNAL,
+    INTERNAL,
+    Corpus,
+    _context,
+    _corpus,
+    db,  # noqa: F401 — fixture
+)
 from mycelium import (
     audiences,
     doc_runs,
@@ -28,14 +36,6 @@ from mycelium.document_freshness import (
     assess_media,
 )
 from mycelium.server import documentation
-from test_docgen_reads import (  # noqa: F401 — `db` is a fixture
-    EXTERNAL,
-    INTERNAL,
-    Corpus,
-    _context,
-    _corpus,
-    db,
-)
 
 
 def test_assess_reports_each_kind_of_change():
