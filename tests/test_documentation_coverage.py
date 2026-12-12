@@ -5,6 +5,7 @@ by the server itself under a profile's planning policy."""
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 
@@ -31,15 +32,14 @@ from settings_helpers import assume_configured_models
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "fixture-key")
     assume_configured_models(monkeypatch)
-    prompts: list[str] = []
 
     def runner(prompt, *, guideline_set, document_type, **_):
-        prompts.append(prompt)
+        title = prompt.splitlines()[0]
         return written_document(
-            slug="written",
-            title="Written",
-            body="# Written\n",
-            statement_ids=[],
+            slug=title.lower().replace(" ", "-"),
+            title=title,
+            body=f"# {title}\n",
+            statement_ids=re.findall(r"\bstm_\w+\b", prompt),
             guideline_set=guideline_set,
             document_type=document_type,
         )
@@ -47,7 +47,6 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(docgen, "run_docgen", runner)
     try:
         with _app(tmp_path, monkeypatch) as client:
-            client.run_prompts = prompts
             yield client
     finally:
         documentation_planning.runs.wait_all()
@@ -244,6 +243,9 @@ def test_automatic_planning_proposes_waits_and_writes(client, monkeypatch):
     started = _sweep()
     doc_runs.runs.wait_all()
     assert len(started) == 1
+    runs = docs_store.list_runs(runtime.drafts_db())
+    assert [run["outcome"] for run in runs] == ["document_written"] * 3
+    assert len({run["document_id"] for run in runs}) == 3
     # Every statement was offered to a plan, so nothing triggers another.
     assert _sweep() == [] and len(_plans()) == 1
     assert doc_plans.offered(runtime.drafts_db(), "public") >= {first, second, third}
