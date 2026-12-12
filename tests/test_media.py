@@ -23,12 +23,12 @@ from mycelium import (
     media,
     media_formats,
     media_store,
+    runtime,
     server,
     store,
 )
 from mycelium.http.media import UNSATISFIABLE, byte_range
 from mycelium.media_bytes import BlobKey
-from mycelium.server import runtime
 
 # --- formats ----------------------------------------------------------------
 

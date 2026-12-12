@@ -10,13 +10,13 @@ from mycelium import (
     model_settings,
     product_settings,
     prompt_store,
+    runtime,
     server,
     store,
 )
 from mycelium import alias_suggestions as aliases
 from mycelium.ingest.draft import InProcessDraftEmitter
 from mycelium.product_settings import IngestSettings
-from mycelium.server import runtime
 from settings_helpers import assume_configured_models, offer_models
 from test_reviewed_application import _app
 

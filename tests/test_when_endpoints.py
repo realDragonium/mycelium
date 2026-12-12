@@ -14,9 +14,8 @@ import zlib
 import numpy as np
 from fastapi.testclient import TestClient
 
-from mycelium import embed, store
+from mycelium import embed, runtime, store
 from mycelium import when_expression as we
-from mycelium.server import runtime
 
 
 def deterministic_embed(text: str) -> list[float]:

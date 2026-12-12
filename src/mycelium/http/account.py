@@ -14,9 +14,8 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 from pydantic import Field as PydField
 
-from .. import auth, quarantine, store
+from .. import auth, quarantine, runtime, store
 from ..request_timing import TimedRoute
-from ..server import runtime
 from .access import _require_principal
 
 router = APIRouter(route_class=TimedRoute)

@@ -16,8 +16,8 @@ from typing import Any
 
 from .. import audiences, documentation_profiles
 from ..auth import Principal as AuthPrincipal
+from ..runtime import prompts_db
 from .registry import tool
-from .runtime import prompts_db
 
 logger = logging.getLogger(__name__)
 

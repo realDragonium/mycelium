@@ -20,9 +20,9 @@ from ..auth import Principal as AuthPrincipal
 from ..draft_review_store import Application as AssessmentApplication
 from ..draft_review_store import BacklogJob
 from ..draft_review_store import Label as AssessmentLabel
+from ..runtime import drafts_db
 from .draft_queue import _require_draft_owner, auto_draft_session
 from .registry import tool
-from .runtime import drafts_db
 
 _evidence_list = TypeAdapter(list[drafts_store.Evidence])
 

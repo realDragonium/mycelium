@@ -18,8 +18,8 @@ from typing import Any, Literal
 from .. import documentation_plan_view, store
 from ..documentation_plan_view import PlanSummary, PlanView
 from ..require import require
+from ..runtime import db, drafts_db, prompts_db
 from .registry import tool
-from .runtime import db, drafts_db, prompts_db
 
 
 def _check_guideline_selection(

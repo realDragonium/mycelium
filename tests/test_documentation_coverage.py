@@ -16,10 +16,10 @@ from mycelium import (
     document_maintenance,
     documentation_planning,
     product_settings,
+    runtime,
     store,
 )
 from mycelium.documentation_planning import Proposal, ProposedItem
-from mycelium.server import runtime
 from product_settings_helpers import set_product
 from settings_helpers import assume_configured_models
 

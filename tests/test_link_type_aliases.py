@@ -10,10 +10,10 @@ from mycelium import (
     drafts_store,
     embed,
     migrations,
+    runtime,
     server,
     store,
 )
-from mycelium.server import runtime
 
 
 @pytest.fixture

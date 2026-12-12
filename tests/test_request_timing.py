@@ -8,9 +8,8 @@ import pytest
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
-from mycelium import auth, auth_store, embed, request_timing, store
+from mycelium import auth, auth_store, embed, request_timing, runtime, store
 from mycelium.request_timing import Phase, Recorder, Sample, Spread, TimedLock
-from mycelium.server import runtime
 
 
 def _sample(

@@ -17,12 +17,12 @@ from typing import Any, Literal
 from pydantic import JsonValue
 
 from .. import embed, statement_connections, store, survey, vector
+from ..runtime import db, idx, name_idx
 from ..store.connection_graph import ConnectionGraph
 from ..tracing import trace_span
 from . import systems
 from .hydration import _REVERSE_EDGE_CAP, _expand_graph, _hydrate_statement_full
 from .registry import tool
-from .runtime import db, idx, name_idx
 from .specs import ResultLimit, _check_limit
 
 logger = logging.getLogger(__name__)

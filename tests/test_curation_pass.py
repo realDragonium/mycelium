@@ -14,12 +14,13 @@ from mycelium import (
     drafts_store,
     model_settings,
     product_settings,
+    runtime,
     server,
     store,
 )
 from mycelium.ingest.schema import NothingToIngest
 from mycelium.server import curation as server_curation
-from mycelium.server import runtime, startup
+from mycelium.server import startup
 from settings_helpers import save_model
 
 

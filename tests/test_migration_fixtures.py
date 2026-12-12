@@ -34,8 +34,7 @@ from pathlib import Path
 import pytest
 
 import instance_scenario
-from mycelium import backup, embed, migrations, server, store
-from mycelium.server import runtime
+from mycelium import backup, embed, migrations, runtime, server, store
 
 
 def _captured(fixture: Path) -> tuple[int, str]:

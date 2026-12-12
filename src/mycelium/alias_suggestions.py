@@ -10,6 +10,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
 
 from . import (
+    admission,
     agent_tasks,
     ai,
     ai_prompts,
@@ -321,8 +322,6 @@ def _inputs(conn: sqlite3.Connection, statement_ids: list[str]) -> _Inputs:
 
 
 def scan(request: ScanRequest, principal: auth.Principal) -> ScanResult:
-    from . import server  # local import: server owns AI admission
-
     if not principal.can_write:
         raise auth.RoleRequired("writer role required")
     limits = product_settings.get(product_settings.AliasDiscoverySettings)
@@ -334,7 +333,7 @@ def scan(request: ScanRequest, principal: auth.Principal) -> ScanResult:
         return _queue(inputs, instructions, principal)
     if reason := model_settings.model_error("alias_discovery", selected):
         raise ValueError(reason)
-    with server.model_loop_slot(), ai.usage.attributed("alias_discovery"):
+    with admission.model_loop_slot(), ai.usage.attributed("alias_discovery"):
         result = ai.structured(
             ai.StructuredTask(
                 system=build_system_prompt(instructions.text),

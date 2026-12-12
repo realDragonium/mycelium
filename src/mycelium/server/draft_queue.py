@@ -17,7 +17,7 @@ from pydantic import JsonValue
 
 from .. import store
 from ..auth import Principal as AuthPrincipal
-from .runtime import drafts_db
+from ..runtime import drafts_db
 
 # Prefixes that mark a tool as a substrate mutation. Tools whose name
 # starts with one of these become "draftable": they accept an optional

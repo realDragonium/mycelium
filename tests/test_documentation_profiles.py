@@ -7,9 +7,16 @@ from dataclasses import asdict
 
 import pytest
 
-from mycelium import ai_prompts, audiences, auth, guidelines, prompt_store, server
+from mycelium import (
+    ai_prompts,
+    audiences,
+    auth,
+    guidelines,
+    prompt_store,
+    runtime,
+    server,
+)
 from mycelium import documentation_profiles as profiles
-from mycelium.server import runtime
 from test_prompt_texts import _app
 
 

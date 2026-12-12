@@ -8,8 +8,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from mycelium import embed, phrasing, server, store
-from mycelium.server import indexes, runtime
+from mycelium import embed, phrasing, runtime, server, store
+from mycelium.server import indexes
 
 
 def _vector(text: str) -> list[float]:

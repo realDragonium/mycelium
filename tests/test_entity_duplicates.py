@@ -25,8 +25,7 @@ from typing import cast
 
 import pytest
 
-from mycelium import embed, server, store
-from mycelium.server import runtime
+from mycelium import embed, runtime, server, store
 
 FIXTURES = Path(__file__).parent / "fixtures"
 

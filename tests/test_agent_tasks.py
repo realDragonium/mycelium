@@ -641,7 +641,7 @@ def test_a_run_whose_task_is_given_back_past_the_limit_fails(
 
 
 def test_a_waiting_run_survives_a_restart(client, monkeypatch):  # noqa: F811
-    from mycelium.server import runtime
+    from mycelium import runtime
 
     admin = _bearer("admin")
     _corpus(client, admin)
@@ -702,7 +702,7 @@ def test_an_external_ask_runs_no_model_and_is_not_offered(client):  # noqa: F811
 
 
 def test_an_agent_labels_statements_only_with_audiences_that_exist(client):  # noqa: F811
-    from mycelium.server import runtime
+    from mycelium import runtime
 
     admin = _bearer("admin")
     public, hidden, _entity = _corpus(client, admin)
@@ -880,7 +880,7 @@ def test_an_agent_is_told_when_the_draft_registry_fails(client, monkeypatch):  #
 
 
 def test_an_agent_connect_pass_records_what_it_looked_at(client):  # noqa: F811
-    from mycelium.server import runtime
+    from mycelium import runtime
 
     admin = _bearer("admin")
     _public, hidden, _entity = _corpus(client, admin)

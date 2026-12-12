@@ -18,10 +18,10 @@ from .. import auth as _auth
 from .. import drafts_store, store
 from ..draft_review_store import Correction
 from ..drafts_store import DecisionNote, Evidence
+from ..runtime import drafts_db
 from .draft_application import approve_draft
 from .drafts import _identified_principal
 from .registry import tool
-from .runtime import drafts_db
 
 Verdict = Literal["approve", "approve_with_corrections", "reject", "needs_context"]
 

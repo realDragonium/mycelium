@@ -12,9 +12,9 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from mcp.server.mcpserver.exceptions import ToolError
 
+from ..runtime import context, db
 from .drafts import _auto_submit
 from .registry import tool
-from .runtime import context, db
 
 if TYPE_CHECKING:
     from ..ingest.connect import Target

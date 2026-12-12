@@ -10,8 +10,7 @@ import zlib
 import numpy as np
 import pytest
 
-from mycelium import embed, mention_worker, server, store
-from mycelium.server import runtime
+from mycelium import embed, mention_worker, runtime, server, store
 
 
 def _embed(text: str) -> list[float]:

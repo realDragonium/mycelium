@@ -10,8 +10,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from mycelium import auth, embed, phrasing, server, store, vector
-from mycelium.server import indexes, runtime
+from mycelium import auth, embed, phrasing, runtime, server, store, vector
+from mycelium.server import indexes
 
 
 def _embed(text: str) -> list[float]:

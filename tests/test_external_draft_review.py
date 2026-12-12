@@ -14,10 +14,10 @@ from mycelium import (
     embed,
     model_settings,
     product_settings,
+    runtime,
     server,
     store,
 )
-from mycelium.server import runtime
 from product_settings_helpers import set_product
 from review_helpers import correction
 from settings_helpers import set_review_controls

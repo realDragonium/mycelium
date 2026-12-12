@@ -8,8 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import test_oauth as oauth_flow
-from mycelium import auth, auth_store, embed, store
-from mycelium.server import runtime
+from mycelium import auth, auth_store, embed, runtime, store
 
 ISSUER = "https://issuer"
 

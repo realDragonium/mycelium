@@ -10,11 +10,10 @@ from mycelium import (
     model_settings,
     product_settings,
     quarantine,
-    server,
+    runtime,
     setup_checklist,
     store,
 )
-from mycelium.server import runtime
 from settings_helpers import save_model, set_review_controls
 from test_reviewed_application import _app
 
@@ -116,7 +115,7 @@ def test_background_work_without_credentials_is_reported_once_per_worker(client)
 
 
 def test_only_admins_see_the_checklist(client):
-    conn = server.runtime.auth_db()
+    conn = runtime.auth_db()
     with store.transaction(conn):
         user = auth.create_user(conn, name="w", role="writer", type="service")
         raw, _ = auth.issue_token(conn, user_id=user, name="t", scope="writer")

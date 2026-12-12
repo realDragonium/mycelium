@@ -4,10 +4,18 @@ import json
 
 import pytest
 
-from mycelium import auth, backup, docs_store, embed, mention_worker, server, store
+from mycelium import (
+    auth,
+    backup,
+    docs_store,
+    embed,
+    mention_worker,
+    runtime,
+    server,
+    store,
+)
 from mycelium import names_workspace as names
 from mycelium.server import names_workspace as workspace_tools
-from mycelium.server import runtime
 from test_auth import _app
 
 

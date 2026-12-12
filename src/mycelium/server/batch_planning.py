@@ -14,8 +14,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from .. import phrasing, store, when_expression
+from ..runtime import db
 from ..when_expression import UncheckedWhen, WhenExpression
-from .runtime import db
 from .specs import BatchStatementSpec
 from .write_checks import _collect_flip_errors, _phrasing_gate, _resolve_when_tree
 

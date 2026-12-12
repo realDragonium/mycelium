@@ -38,6 +38,7 @@ from pydantic import (
 )
 
 from . import (
+    admission,
     agent_tasks,
     ai,
     ai_prompts,
@@ -904,8 +905,6 @@ def plan(
             raise LookupError(f"documentation plan not found: {plan_id}")
         limits = product_settings.get(product_settings.DocumentationPlanningSettings)
         config = model_config(limits)
-        from . import server  # local import: server owns the model-loop budget
-
         progress = _Progress()
         tokens: Counter[str] = Counter()
         while True:
@@ -922,7 +921,7 @@ def plan(
             )
             doc_plans.record_activity(drafts, plan_id, "Waiting for a model slot")
             with (
-                server.model_loop_slot(),
+                admission.model_loop_slot(),
                 ai.usage.attributed("documentation_planning", run_id=plan_id),
             ):
                 doc_plans.record_activity(

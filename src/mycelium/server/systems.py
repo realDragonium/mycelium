@@ -14,7 +14,7 @@ from collections.abc import Iterable
 from typing import TypedDict
 
 from .. import store
-from .runtime import db
+from ..runtime import db
 
 
 class SystemRef(TypedDict):

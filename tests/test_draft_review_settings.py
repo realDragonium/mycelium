@@ -15,13 +15,14 @@ from mycelium import (
     drafts_store,
     model_settings,
     prompt_store,
+    runtime,
     server,
     store,
 )
 from mycelium import (
     draft_review_settings as settings,
 )
-from mycelium.server import draft_application, runtime
+from mycelium.server import draft_application
 from settings_helpers import assume_configured_models, offer_models
 from test_backup import _seed_substrate
 from test_internal_draft_review import (

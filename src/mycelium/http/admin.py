@@ -17,9 +17,8 @@ from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
 from pydantic import Field as PydField
 
-from .. import auth, request_timing, store
+from .. import auth, request_timing, runtime, store
 from ..request_timing import TimedRoute
-from ..server import runtime
 from .access import _require_admin
 from .account import _serialize_token_row
 

@@ -17,10 +17,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from .. import databases, quarantine, store
+from .. import databases, quarantine, runtime, store
 from ..app_context import AppContext
 from ..layout_baker import LayoutBaker
-from . import runtime
+from ..runtime import auth_db, db, drafts_db, prompts_db
 from .draft_application import substrate_application_result
 from .indexes import (
     NAME_INDEX,
@@ -29,7 +29,6 @@ from .indexes import (
     prune_stranded_name_vectors,
 )
 from .prompt_texts import seed_prompt_texts
-from .runtime import auth_db, db, drafts_db, prompts_db
 
 logger = logging.getLogger(__name__)
 index_logger = logging.getLogger("mycelium.server.indexes")

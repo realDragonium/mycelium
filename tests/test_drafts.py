@@ -26,8 +26,17 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from mycelium import auth, auth_store, drafts_store, plurals, server, store, vector
-from mycelium.server import draft_application, runtime
+from mycelium import (
+    auth,
+    auth_store,
+    drafts_store,
+    plurals,
+    runtime,
+    server,
+    store,
+    vector,
+)
+from mycelium.server import draft_application
 
 
 def _reset_server() -> None:

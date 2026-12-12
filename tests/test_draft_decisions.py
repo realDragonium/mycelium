@@ -9,10 +9,10 @@ from mycelium import (
     draft_review_store,
     drafts_store,
     embed,
+    runtime,
     server,
     store,
 )
-from mycelium.server import runtime
 
 AGENT = auth.Principal(id="agent-1", name="Agent", role="admin", type="service")
 EVIDENCE = {

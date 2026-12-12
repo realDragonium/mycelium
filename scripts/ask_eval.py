@@ -107,7 +107,7 @@ def prepare_seed(seed_file: Path, base: Path) -> None:
     # Aliases are attached after their statements exist, so their mentions sit
     # in the recompute queue; Ask resolves aliases through those mentions.
     from mycelium import mention_worker
-    from mycelium.server.runtime import db
+    from mycelium.runtime import db
 
     print(f"recomputed mentions for {mention_worker.drain(db())} statements")
 

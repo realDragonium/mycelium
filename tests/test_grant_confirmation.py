@@ -14,10 +14,10 @@ from mycelium import (
     audiences,
     grant_confirmation,
     product_settings,
+    runtime,
     store,
 )
 from mycelium.audiences import Audience
-from mycelium.server import runtime
 from product_settings_helpers import connection as product_connection
 from settings_helpers import assume_configured_models
 

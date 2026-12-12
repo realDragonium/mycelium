@@ -14,9 +14,9 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from .. import link_rules, store
+from ..runtime import db
 from .draft_queue import DraftReceipt
 from .registry import draft_listing_tool, draftable_tool, tool
-from .runtime import db
 
 
 def _direction_entry(link_type: str) -> dict[str, list[str] | None] | None:

@@ -21,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
-from mycelium.server import runtime
+from mycelium import runtime
 
 STATEMENTS = {
     "submit": ("event", "A user submits the Login form."),

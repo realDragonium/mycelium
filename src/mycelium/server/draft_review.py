@@ -20,12 +20,12 @@ from pydantic import JsonValue
 from typing_extensions import TypedDict
 
 from .. import mentions, phrasing, store
+from ..runtime import db, drafts_db
 from .draft_queue import _MUTATION_PREFIXES
 from .drafts import _identified_principal, _require_mutable_draft
 from .entities import get_entity
 from .lookups import get_statements
 from .registry import _ORIG_SIGNATURES, TOOLS, tool
-from .runtime import db, drafts_db
 from .specs import (
     BatchStatementSpec,
     EdgeSpec,

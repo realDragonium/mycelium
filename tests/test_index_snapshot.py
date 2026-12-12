@@ -13,8 +13,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from mycelium import embed, phrasing, server, store
-from mycelium.server import indexes, runtime
+from mycelium import embed, phrasing, runtime, server, store
+from mycelium.server import indexes
 from thread_helpers import Worker
 
 _DATABASES = ("mycelium.db", "mycelium-history.db")

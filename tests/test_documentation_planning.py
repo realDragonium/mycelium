@@ -15,6 +15,7 @@ from mycelium import (
     docs_store,
     document_freshness,
     documentation_planning,
+    runtime,
     store,
 )
 from mycelium.audiences import Audience
@@ -26,7 +27,6 @@ from mycelium.documentation_planning import (
     ProposedItem,
 )
 from mycelium.documentation_profiles import PromptRevision, TemplateSnapshot
-from mycelium.server import runtime
 from product_settings_helpers import connection as product_connection
 from settings_helpers import assume_configured_models
 

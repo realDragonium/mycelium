@@ -17,8 +17,8 @@ import anyio
 import anyio.to_thread
 from mcp.server.mcpserver.exceptions import ToolError
 
-from .. import agent_tasks, auth, request_timing
-from ..model_capacity import Capacity
+from . import agent_tasks, auth, request_timing
+from .model_capacity import Capacity
 
 R = TypeVar("R")
 
@@ -33,7 +33,7 @@ _MODEL_LOOP_TOOLS = frozenset({"ask", "ingest", "connect_statements"})
 
 
 def _model_loop_max_concurrent() -> int:
-    from .. import product_settings
+    from . import product_settings
 
     return product_settings.get(product_settings.ConcurrencySettings).model_loops
 
@@ -142,7 +142,7 @@ def _offloaded(wrapper: Callable[..., Any]) -> Callable[..., Any]:
 
     async def _run(*args: Any, **kwargs: Any) -> Any:
         if name == "ask":
-            from ..ask.events import run_cancellable
+            from .ask.events import run_cancellable
 
             return await run_cancellable(
                 lambda: request_timing.run_sync(

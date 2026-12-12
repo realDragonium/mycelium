@@ -20,6 +20,7 @@ from .. import (
     product_settings,
 )
 from ..docgen import site
+from ..runtime import caller, db, drafts_db
 from .documentation import (
     get_document_revision,
     list_document_revisions,
@@ -30,7 +31,6 @@ from .documentation import (
     retry_documentation_run,
 )
 from .registry import tool
-from .runtime import caller, db, drafts_db
 
 
 def _profile_audiences() -> dict[str, dict[str, str] | None]:

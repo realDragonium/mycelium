@@ -11,6 +11,7 @@ from functools import partial
 import pytest
 
 from mycelium import (
+    admission,
     agent_tasks,
     ai,
     ai_usage,
@@ -20,12 +21,12 @@ from mycelium import (
     drafts_store,
     product_settings,
     prompt_store,
+    runtime,
     server,
     store,
 )
 from mycelium.ai import usage
 from mycelium.audiences import Audience
-from mycelium.server import runtime
 from product_settings_helpers import connection as product_connection
 from product_settings_helpers import set_product
 from settings_helpers import assume_configured_models
@@ -455,7 +456,7 @@ def test_batches_run_concurrently_without_the_shared_model_loop_slot(
     def shared_slot():
         raise AssertionError("audience labelling used the shared model-loop slot")
 
-    monkeypatch.setattr(server, "model_loop_slot", shared_slot)
+    monkeypatch.setattr(admission, "model_loop_slot", shared_slot)
 
     assert audience_labelling.label_batches(db, call=call) == 3
     assert all(

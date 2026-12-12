@@ -156,7 +156,7 @@ def load(conn: sqlite3.Connection | None = None) -> Snapshot:
 
 
 def configuration_issues(settings: Settings) -> list[str]:
-    from .server import runtime
+    from . import runtime
 
     if settings.external_agent:
         return []
@@ -173,7 +173,7 @@ def configuration_issues(settings: Settings) -> list[str]:
 
 
 def view(principal: auth.Principal) -> SettingsView:
-    from .server import runtime
+    from . import runtime
 
     with store.write_lock():
         db = prompt_store.connection()

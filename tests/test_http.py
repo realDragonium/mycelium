@@ -3,8 +3,7 @@ import zlib
 import numpy as np
 from fastapi.testclient import TestClient
 
-from mycelium import docs_store, embed, mention_worker, server, store
-from mycelium.server import runtime
+from mycelium import docs_store, embed, mention_worker, runtime, server, store
 from mycelium.server.history import _history_target_id
 
 

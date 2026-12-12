@@ -18,8 +18,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from .. import auth, hosts, request_timing, store
-from ..server import runtime
+from .. import auth, hosts, request_timing, runtime, store
 
 # Resolves a `Principal` for every request and stashes it on
 # `request.state.principal`. When `MYCELIUM_AUTH=off` (default), an

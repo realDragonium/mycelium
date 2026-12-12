@@ -26,8 +26,8 @@ from .. import (
     setup_checklist,
 )
 from .. import draft_review_settings as review_settings
+from ..runtime import caller, db
 from .registry import tool
-from .runtime import caller, db
 
 SettingsKind = Literal[
     "product",

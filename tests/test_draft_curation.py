@@ -15,13 +15,13 @@ from mycelium import (
     draft_review_store,
     drafts_store,
     ingest,
+    runtime,
     server,
     store,
 )
 from mycelium.draft_review_store import Assessment
 from mycelium.ingest import loop as ingest_loop
 from mycelium.ingest.tools import EMIT_TOOL
-from mycelium.server import runtime
 from settings_helpers import assume_configured_models, save_model, set_review_controls
 from test_ingest import (
     FakeAnthropic,

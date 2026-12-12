@@ -18,9 +18,8 @@ import httpx
 import pytest
 
 import instance_scenario
-from mycelium import databases, embed, migrations, phrasing, server, store
+from mycelium import databases, embed, migrations, phrasing, runtime, server, store
 from mycelium.http import create_app
-from mycelium.server import runtime
 
 _FIXTURES = sorted((Path(__file__).parent / "migration_fixtures").iterdir())
 _PEERS = [name for name in databases.FILES if name != databases.SUBSTRATE]

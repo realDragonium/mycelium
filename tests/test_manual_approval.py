@@ -10,11 +10,12 @@ from mycelium import (
     draft_review_store,
     drafts_store,
     embed,
+    runtime,
     server,
     store,
 )
 from mycelium.http.drafts import approve_draft
-from mycelium.server import draft_application, runtime
+from mycelium.server import draft_application
 
 
 @pytest.fixture

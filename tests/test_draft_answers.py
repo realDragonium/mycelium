@@ -10,11 +10,11 @@ from mycelium import (
     draft_review_settings,
     embed,
     product_settings,
+    runtime,
     server,
     store,
 )
 from mycelium.draft_review_store import Answer, Assessment, ReviewRun
-from mycelium.server import runtime
 from product_settings_helpers import set_product
 from settings_helpers import save_model, set_review_controls
 from test_reviewed_application import _principal

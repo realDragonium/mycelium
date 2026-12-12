@@ -11,10 +11,9 @@ from __future__ import annotations
 from fastapi import APIRouter, Request
 from pydantic import JsonValue
 
-from .. import alias_suggestions, names_workspace, server
+from .. import alias_suggestions, names_workspace, runtime, server
 from ..request_timing import TimedRoute
 from ..server import names_workspace as workspace
-from ..server import runtime
 from .access import _enforce_curator, _enforce_role, _require_principal
 
 router = APIRouter(route_class=TimedRoute)

@@ -5,10 +5,9 @@ from dataclasses import replace
 import pytest
 from pydantic import ValidationError
 
-from mycelium import auth, backup, github_credentials, prompt_store
+from mycelium import admission, auth, backup, github_credentials, prompt_store
 from mycelium import product_settings as settings
 from mycelium.model_capacity import Capacity
-from mycelium.server import admission
 from test_internal_draft_review import running_app as running_app
 
 

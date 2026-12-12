@@ -19,13 +19,13 @@ from typing import Any, Literal, TypedDict
 from pydantic import JsonValue
 
 from .. import embed, mentions, plurals, store
+from ..runtime import db, name_idx
 from .indexes import (
     _persisted_index_write,
     _set_name_vector,
     _try_embed,
 )
 from .registry import draftable_tool, tool
-from .runtime import db, name_idx
 
 
 def _index_name(name_id: str, text: str) -> None:

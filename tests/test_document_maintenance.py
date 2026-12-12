@@ -13,11 +13,11 @@ from mycelium import (
     docs_store,
     document_freshness,
     document_maintenance,
+    runtime,
     store,
     timestamps,
 )
 from mycelium.docgen import publication
-from mycelium.server import runtime
 from settings_helpers import assume_configured_models
 
 

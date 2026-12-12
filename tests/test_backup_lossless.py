@@ -18,8 +18,17 @@ from pathlib import Path
 import pytest
 
 import instance_scenario
-from mycelium import auth, auth_store, backup, embed, phrasing, server, store, vector
-from mycelium.server import runtime
+from mycelium import (
+    auth,
+    auth_store,
+    backup,
+    embed,
+    phrasing,
+    runtime,
+    server,
+    store,
+    vector,
+)
 
 # Rows a restore rewrites on purpose, normalized to what the restore produces.
 _RESTORED_DIFFERENTLY = {

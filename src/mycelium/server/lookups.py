@@ -15,11 +15,11 @@ from typing import Annotated, Any
 from pydantic import Field, JsonValue
 
 from .. import store
+from ..runtime import db
 from . import systems
 from .entities import get_entity, list_entities, search_entities
 from .hydration import _hydrate_statement_full
 from .registry import draft_listing_tool, tool
-from .runtime import db
 from .search import _statement_id_match, search_statements
 from .specs import ResultLimit, _check_limit
 

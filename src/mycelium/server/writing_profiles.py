@@ -12,9 +12,9 @@ from __future__ import annotations
 from typing import Any
 
 from .. import documentation_profiles
+from ..runtime import prompts_db
 from .prompt_texts import _prompt_principal
 from .registry import tool
-from .runtime import prompts_db
 
 
 @tool(role="reader")

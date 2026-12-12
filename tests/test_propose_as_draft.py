@@ -4,8 +4,7 @@ acts as a drafter for that request, so their writes stage on their own draft."""
 import pytest
 from fastapi.testclient import TestClient
 
-from mycelium import auth, auth_store, drafts_store, store
-from mycelium.server import runtime
+from mycelium import auth, auth_store, drafts_store, runtime, store
 
 MARKER = {auth.PROPOSE_HEADER: "draft"}
 

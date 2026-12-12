@@ -23,6 +23,7 @@ from .. import (
     documentation_plan_view,
     documentation_planning,
     media,
+    runtime,
     server,
 )
 from ..docgen import publication, site
@@ -30,7 +31,6 @@ from ..docgen.render import LinkTarget, render_markdown
 from ..docgen.schema import STORED_FLOWS, STORED_LINKS
 from ..request_timing import TimedRoute
 from ..server import documentation_work as work
-from ..server import runtime
 from .access import _enforce_role, _require_principal
 
 router = APIRouter(route_class=TimedRoute)

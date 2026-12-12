@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Literal
 
 from .. import automation_stops, databases, embed, store, vector
-from .runtime import db, idx, idx_path, name_idx, name_idx_path
+from ..runtime import db, idx, idx_path, name_idx, name_idx_path
 
 logger = logging.getLogger(__name__)
 

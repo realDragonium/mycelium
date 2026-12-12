@@ -7,8 +7,7 @@ import sqlite3
 import pytest
 from fastapi.testclient import TestClient
 
-from mycelium import auth, auth_store, prompt_store, server, store
-from mycelium.server import runtime
+from mycelium import auth, auth_store, prompt_store, runtime, server, store
 
 
 def _conn() -> sqlite3.Connection:

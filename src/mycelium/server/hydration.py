@@ -12,9 +12,9 @@ from typing import Any
 
 from .. import store
 from ..require import require
+from ..runtime import db
 from ..when_expression import WhenExpression
 from . import systems
-from .runtime import db
 
 
 def _link_dict(

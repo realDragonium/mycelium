@@ -2,8 +2,7 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
-from mycelium import store
-from mycelium.server import runtime
+from mycelium import runtime, store
 
 
 def _dump() -> dict[str, Any]:

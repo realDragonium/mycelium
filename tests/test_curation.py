@@ -720,8 +720,7 @@ def test_evidence_must_be_located_short_and_one_line(evidence):
 
 @pytest.mark.parametrize("role", ["writer", "admin"])
 def test_health_shows_holders_and_only_an_admin_frees_them(app, role):
-    from mycelium import auth, server
-    from mycelium.server import runtime
+    from mycelium import auth, runtime, server
 
     server.upsert_statement("event", "A user signs in.", [])
     conn = runtime.auth_db()

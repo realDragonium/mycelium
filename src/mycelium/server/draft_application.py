@@ -23,12 +23,7 @@ from pydantic import JsonValue
 
 from .. import auth, embed, link_authoring, media, store, timestamps
 from ..drafts_store import DecisionNote
-from .draft_review import _draft_operation_findings, _review_knowledge_preconditions
-from .drafts import _identified_principal
-from .indexes import _persisted_index_write, _restore_index_snapshots
-from .names import _embed_name_ahead
-from .registry import _ORIG_SIGNATURES, TOOLS, tool
-from .runtime import (
+from ..runtime import (
     db,
     drafts_db,
     idx,
@@ -37,6 +32,11 @@ from .runtime import (
     name_idx_path,
     prompts_db,
 )
+from .draft_review import _draft_operation_findings, _review_knowledge_preconditions
+from .drafts import _identified_principal
+from .indexes import _persisted_index_write, _restore_index_snapshots
+from .names import _embed_name_ahead
+from .registry import _ORIG_SIGNATURES, TOOLS, tool
 
 logger = logging.getLogger(__name__)
 _MANUAL_REVIEW_PREFIX = "rev_manual_"

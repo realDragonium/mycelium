@@ -22,8 +22,16 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from mycelium import auth_store, drafts_store, embed, phrasing, server, store, survey
-from mycelium.server import runtime
+from mycelium import (
+    auth_store,
+    drafts_store,
+    embed,
+    phrasing,
+    runtime,
+    server,
+    store,
+    survey,
+)
 
 # --- concept-based fake embedder --------------------------------------------
 

@@ -17,6 +17,7 @@ from mycelium import (
     drafts_store,
     product_settings,
     prompt_store,
+    runtime,
     server,
 )
 from mycelium.docgen import flows, publication
@@ -31,7 +32,6 @@ from mycelium.docgen.schema import (
     RevisionTarget,
     StoredFlow,
 )
-from mycelium.server import runtime
 from product_settings_helpers import set_destination
 from settings_helpers import assume_configured_models
 

@@ -5,9 +5,9 @@ import zlib
 import numpy as np
 from fastapi.testclient import TestClient
 
-from mycelium import embed, store
+from mycelium import embed, runtime, store
 from mycelium.link_rules import flip_error
-from mycelium.server import batch_planning, runtime
+from mycelium.server import batch_planning
 
 
 def _embed(text: str) -> list[float]:

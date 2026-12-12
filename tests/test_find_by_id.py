@@ -8,9 +8,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from mycelium import audience_scope, embed, phrasing, server, store
+from mycelium import audience_scope, embed, phrasing, runtime, server, store
 from mycelium.audiences import Audience
-from mycelium.server import runtime
 
 EXTERNAL = Audience(
     "external-technical", "External technical", "external", "Integrators.", 1

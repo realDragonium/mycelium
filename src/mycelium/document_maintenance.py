@@ -45,6 +45,7 @@ from . import (
     model_settings,
     product_settings,
     request_timing,
+    runtime,
     store,
     timestamps,
     workers,
@@ -113,8 +114,6 @@ def sweep(now: datetime | None = None) -> list[str]:
     """Act on every out-of-date document of a profile that is not maintained
     by hand, publish finished automatic revisions, and plan for profiles
     that plan by themselves. Returns the ids of the runs it started."""
-    from .server import runtime
-
     now = now or datetime.now(UTC)
     drafts = drafts_store.connection()
     limits = product_settings.get(product_settings.DocumentationMaintenanceSettings)

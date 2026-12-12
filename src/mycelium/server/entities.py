@@ -13,6 +13,7 @@ import logging
 from typing import Any, TypedDict
 
 from .. import docs_store, embed, media, store
+from ..runtime import baker, db, drafts_db, name_idx
 from .indexes import _persisted_index_write
 from .names import (
     _create_name_with_plural,
@@ -20,7 +21,6 @@ from .names import (
     _embed_name_ahead,
 )
 from .registry import draft_listing_tool, draftable_tool, tool
-from .runtime import baker, db, drafts_db, name_idx
 from .specs import EntityEdgeSpec, ResultLimit, _check_limit
 
 search_logger = logging.getLogger("mycelium.server.search")

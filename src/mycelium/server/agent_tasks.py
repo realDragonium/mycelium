@@ -16,8 +16,8 @@ from pydantic import BaseModel, Field, JsonValue
 from .. import agent_tasks
 from .. import auth as _auth
 from ..agent_tasks import Handler, Kind, ReadResult, Submitted, View
+from ..runtime import drafts_db
 from .registry import tool
-from .runtime import drafts_db
 
 
 class ClaimedTask(BaseModel):

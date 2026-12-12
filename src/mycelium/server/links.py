@@ -11,9 +11,9 @@ from __future__ import annotations
 import sqlite3
 
 from .. import link_authoring, store, when_expression
+from ..runtime import db
 from ..when_expression import UncheckedWhen
 from .registry import draftable_tool
-from .runtime import db
 from .specs import EdgeSpec
 from .write_checks import _collect_flip_errors
 

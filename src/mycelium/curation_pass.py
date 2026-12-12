@@ -24,13 +24,14 @@ from . import (
     store,
     workers,
 )
+from .admission import model_loop_slot
 from .ingest.connect import config_from_settings, run_connect
 from .ingest.connect import looked_at as connect_looked_at
 from .ingest.draft import InProcessDraftEmitter
+from .runtime import context, db, drafts_db
 from .server import curation as server_curation
-from .server import model_loop_slot, model_loops
+from .server import model_loops
 from .server.drafts import _auto_submit
-from .server.runtime import context, db, drafts_db
 
 logger = logging.getLogger(__name__)
 

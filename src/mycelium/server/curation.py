@@ -25,10 +25,10 @@ from .. import (
     product_settings,
     store,
 )
+from ..runtime import db, drafts_db
 from . import systems
 from .names import find_entity_duplicates
 from .registry import tool
-from .runtime import db, drafts_db
 from .search import duplicate_pairs, search_statements
 from .vocabulary import list_link_types
 

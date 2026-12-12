@@ -10,9 +10,8 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException
 
-from .. import store
+from .. import runtime, store
 from ..request_timing import TimedRoute
-from ..server import runtime
 
 router = APIRouter(route_class=TimedRoute)
 

@@ -14,8 +14,8 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter
 
 from .. import alias_suggestions, auth, names_workspace
+from ..runtime import caller, db
 from .registry import tool
-from .runtime import caller, db
 
 NamesView = Literal["catalogue", "concept", "dismissed_duplicates", "alias_suggestions"]
 AliasStatus = Literal["pending", "accepted", "rejected", "all"]

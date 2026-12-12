@@ -22,8 +22,8 @@ from .. import (
     product_settings,
     store,
 )
+from ..runtime import caller, db
 from .registry import tool
-from .runtime import caller, db
 
 
 class AudiencesResponse(audiences.AudiencesView):

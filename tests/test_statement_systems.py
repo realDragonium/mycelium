@@ -10,10 +10,9 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from mycelium import audience_scope, embed, phrasing, server, store
+from mycelium import audience_scope, embed, phrasing, runtime, server, store
 from mycelium.ask.substrate import InProcessSubstrate
 from mycelium.audiences import Audience
-from mycelium.server import runtime
 
 INTERNAL = Audience("internal-technical", "Internal technical", "internal", "All.", 1)
 STEP = "Copy the signing secret from the Paylark Webhooks page"

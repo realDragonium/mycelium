@@ -9,9 +9,8 @@ from pathlib import Path
 import pytest
 
 import instance_scenario
-from mycelium import ai_prompts, embed, prompt_store, server, store
+from mycelium import ai_prompts, embed, prompt_store, runtime, server, store
 from mycelium.prompt_defaults import Plan, Version, digest, plan
-from mycelium.server import runtime
 
 NOW = "2026-10-22T12:00:00.000Z"
 

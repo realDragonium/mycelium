@@ -16,8 +16,7 @@ from collections.abc import Awaitable, Callable
 import anyio
 import pytest
 
-from mycelium import agent_tasks, auth, product_settings, server
-from mycelium.server import admission
+from mycelium import admission, agent_tasks, auth, product_settings, server
 from product_settings_helpers import set_product
 from thread_helpers import Worker
 
@@ -249,7 +248,7 @@ def test_background_runs_draw_on_the_same_budget_as_ask_and_ingest():
     loops = _HeldLoops()
 
     def model_loop() -> None:
-        with server.model_loop_slot():
+        with admission.model_loop_slot():
             loops.hold()
 
     budget_wait = _ObservedCondition()

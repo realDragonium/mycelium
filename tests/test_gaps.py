@@ -9,8 +9,7 @@ the terminal state. Also confirms a reader can call the report tool
 import pytest
 from fastapi.testclient import TestClient
 
-from mycelium import auth, auth_store, server, store
-from mycelium.server import runtime
+from mycelium import auth, auth_store, runtime, server, store
 
 
 def _reset_server() -> None:

@@ -11,9 +11,9 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-from .. import auth, store, vector
-from ..app_context import AppContext
-from ..layout_baker import LayoutBaker
+from . import auth, store, vector
+from .app_context import AppContext
+from .layout_baker import LayoutBaker
 
 #: The live application context — vector indexes, data dir, layout baker.
 #: Built whole by `init`; every accessor below reads through it.
@@ -42,7 +42,7 @@ def auth_db() -> sqlite3.Connection:
 
     Configured by `init`; each thread reopens lazily against the auth file.
     Raises if reached before the server is initialized."""
-    from .. import auth_store
+    from . import auth_store
 
     return auth_store.connection()
 
@@ -52,7 +52,7 @@ def drafts_db() -> sqlite3.Connection:
 
     Configured by `init`; each thread reopens lazily against the drafts file.
     Raises if reached before the server is initialized."""
-    from .. import drafts_store
+    from . import drafts_store
 
     return drafts_store.connection()
 
@@ -62,7 +62,7 @@ def prompts_db() -> sqlite3.Connection:
 
     Configured by `init`; each thread reopens lazily against the prompts file.
     Raises if reached before the server is initialized."""
-    from .. import prompt_store
+    from . import prompt_store
 
     return prompt_store.connection()
 
@@ -71,7 +71,7 @@ def idx() -> vector.Index:
     """The statement vector index. Loaded by `init`; raises if reached
     before the server is initialized. Inside an audience scope it ranks only
     the statements that audience may see."""
-    from .. import audience_scope  # local import: the scope imports the store
+    from . import audience_scope  # local import: the scope imports the store
 
     scope = audience_scope.active()
     index = context().index

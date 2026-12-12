@@ -20,12 +20,12 @@ from .. import (
     drafts_store,
     model_settings,
     product_settings,
+    runtime,
     server,
     setup_checklist,
 )
 from .. import draft_review_settings as review_settings
 from ..request_timing import TimedRoute
-from ..server import runtime
 from .access import _require_admin, _require_principal
 
 router = APIRouter(route_class=TimedRoute)

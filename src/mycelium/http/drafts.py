@@ -15,10 +15,10 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from .. import server
+from .. import runtime, server
 from ..draft_review_store import Application, Label
 from ..request_timing import TimedRoute
-from ..server import draft_decisions, runtime
+from ..server import draft_decisions
 from ..server.draft_queue import auto_draft_session
 from ..server.drafts import submit, withdraw
 from .access import _enforce_curator, _require_principal

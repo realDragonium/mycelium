@@ -31,8 +31,7 @@ from mcp_types import (
     PROTOCOL_VERSION_META_KEY,
 )
 
-from mycelium import auth, auth_store, store
-from mycelium.server import runtime
+from mycelium import auth, auth_store, runtime, store
 
 # Both revisions negotiate content type through Accept; the transport wants to
 # know a client can take either a JSON body or an SSE stream.

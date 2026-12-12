@@ -15,8 +15,7 @@ import zlib
 
 import numpy as np
 
-from mycelium import embed, phrasing, server, store
-from mycelium.server import runtime
+from mycelium import embed, phrasing, runtime, server, store
 
 
 def _embed(text: str) -> list[float]:

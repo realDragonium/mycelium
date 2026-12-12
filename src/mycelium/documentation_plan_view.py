@@ -23,6 +23,7 @@ from . import (
     documentation_profiles,
     drafts_store,
     product_settings,
+    runtime,
     store,
 )
 from .documentation_planning import (
@@ -266,8 +267,6 @@ def _uncovered_rows(
 
 
 def view(guideline_set: str) -> PlanView:
-    from .server import runtime
-
     drafts = drafts_store.connection()
     limits = product_settings.get(product_settings.DocumentationPlanningSettings)
     latest = doc_plans.latest_plan(drafts, guideline_set)

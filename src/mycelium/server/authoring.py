@@ -15,6 +15,7 @@ from typing import Any
 from pydantic.experimental.missing_sentinel import MISSING
 
 from .. import media, phrasing, store
+from ..runtime import db, idx
 from . import systems
 from .batch_planning import (
     _assemble_batch_results,
@@ -23,7 +24,6 @@ from .batch_planning import (
 )
 from .indexes import _persisted_index_write, _set_statement_vector, _try_embed
 from .registry import draftable_tool
-from .runtime import db, idx
 from .search import _near_duplicates
 from .specs import BatchStatementSpec, IncomingLinkSpec, LinkSpec
 from .write_checks import (

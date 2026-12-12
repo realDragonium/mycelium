@@ -11,8 +11,8 @@ import json
 from typing import Any
 
 from .. import store
+from ..runtime import db
 from .registry import tool
-from .runtime import db
 
 _ALLOWED_OPS = {
     "create",

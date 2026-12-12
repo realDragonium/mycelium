@@ -14,8 +14,8 @@ import sqlite3
 from typing import Any, Literal, TypeGuard, get_args
 
 from .. import auth, docs_store, drafts_store, store
+from ..runtime import caller, db, drafts_db
 from .registry import tool
-from .runtime import caller, db, drafts_db
 
 GapStatus = Literal["all", "open", "resolved", "dismissed"]
 GapAction = Literal["resolve", "dismiss", "reopen"]

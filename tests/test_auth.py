@@ -10,8 +10,8 @@ from datetime import datetime
 import pytest
 from fastapi.testclient import TestClient
 
-from mycelium import auth, auth_store, store
-from mycelium.server import registry, runtime
+from mycelium import auth, auth_store, runtime, store
+from mycelium.server import registry
 
 
 def _reset_server() -> None:
