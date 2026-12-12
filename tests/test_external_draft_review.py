@@ -14,6 +14,7 @@ from mycelium import (
     embed,
     model_settings,
     product_settings,
+    prompt_store,
     runtime,
     server,
     store,
@@ -547,8 +548,9 @@ def test_the_backlog_offer_says_when_an_external_agent_reviews(tmp_path, monkeyp
 def test_a_review_queued_before_the_mode_was_renamed_completes_as_advisory(
     agent, switch
 ):
-    """The task and its run as a version with the `application_enabled` switch
-    saved them. The run does not record the switch, so it never applies."""
+    """The controls, the task and its run as a version with the
+    `application_enabled` switch saved them, so the task's settings still equal
+    the saved ones. The run does not record the switch, so it never applies."""
     draft_id = _draft()
     conn = runtime.drafts_db()
     former = {"mode": "review-and-apply", "application_enabled": switch}
@@ -568,9 +570,18 @@ def test_a_review_queued_before_the_mode_was_renamed_completes_as_advisory(
             "UPDATE drafts SET review_assessment_json = "
             "json_set(review_assessment_json, '$.mode', 'review-and-apply')"
         )
-    set_review_controls(mode="auto-apply" if switch else "review-only")
+    settings_db = prompt_store.connection()
+    with store.write_lock(), prompt_store._writing(settings_db):
+        settings_db.execute(
+            "UPDATE draft_review_settings SET body_json = json_set(body_json, "
+            "'$.mode', 'review-and-apply', '$.application_enabled', json(?))",
+            (json.dumps(switch),),
+        )
+    assert draft_review_runs.mode() == ("auto-apply" if switch else "review-only")
 
     [task] = _claim(agent).tasks
+    assert task.brief is not None
+    assert task.brief["mode"] == "review-only"
     assert _submit(agent, task.id, "good").status == "accepted"
 
     result = server.get_draft(draft_id)

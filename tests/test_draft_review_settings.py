@@ -1181,7 +1181,7 @@ def test_the_former_switch_beside_the_applying_mode_is_unreadable():
     ("switch", "expected"),
     [(True, "auto-apply"), (False, "review-only"), (_ABSENT, "review-only")],
 )
-def test_archived_controls_restore_in_the_current_shape(tmp_path, switch, expected):
+def test_archived_controls_are_read_in_the_current_shape(tmp_path, switch, expected):
     body = json.loads(_old_body("review-and-apply", switch))
     (tmp_path / "draft-review-settings.json").write_text(
         json.dumps({**body, "revision": 4, "source": "saved"}), encoding="utf-8"
@@ -1195,11 +1195,21 @@ def test_archived_controls_restore_in_the_current_shape(tmp_path, switch, expect
     ("application", "expected"),
     [("unapplied", "review-only"), ("applied", "auto-apply"), ("held", "auto-apply")],
 )
+@pytest.mark.parametrize("review_id", [None, "rev_1"])
 def test_a_run_saved_under_the_former_mode_applies_only_if_it_acted(
-    application, expected
+    application, review_id, expected
 ):
     body = draft_review_store.new("drf_1", "review-only", 1).model_dump(mode="json")
-    saved = json.dumps({**body, "mode": "review-and-apply", "application": application})
+    saved = json.dumps(
+        {
+            **body,
+            "mode": "review-and-apply",
+            "application": application,
+            "review_id": review_id,
+        }
+    )
+    if review_id is not None:
+        expected = "auto-apply"
     assert draft_review_store.ReviewRun.model_validate_json(saved).mode == expected
 
 

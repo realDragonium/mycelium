@@ -152,9 +152,13 @@ class ReviewRun(BaseModel):
     def _retired_mode(cls, body: object) -> object:
         """A run saved under `review-and-apply` applied only while a separate
         switch was on. The run does not record the switch, so it counts as
-        applying only when it shows that it acted."""
+        applying only when it shows that it acted: it recorded an
+        authoritative review or an outcome."""
         if isinstance(body, dict) and body.get("mode") == "review-and-apply":
-            acted = body.get("application", "unapplied") != "unapplied"
+            acted = (
+                body.get("review_id") is not None
+                or body.get("application", "unapplied") != "unapplied"
+            )
             return {**body, "mode": "auto-apply" if acted else "review-only"}
         return body
 

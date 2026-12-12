@@ -2105,7 +2105,7 @@ def _prepare_agent_review(
         {
             "draft_id": run.draft_id,
             "parts": count,
-            "mode": settings.mode,
+            "mode": run.mode,
             "auto_apply": settings.auto_apply,
             "alias_decisions": settings.alias_decisions,
             "earlier_review": _earlier_review(task),
