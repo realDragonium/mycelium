@@ -114,30 +114,6 @@ def test_drafter_writes_in_same_session_share_one_draft(tmp_path, monkeypatch):
         assert r2["revision"] == 2
 
 
-def test_legacy_drafts_migrate_with_zero_revision_and_no_source():
-    conn = sqlite3.connect(":memory:")
-    conn.row_factory = sqlite3.Row
-    conn.execute(
-        "CREATE TABLE drafts (id TEXT PRIMARY KEY, title TEXT, created_at TEXT NOT NULL, "
-        "created_by TEXT, session_id TEXT, submitted_at TEXT, decided_at TEXT, "
-        "decided_by TEXT, decision TEXT)"
-    )
-    conn.execute(
-        "CREATE TABLE draft_ops (id TEXT PRIMARY KEY, draft_id TEXT NOT NULL, "
-        "seq INTEGER NOT NULL, kind TEXT NOT NULL, payload_json TEXT NOT NULL, "
-        "created_at TEXT NOT NULL, created_by TEXT, UNIQUE (draft_id, seq))"
-    )
-    conn.execute(
-        "INSERT INTO drafts (id, created_at, created_by) VALUES ('legacy', 'then', 'd1')"
-    )
-
-    drafts_store.migrate(conn)
-
-    saved = drafts_store.serialize_draft(drafts_store.get_draft(conn, "legacy"))
-    assert saved["revision"] == 0
-    assert saved["source"] is None
-
-
 def _ref(conn, draft_id, seq=1) -> str:
     return conn.execute(
         "SELECT id FROM draft_ops WHERE draft_id = ? AND seq = ?", (draft_id, seq)
@@ -1110,46 +1086,6 @@ def test_op_provenance_round_trips_and_defaults_to_none():
     ]
     assert serialized[0]["provenance"] == {"source": "rule", "score": 0.81}
     assert serialized[1]["provenance"] is None
-
-
-def test_migrate_adds_provenance_column_to_existing_draft_ops_table():
-    conn = sqlite3.connect(":memory:")
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    conn.executescript(
-        """
-        CREATE TABLE draft_ops (
-            id           TEXT PRIMARY KEY,
-            draft_id     TEXT NOT NULL REFERENCES drafts(id) ON DELETE CASCADE,
-            seq          INTEGER NOT NULL,
-            kind         TEXT NOT NULL,
-            payload_json TEXT NOT NULL,
-            created_at   TEXT NOT NULL,
-            created_by   TEXT,
-            UNIQUE (draft_id, seq)
-        );
-        """
-    )
-
-    drafts_store.migrate(conn)
-    drafts_store.migrate(conn)
-
-    columns = {
-        row["name"] for row in conn.execute("PRAGMA table_info(draft_ops)").fetchall()
-    }
-    assert "provenance_json" in columns
-    draft_id = drafts_store.create_draft(conn, created_by="tester", session_id=None)
-    drafts_store.add_op(
-        conn,
-        draft_id=draft_id,
-        kind="add_links",
-        payload={"links": []},
-        provenance={"source": "rule"},
-        created_by="tester",
-    )
-    assert drafts_store.serialize_op(drafts_store.list_ops(conn, draft_id)[0])[
-        "provenance"
-    ] == {"source": "rule"}
 
 
 def test_resolve_draft_refs_leaves_bare_batch_references_untouched():

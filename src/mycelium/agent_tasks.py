@@ -61,6 +61,8 @@ CREATE TABLE IF NOT EXISTS agent_tasks (
     findings          TEXT NOT NULL DEFAULT '[]',
     failures          INTEGER NOT NULL DEFAULT 0,
     releases          INTEGER NOT NULL DEFAULT 0,
+    -- Unused. Archives exported since v0.8.4 carry it, and a restore refuses
+    -- a column the table lacks.
     excluded_claimant TEXT,
     requested_by      TEXT,
     claimed_by        TEXT,
@@ -83,11 +85,6 @@ _state = TypeAdapter(dict[str, JsonValue])
 
 def migrate(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
-    columns = {row[1] for row in conn.execute("PRAGMA table_info(agent_tasks)")}
-    if "releases" not in columns:
-        conn.execute(
-            "ALTER TABLE agent_tasks ADD COLUMN releases INTEGER NOT NULL DEFAULT 0"
-        )
 
 
 class Finding(BaseModel):

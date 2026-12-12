@@ -66,6 +66,8 @@ CREATE TABLE IF NOT EXISTS document_maintenance (
     run_id        TEXT,
     error         TEXT,
     delivery      TEXT CHECK (delivery IN ('none', 'publishing', 'published', 'failed')),
+    -- Automatic revisions that could not start their run.
+    attempts      INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (document_id, revision)
 );
 CREATE INDEX IF NOT EXISTS document_maintenance_acted
@@ -77,15 +79,6 @@ Action = Literal["propose", "auto-revise"]
 
 def migrate(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
-    columns = {
-        row["name"] for row in conn.execute("PRAGMA table_info(document_maintenance)")
-    }
-    if "attempts" not in columns:
-        # Automatic revisions that could not start their run.
-        conn.execute(
-            "ALTER TABLE document_maintenance ADD COLUMN attempts INTEGER "
-            "NOT NULL DEFAULT 0"
-        )
 
 
 def mark_interrupted(conn: sqlite3.Connection) -> None:

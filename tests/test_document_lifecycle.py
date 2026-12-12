@@ -221,32 +221,6 @@ def test_an_unknown_pull_request_state_is_refused(conn):
         docs_store.record_pull_request_state(conn, document_id, 17, "draft")
 
 
-def test_upgrade_reads_the_pull_request_number_back_from_the_review_url(tmp_path):
-    path = tmp_path / "legacy.db"
-    legacy = docs_store.connect(path)
-    docs_store.migrate(legacy)
-    document_id = _document(legacy)
-    _deliver(legacy, document_id, number=None)
-    legacy.execute(
-        "UPDATE generated_documents SET delivery_reference = ?",
-        ("https://github.com/acme/handbook/pull/42",),
-    )
-    for column in (
-        "pull_request_number",
-        "pull_request_state",
-        "pull_request_refreshed_at",
-    ):
-        legacy.execute(f"ALTER TABLE generated_documents DROP COLUMN {column}")
-    legacy.commit()
-
-    docs_store.migrate(legacy)
-
-    pull_request = _serialized(legacy, document_id)["pull_request"]
-    assert isinstance(pull_request, dict)
-    assert (pull_request["number"], pull_request["state"]) == (42, None)
-    legacy.close()
-
-
 def _blob(body: str) -> str:
     encoded = body.encode("utf-8")
     return hashlib.sha1(

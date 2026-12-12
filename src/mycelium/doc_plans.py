@@ -44,7 +44,9 @@ CREATE TABLE IF NOT EXISTS documentation_plans (
     activity      TEXT,
     provider      TEXT,
     model         TEXT,
-    summary       TEXT
+    summary       TEXT,
+    kind          TEXT NOT NULL DEFAULT 'model' CHECK (kind IN ('model', 'maintenance')),
+    automatic     INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS documentation_plans_profile
     ON documentation_plans (guideline_set, created_at);
@@ -87,17 +89,6 @@ Priority = Literal["high", "medium", "low"]
 
 def migrate(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
-    columns = {row[1] for row in conn.execute("PRAGMA table_info(documentation_plans)")}
-    if "kind" not in columns:
-        conn.execute(
-            "ALTER TABLE documentation_plans ADD COLUMN kind TEXT NOT NULL "
-            "DEFAULT 'model' CHECK (kind IN ('model', 'maintenance'))"
-        )
-    if "automatic" not in columns:
-        conn.execute(
-            "ALTER TABLE documentation_plans ADD COLUMN automatic INTEGER NOT NULL "
-            "DEFAULT 0"
-        )
 
 
 @dataclass(frozen=True)

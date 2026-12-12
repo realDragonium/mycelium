@@ -25,6 +25,7 @@ import pytest
 
 import media_samples
 from mycelium import (
+    auth_store,
     backup,
     docs_store,
     draft_review_store,
@@ -1425,3 +1426,44 @@ def test_restore_fails_a_review_an_earlier_budget_paused(tmp_path):
     with closing(drafts_store.connect(tmp_path / "dst" / "mycelium-drafts.db")) as conn:
         assert draft_review_store.get(conn, run.run_id).status == "failed"
         assert draft_review_store.latest(conn, draft_id).status == "failed"
+
+
+@pytest.mark.parametrize(
+    "table,row",
+    [
+        (
+            "users",
+            {
+                "id": "u9",
+                "type": "human",
+                "name": "Eve",
+                "role": "asker",
+                "created_at": "2026-08-01T00:00:00Z",
+            },
+        ),
+        ("mcp_tokens", {"id": "t9", "user_id": "u9", "name": "x", "scope": "owner"}),
+        (
+            "invites",
+            {
+                "id": "i9",
+                "email": "eve@example.com",
+                "role": "asker",
+                "token": "t",
+                "created_at": "2026-08-01T00:00:00Z",
+            },
+        ),
+    ],
+)
+def test_import_refuses_a_role_this_build_does_not_have(tmp_path, table, row):
+    src = tmp_path / "src"
+    src.mkdir()
+    _seed_substrate(src)
+    with closing(auth_store.connect(src / "mycelium-auth.db")) as conn:
+        auth_store.migrate(conn)
+    tampered = _tampered_archive(tmp_path, src, table, "auth.jsonl", row)
+
+    dst = tmp_path / "dst"
+    with pytest.raises(backup.ArchiveRefused, match=r"auth\.jsonl names a role"):
+        backup.import_substrate(tampered, dst)
+
+    assert not dst.exists()
