@@ -156,13 +156,7 @@ settings (see [AI model configuration](AI_MODELS.md)).
 | `MYCELIUM_{INGEST,DOCGEN}_DOCTRINE_PATH` | the packaged file | Instruction file used when no edited instructions are saved in [AI prompts](AI_PROMPTS.md). |
 | `MYCELIUM_OAUTH_ACCESS_TOKEN_TTL_SECONDS` | `3600` | Lifetime of an access token issued through the OAuth flow. See [OAuth token lifetime](#oauth-token-lifetime). |
 | `MYCELIUM_DISABLE_MCP_HTTP` | unset | `1` serves HTTP without the `/mcp` endpoint. |
-| `MYCELIUM_DISABLE_MENTION_WORKER` | unset | `1` stops the background worker that recomputes mentions after name changes. Meant for tests. |
-| `MYCELIUM_DISABLE_EMBED_WORKER` | unset | `1` stops the background worker that embeds statements and names saved without a vector (see [When the provider is unavailable](#when-the-provider-is-unavailable)); they then stay out of semantic search. Meant for tests. |
-| `MYCELIUM_DISABLE_REVIEW_SWEEP` | unset | `1` stops the sweep that retries failed draft reviews. Meant for tests. |
-| `MYCELIUM_DISABLE_AUDIENCE_WORKER` | unset | `1` stops the background worker that labels statements with audiences. Meant for tests. |
-| `MYCELIUM_DISABLE_CURATION_WORKER` | unset | `1` stops the background worker that runs the AI curation pass. Meant for tests. |
-| `MYCELIUM_DISABLE_MAINTENANCE_WORKER` | unset | `1` stops the background worker that keeps generated documents current. Meant for tests. |
-| `MYCELIUM_DISABLE_LAYOUT_BAKE` | unset | `1` stops recomputing the entity graph layout after entity changes. Meant for tests. |
+| `MYCELIUM_DISABLE_BACKGROUND_WORK` | unset | `1` starts the server without its background work: mention recomputation after name changes, embedding of statements and names saved without a vector (see [When the provider is unavailable](#when-the-provider-is-unavailable)), audience labelling, the AI curation pass, retries of failed draft reviews, document maintenance, and recomputing the entity graph layout. Meant for tests and evaluation scripts. It replaces the seven `MYCELIUM_DISABLE_*_WORKER`, `MYCELIUM_DISABLE_REVIEW_SWEEP` and `MYCELIUM_DISABLE_LAYOUT_BAKE` switches; the server refuses to start while one of those is set. |
 
 `MYCELIUM_INGEST_INPUT_PER_MTOK` and `MYCELIUM_INGEST_OUTPUT_PER_MTOK` are no
 longer read. Mycelium keeps no prices; runs report tokens instead.

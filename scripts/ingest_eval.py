@@ -106,8 +106,16 @@ class RunSpec(BaseModel):
 
 
 def _quiet_environment() -> None:
-    os.environ["MYCELIUM_DISABLE_MENTION_WORKER"] = "1"
-    os.environ["MYCELIUM_DISABLE_REVIEW_SWEEP"] = "1"
+    os.environ["MYCELIUM_DISABLE_BACKGROUND_WORK"] = "1"
+
+
+def _embed_pending() -> None:
+    """Embed what the base saved without a vector, as the embedding worker
+    would, so those records are in semantic search before a case reads."""
+    from mycelium.server import indexes
+
+    while indexes.reembed_pending():
+        pass
 
 
 def _empty(base: Path) -> None:
@@ -175,6 +183,7 @@ def _init_copy(base: Path, target: Path) -> None:
     from mycelium.server import startup
 
     startup.init(target)
+    _embed_pending()
     # Evaluate the doctrine shipped in this checkout, not a saved copy.
     prompt_store.connection().execute(
         "UPDATE prompt_texts SET deleted = 1 WHERE type = 'doctrine' AND name = 'ingest'"

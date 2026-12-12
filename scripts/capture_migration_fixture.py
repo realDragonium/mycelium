@@ -38,7 +38,7 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    os.environ.setdefault("MYCELIUM_DISABLE_MENTION_WORKER", "1")
+    os.environ.setdefault("MYCELIUM_DISABLE_BACKGROUND_WORK", "1")
     os.environ.setdefault("MYCELIUM_DISABLE_MCP_HTTP", "1")
     os.environ["MYCELIUM_AUTH"] = "off"
     sys.path.insert(0, str(REPO / "tests"))

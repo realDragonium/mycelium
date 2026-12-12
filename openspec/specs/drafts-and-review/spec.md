@@ -416,7 +416,7 @@ The system SHALL, after automatically applying a draft whose assessment lists co
 - **THEN** an open knowledge gap references the draft and that statement
 
 ### Requirement: Retry sweep
-The system SHALL, every 60 seconds while the mode is not `off` and credentials are present, retry a submitted draft's latest attempt that failed without recording a review, once 5 minutes times 2 to the power of its retry count have passed since it finished, within the review failure limit, and only while that failure is under 160 minutes old or under twice that wait. Each retry SHALL be a first attempt. `MYCELIUM_DISABLE_REVIEW_SWEEP=1` SHALL disable the sweep.
+The system SHALL, every 60 seconds while the mode is not `off` and credentials are present, retry a submitted draft's latest attempt that failed without recording a review, once 5 minutes times 2 to the power of its retry count have passed since it finished, within the review failure limit, and only while that failure is under 160 minutes old or under twice that wait. Each retry SHALL be a first attempt. `MYCELIUM_DISABLE_BACKGROUND_WORK=1` SHALL disable the sweep.
 
 #### Scenario: Failure older than the window
 - **WHEN** a draft's latest attempt failed more than 160 minutes ago, as in a restored copy of another instance

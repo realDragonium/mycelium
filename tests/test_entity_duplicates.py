@@ -203,7 +203,6 @@ def _record_vectors() -> None:
         blobs[text] = base64.b64encode(packed).decode()
         return vector
 
-    os.environ.setdefault("MYCELIUM_DISABLE_MENTION_WORKER", "1")
     os.environ["MYCELIUM_AUTH"] = "off"
     embed.embed = recorder
     with tempfile.TemporaryDirectory() as data_dir:
