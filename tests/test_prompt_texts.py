@@ -59,7 +59,7 @@ def test_save_round_trip():
     )
     assert row["version"] == 1
     assert row["created_by"] == "u1"
-    assert prompt_store.latest_text(conn, "doctrine", "ingest") == "Be precise."
+    assert prompt_store.latest(conn, "doctrine", "ingest")["text"] == "Be precise."
 
 
 def test_latest_wins_after_multiple_saves():
@@ -69,7 +69,7 @@ def test_latest_wins_after_multiple_saves():
     for text in ("v1", "v2", "v3"):
         prompt_store.save(conn, type="doctrine", name="ingest", text=text)
 
-    assert prompt_store.latest_text(conn, "doctrine", "ingest") == "v3"
+    assert prompt_store.latest(conn, "doctrine", "ingest")["text"] == "v3"
     assert prompt_store.latest(conn, "doctrine", "ingest")["version"] == 3
     assert [r["text"] for r in prompt_store.history(conn, "doctrine", "ingest")] == [
         "v3",
@@ -96,8 +96,8 @@ def test_names_are_independent():
     prompt_store.save(conn, type="guidelines", name="ingest", text="g1")
 
     assert prompt_store.latest(conn, "doctrine", "docgen")["version"] == 1
-    assert prompt_store.latest_text(conn, "guidelines", "ingest") == "g1"
-    assert prompt_store.latest_text(conn, "doctrine", "ingest") == "i2"
+    assert prompt_store.latest(conn, "guidelines", "ingest")["text"] == "g1"
+    assert prompt_store.latest(conn, "doctrine", "ingest")["text"] == "i2"
 
 
 def test_delete_hides_the_name_and_keeps_history():
@@ -118,7 +118,7 @@ def test_delete_hides_the_name_and_keeps_history():
 
     revived = prompt_store.save(conn, type="doctrine", name="ingest", text="v3")
     assert revived["version"] == 4
-    assert prompt_store.latest_text(conn, "doctrine", "ingest") == "v3"
+    assert prompt_store.latest(conn, "doctrine", "ingest")["text"] == "v3"
 
 
 def test_delete_unknown_name_is_false():
@@ -162,7 +162,7 @@ def test_save_if_absent_never_overwrites():
         )
         is None
     )
-    assert prompt_store.latest_text(conn, "doctrine", "ingest") == "operator edit"
+    assert prompt_store.latest(conn, "doctrine", "ingest")["text"] == "operator edit"
 
     prompt_store.delete(conn, type="doctrine", name="ingest")
     reseeded = prompt_store.save_if_absent(
@@ -170,7 +170,7 @@ def test_save_if_absent_never_overwrites():
     )
     # Continues the sequence past the tombstone rather than restarting.
     assert reseeded["version"] == 4
-    assert prompt_store.latest_text(conn, "doctrine", "ingest") == "packaged"
+    assert prompt_store.latest(conn, "doctrine", "ingest")["text"] == "packaged"
 
 
 def test_blank_key_or_text_rejected():

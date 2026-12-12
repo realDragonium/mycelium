@@ -580,7 +580,7 @@ def test_saved_mixed_addition_is_rejected_after_reference_resolution(
             ),
         )
         with pytest.raises(RuntimeError, match="statement-to-statement"):
-            server.apply_draft(draft_id)
+            server.approve_draft(draft_id, decided_by="curator")
         assert (
             store.substrate_connection()
             .execute("SELECT COUNT(*) AS n FROM statements")
@@ -817,7 +817,7 @@ def test_commit_failure_rolls_back_and_restores_indexes(tmp_path, monkeypatch):
         FlakyCommitConnection.fail_commits = True
         try:
             with pytest.raises(sqlite3.OperationalError):
-                server.apply_draft(draft_id)
+                server.approve_draft(draft_id, decided_by="curator")
         finally:
             FlakyCommitConnection.fail_commits = False
 

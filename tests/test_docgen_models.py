@@ -368,7 +368,7 @@ def test_http_selection_and_real_role(monkeypatch, tmp_path, role, expected):
     monkeypatch.setattr(prompt_store, "is_configured", lambda: True)
     monkeypatch.setattr(
         doc_runs,
-        "RUNNER",
+        "_default_runner",
         lambda *_, **__: {"outcome": "nothing_written", "reason": "fixture"},
     )
     try:

@@ -569,7 +569,7 @@ def test_active_claim_blocks_manual_apply_and_edits(tmp_path, monkeypatch):
                     claimed_by="writer-1",
                 )
             with pytest.raises(drafts_store.ActiveApplicationError):
-                server.apply_draft(draft_id)
+                server.approve_draft(draft_id, decided_by="curator")
             op = server.get_draft(draft_id)["ops"][0]
             with pytest.raises(drafts_store.ActiveApplicationError):
                 server.strike_draft_operation(draft_id, op["operation_ref"])
