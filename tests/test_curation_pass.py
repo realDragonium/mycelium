@@ -185,7 +185,7 @@ def test_duplicate_proposal_is_recorded_before_submission_can_apply(configured):
         assert attempt["outcome"] == "proposed"
         with store.transaction(runtime._drafts_db()):
             drafts_store.set_submitted(runtime._drafts_db(), draft_id)
-        server.apply_draft(draft_id)
+        server.approve_draft(draft_id, decided_by="curator")
         return True
 
     configured.setattr(curation_pass, "_auto_submit", submit_and_apply)
@@ -260,7 +260,7 @@ def test_overlapping_duplicate_disappearing_does_not_abort_batch(configured):
     def submit_and_apply(draft_id):
         with store.transaction(runtime._drafts_db()):
             drafts_store.set_submitted(runtime._drafts_db(), draft_id)
-        server.apply_draft(draft_id)
+        server.approve_draft(draft_id, decided_by="curator")
         return True
 
     configured.setattr(curation_pass, "_auto_submit", submit_and_apply)

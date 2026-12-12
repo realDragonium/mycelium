@@ -143,13 +143,13 @@ def test_accept_only_alias_then_replay_never_recreates_removed_alias(
     with vocabulary(tmp_path, monkeypatch) as (_, entity_id, statement_id):
         entry = queue(entity_id, statement_id, extra=True)
         with pytest.raises(ValueError, match="individually"):
-            server.apply_draft(entry.draft_id)
+            server.approve_draft(entry.draft_id, decided_by="curator")
         accepted = decide(entry)
         assert accepted.suggestion.status == "accepted"
         assert store.get_name_by_text(server._db(), "SSO")["entity_id"] == entity_id
         assert store.get_name_by_text(server._db(), "Unrelated") is None
         server.delete_name(store.get_name_by_text(server._db(), "SSO")["id"])
-        result = server.apply_draft(entry.draft_id)
+        result = server.approve_draft(entry.draft_id, decided_by="curator")
         assert result["applied"] == 1
         assert store.get_name_by_text(server._db(), "SSO") is None
         assert store.get_name_by_text(server._db(), "Unrelated") is not None
@@ -343,7 +343,7 @@ def test_ingest_emitter_queues_non_replaying_human_suggestion(tmp_path, monkeypa
             == "Single sign-on (SSO) is required for administrators"
         )
         with pytest.raises(ValueError, match="individually"):
-            server.apply_draft(draft_id)
+            server.approve_draft(draft_id, decided_by="curator")
 
 
 @pytest.mark.parametrize(

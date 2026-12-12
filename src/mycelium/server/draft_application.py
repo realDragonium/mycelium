@@ -292,9 +292,9 @@ def embed_draft_ahead(draft_id: str) -> None:
 def apply_draft(
     draft_id: str,
     *,
-    application_id: str | None = None,
-    review_id: str | None = None,
-    strict: bool = False,
+    application_id: str,
+    review_id: str,
+    strict: bool,
 ) -> DraftReplay:
     """Replay an `open` or `submitted` draft's ops against the substrate.
 
@@ -315,9 +315,6 @@ def apply_draft(
     raises with the seq/kind that exploded.
     """
     from .. import drafts_store
-
-    if (application_id is None) != (review_id is None):
-        raise ValueError("application_id and review_id must be supplied together")
 
     row = drafts_store.get_draft(_drafts_db(), draft_id)
     if row is None:
@@ -386,24 +383,23 @@ def apply_draft(
                 store.resolve_draft_gaps(
                     _db(), draft_id, approver.id if approver is not None else None
                 )
-                if application_id is not None:
-                    replay_result: DraftReplay = {
-                        "applied": sum("result" in item for item in results),
-                        "skipped": sum("skipped" in item for item in results),
-                        "results": results,
-                    }
-                    _db().execute(
-                        "INSERT OR IGNORE INTO reviewed_draft_applications "
-                        "(application_id, draft_id, review_id, committed_at, result_json) "
-                        "VALUES (?, ?, ?, ?, ?)",
-                        (
-                            application_id,
-                            draft_id,
-                            review_id,
-                            timestamps.now(),
-                            _json.dumps(replay_result),
-                        ),
-                    )
+                replay_result: DraftReplay = {
+                    "applied": sum("result" in item for item in results),
+                    "skipped": sum("skipped" in item for item in results),
+                    "results": results,
+                }
+                _db().execute(
+                    "INSERT OR IGNORE INTO reviewed_draft_applications "
+                    "(application_id, draft_id, review_id, committed_at, result_json) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (
+                        application_id,
+                        draft_id,
+                        review_id,
+                        timestamps.now(),
+                        _json.dumps(replay_result),
+                    ),
+                )
             except BaseException:
                 restored = True
                 _restore_index_snapshots(snapshots)

@@ -186,7 +186,12 @@ def test_draft_replay_clears_markers_only_after_outermost_commit(
 
     curator_token = auth.current_principal.set(auth.LOCAL_ADMIN)
     try:
-        server.apply_draft(receipt["draft_id"])
+        server.apply_draft(
+            receipt["draft_id"],
+            application_id="app_fixture",
+            review_id="rev_fixture",
+            strict=False,
+        )
     finally:
         auth.current_principal.reset(curator_token)
 
@@ -397,7 +402,7 @@ def test_failed_draft_replay_leaves_markers_until_restart(
     curator_token = auth.current_principal.set(auth.LOCAL_ADMIN)
     try:
         with pytest.raises(RuntimeError, match="failed during replay"):
-            server.apply_draft(receipt["draft_id"])
+            server.approve_draft(receipt["draft_id"], decided_by="curator")
     finally:
         auth.current_principal.reset(curator_token)
 
