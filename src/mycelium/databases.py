@@ -8,12 +8,16 @@ substrate holding knowledge beside a missing peer.
 
 `require_openable` is the admission every entry that opens an instance passes
 first. It only reads, so a refused data directory is left as it was found.
+The substrate's version is the upgrade floor, but each database commits its
+own upgrade, so the auth and drafts databases are held to the floor by their
+tables.
 """
 
 from __future__ import annotations
 
 import logging
 import sqlite3
+from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
 
@@ -53,6 +57,7 @@ def require_openable(data_dir: Path) -> None:
         with closing(read_only(substrate)) as conn:
             created = migrations.require_supported(conn)
         if created:
+            _require_upgraded_tables(data_dir)
             return
     orphans = [
         name for name in FILES if name != SUBSTRATE and _present(data_dir / name)
@@ -66,6 +71,72 @@ def require_openable(data_dir: Path) -> None:
             "files `mycelium databases` lists, or move these files away to "
             "start a new instance. Nothing was changed."
         )
+
+
+def _require_upgraded_tables(data_dir: Path) -> None:
+    """Refuse an auth or drafts database whose tables this build's start
+    would not bring to its own: the release at the upgrade floor never
+    finished upgrading it, or the file is older than the substrate beside it."""
+    from . import (  # local import: these reach modules that import this one
+        auth_store,
+        docs_store,
+        drafts_store,
+    )
+
+    def migrate_drafts(conn: sqlite3.Connection) -> None:
+        drafts_store.migrate(conn)
+        docs_store.migrate(conn)
+
+    upgrades: dict[str, Callable[[sqlite3.Connection], None]] = {
+        "mycelium-auth.db": auth_store.migrate,
+        "mycelium-drafts.db": migrate_drafts,
+    }
+    for name, migrate in upgrades.items():
+        if not _present(data_dir / name):
+            continue
+        expected = _columns_after(migrate, [])
+        assert expected is not None
+        # Only this build's tables: what else the file holds is not its to judge.
+        with closing(read_only(data_dir / name)) as conn:
+            found = [
+                sql
+                for table, sql in conn.execute(
+                    "SELECT name, sql FROM sqlite_master WHERE type = 'table'"
+                )
+                if table in expected
+            ]
+        if _columns_after(migrate, found) != expected:
+            raise migrations.BelowUpgradeFloor(
+                f"{name} in {data_dir} does not have the tables "
+                f"{migrations.FLOOR_RELEASE} leaves, so its upgrade there did "
+                "not finish or the file comes from an older backup. Nothing "
+                f"was changed. Start the instance once on "
+                f"{migrations.FLOOR_RELEASE} until it is ready, then upgrade "
+                "to this build."
+            )
+
+
+def _columns_after(
+    migrate: Callable[[sqlite3.Connection], None], schema: list[str]
+) -> dict[str, set[str]] | None:
+    """Each table's columns once `migrate` has run on an empty database with
+    `schema`; None when it cannot run there."""
+    from . import drafts_store  # local import: see _require_upgraded_tables
+
+    with closing(drafts_store.connect(":memory:")) as conn:
+        try:
+            for statement in schema:
+                conn.execute(statement)
+            migrate(conn)
+        except sqlite3.Error:
+            return None
+        columns: dict[str, set[str]] = {}
+        for table, column in conn.execute(
+            "SELECT m.name, c.name FROM sqlite_master m, pragma_table_info(m.name) c "
+            "WHERE m.type = 'table'"
+        ):
+            columns.setdefault(table, set()).add(column)
+        return columns
 
 
 def read_only(path: Path) -> sqlite3.Connection:

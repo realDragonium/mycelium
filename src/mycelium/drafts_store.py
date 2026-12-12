@@ -61,10 +61,16 @@ CREATE TABLE IF NOT EXISTS drafts (
     submitted_at TEXT,
     decided_at   TEXT,
     decided_by   TEXT,
-    decision     TEXT CHECK (decision IN ('approved', 'rejected', 'withdrawn'))
+    decision     TEXT CHECK (decision IN ('approved', 'rejected', 'withdrawn')),
+    review_assessment_json TEXT,
+    review_evidence TEXT
 );
 CREATE INDEX IF NOT EXISTS drafts_session ON drafts (session_id);
 CREATE INDEX IF NOT EXISTS drafts_creator ON drafts (created_by);
+CREATE UNIQUE INDEX IF NOT EXISTS drafts_source ON drafts (created_by,
+    source_repository, source_pull_request, source_merged_commit,
+    source_workflow_run_id, source_workflow_run_attempt)
+    WHERE source_repository IS NOT NULL;
 -- Each queued tool call as one row. `kind` matches the substrate tool's
 -- function name (e.g. 'upsert_statement'). `payload_json` carries the
 -- kwargs the tool would have been called with (minus `draft_id`). `seq`
@@ -145,13 +151,6 @@ CREATE TABLE IF NOT EXISTS draft_decisions (
 );
 CREATE INDEX IF NOT EXISTS draft_decisions_draft ON draft_decisions (draft_id, decided_at);
 """
-
-DRAFTS_SOURCE_INDEX = (
-    "CREATE UNIQUE INDEX IF NOT EXISTS drafts_source ON drafts ("
-    "created_by, source_repository, source_pull_request, source_merged_commit, "
-    "source_workflow_run_id, source_workflow_run_attempt) "
-    "WHERE source_repository IS NOT NULL"
-)
 
 #: A record for the curator, not a tool call: replay skips it.
 ALIAS_SUGGESTION_KIND = "alias_suggestion"
@@ -270,32 +269,6 @@ def reset() -> None:
 
 def migrate(conn: sqlite3.Connection) -> None:
     conn.executescript(DRAFTS_SCHEMA)
-    # Run history of the removed research feature; its drafts are ordinary drafts.
-    conn.execute("DROP TABLE IF EXISTS research_runs")
-    draft_columns = {
-        row["name"] for row in conn.execute("PRAGMA table_info(drafts)").fetchall()
-    }
-    additions = {
-        "revision": "INTEGER NOT NULL DEFAULT 0",
-        "review_assessment_json": "TEXT",
-        "review_evidence": "TEXT",
-        "source_repository": "TEXT",
-        "source_pull_request": "INTEGER",
-        "source_merged_commit": "TEXT",
-        "source_workflow_run_id": "INTEGER",
-        "source_workflow_run_attempt": "INTEGER",
-    }
-    for name, definition in additions.items():
-        if name not in draft_columns:
-            conn.execute(f"ALTER TABLE drafts ADD COLUMN {name} {definition}")
-    conn.execute(DRAFTS_SOURCE_INDEX)
-    columns = {
-        row["name"] for row in conn.execute("PRAGMA table_info(draft_ops)").fetchall()
-    }
-    if "provenance_json" not in columns:
-        conn.execute("ALTER TABLE draft_ops ADD COLUMN provenance_json TEXT")
-    if "evidence_json" not in columns:
-        conn.execute("ALTER TABLE draft_ops ADD COLUMN evidence_json TEXT")
     from . import ai_usage, draft_review_store
 
     draft_review_store.migrate(conn)

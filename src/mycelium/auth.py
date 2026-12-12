@@ -62,7 +62,7 @@ _ROLE_RANK: dict[str, int] = {
     "admin": 3,
 }
 
-#: The role below reader that could only call `ask`. Older backups and
+#: The role below reader that could only call `ask`. Older rows and
 #: settings may still name it; it reads as reader.
 RETIRED_ASKER = "asker"
 

@@ -11,9 +11,7 @@ doesn't support cross-database FKs anyway, which is exactly the
 property we want — the substrate has zero schema dependencies on
 identity.
 
-The schema is one CREATE-IF-NOT-EXISTS script; `migrate` adds the few
-columns older files lack and drops the columns and constraint they still
-carry, without the substrate's `user_version` runner.
+The schema is one CREATE-IF-NOT-EXISTS script.
 """
 
 from __future__ import annotations
@@ -220,82 +218,26 @@ def reset() -> None:
 
 
 def migrate(conn: sqlite3.Connection) -> None:
-    """Create / update tables. Idempotent (CREATE TABLE IF NOT EXISTS).
-
-    Also drops the legacy CHECK on the role/scope columns if an existing DB
-    still has it. Roles are free-form TEXT now — the valid set lives in code
-    (auth.Role), so adding a role never needs a DB migration. SQLite can't
-    ALTER a CHECK in place, so we rebuild the affected tables (users,
-    mcp_tokens, invites) preserving every row.
-    """
-    # Before the schema script: its `mcp_tokens_prev_hash` index cannot be
-    # created against an older table that still lacks the column.
+    # Before the schema script, whose `mcp_tokens_prev_hash` index needs the
+    # column.
     _add_token_overlap_columns(conn)
     conn.executescript(AUTH_SCHEMA)
-    _add_oauth_code_resource(conn)
-    _drop_audience_columns(conn)
-    rebuilt = _drop_role_check(conn)
-    _retire_asker_role(conn)
-    if rebuilt:
-        # Rebuild dropped explicit indexes along with the old table;
-        # re-running the schema script restores them (all CREATE INDEX
-        # statements are IF NOT EXISTS, so this is a no-op for fresh DBs).
+    if _drop_role_check(conn):
+        # The rebuild dropped the tables' indexes with them.
         conn.executescript(AUTH_SCHEMA)
+    _retire_asker_role(conn)
     _expire_legacy_oauth_tokens(conn)
     conn.commit()
 
 
 def _add_token_overlap_columns(conn: sqlite3.Connection) -> None:
-    """Add `mcp_tokens.prev_hash` / `prev_expires_at` to a DB created before
-    a refresh kept the secret it replaced. Existing rows have no previous
-    secret to honor, so NULL is the right starting value.
-
-    Nothing to do when the table isn't there yet — the schema script that
-    runs next creates it with both columns, and its index with them."""
+    """Add `mcp_tokens.prev_hash` and `prev_expires_at` where either is
+    missing. v0.8.4 added the second only together with the first, so a start
+    stopped between the two left a table no later start of it completes."""
     columns = {r["name"] for r in conn.execute("PRAGMA table_info(mcp_tokens)")}
-    if columns and "prev_hash" not in columns:
-        conn.execute("ALTER TABLE mcp_tokens ADD COLUMN prev_hash TEXT")
-        conn.execute("ALTER TABLE mcp_tokens ADD COLUMN prev_expires_at TEXT")
-
-
-def _add_oauth_code_resource(conn: sqlite3.Connection) -> None:
-    """Add `oauth_codes.resource` to a DB created before it existed.
-
-    The schema script only runs CREATE TABLE IF NOT EXISTS, so an existing
-    auth DB keeps its old column set — the token endpoint would then fail
-    on every exchange looking for a column that is only in the script.
-
-    Codes issued before the upgrade have NULL here and exchange as though
-    no resource was requested. They live 60 seconds, so the window closes
-    on its own.
-    """
-    columns = {r["name"] for r in conn.execute("PRAGMA table_info(oauth_codes)")}
-    if "resource" not in columns:
-        conn.execute("ALTER TABLE oauth_codes ADD COLUMN resource TEXT")
-
-
-def _drop_audience_columns(conn: sqlite3.Connection) -> None:
-    """Drop the audience users, tokens and OAuth codes were once scoped to.
-    Audiences now only bound documentation, so a scoped user or token
-    becomes unscoped and reads what its role allows; each one is logged.
-    Runs before the role-check rebuild, whose new tables lack the column."""
-    for table in ("users", "mcp_tokens", "oauth_codes"):
-        columns = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
-        if "audience_id" not in columns:
-            continue
-        # A code is a live secret and expires within a minute; not logged.
-        if table != "oauth_codes":
-            for row in conn.execute(
-                f"SELECT id, audience_id FROM {table} WHERE audience_id IS NOT NULL"
-            ):
-                _log.warning(
-                    "%s %s was scoped to audience %r and now reads what its "
-                    "role allows",
-                    table,
-                    row["id"],
-                    row["audience_id"],
-                )
-        conn.execute(f"ALTER TABLE {table} DROP COLUMN audience_id")
+    for column in ("prev_hash", "prev_expires_at"):
+        if columns and column not in columns:
+            conn.execute(f"ALTER TABLE mcp_tokens ADD COLUMN {column} TEXT")
 
 
 # Long enough that a client in daily use is not cut off by the upgrade itself.

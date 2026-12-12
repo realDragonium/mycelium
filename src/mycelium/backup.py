@@ -75,7 +75,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TextIO
 
-from . import databases, docs_store, documentation_archive, migrations, store
+from . import auth, databases, docs_store, documentation_archive, migrations, store
 from .media_bytes import BlobKey, Blobs
 
 logger = logging.getLogger(__name__)
@@ -253,6 +253,14 @@ _SECTIONS: tuple[_Section, ...] = (
         MEDIA_FLAG,
     ),
 )
+
+#: The column of each auth table that names a role. A role this build does
+#: not have is refused: no check could rank the account it would create.
+_ROLE_COLUMNS: dict[str, str] = {
+    "users": "role",
+    "mcp_tokens": "scope",
+    "invites": "role",
+}
 
 # Tables an archive deliberately leaves behind, by database file. Anything
 # not listed here (or SQLite-internal) must survive export → import.
@@ -722,7 +730,7 @@ def _make_archive(staging: Path, out_path: Path) -> None:
 
 
 class ArchiveRefused(ValueError):
-    """The archive's substrate data does not load into this build's schema."""
+    """The archive holds data this build does not restore."""
 
 
 def _check_restore_target(data_dir: Path, *, force: bool) -> bool:
@@ -979,6 +987,12 @@ def _prepare_section(
             table = row.pop("_kind", None)
             if table not in rows:
                 raise ValueError(f"unknown record kind in {section.member}: {table!r}")
+            role_column = _ROLE_COLUMNS.get(table)
+            if role_column and not auth.is_valid_role(str(row.get(role_column))):
+                raise ArchiveRefused(
+                    f"{section.member} names a role this build does not have: "
+                    f"{row.get(role_column)!r}"
+                )
             rows[table].append(_decode_blobs(row))
     with closing(_connect_auxiliary(":memory:")) as conn:
         section.migrate(conn)

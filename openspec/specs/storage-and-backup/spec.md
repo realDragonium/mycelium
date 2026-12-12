@@ -69,6 +69,13 @@ The system MUST refuse to start on, and to export, a substrate below schema vers
 - **WHEN** an operator runs `mycelium docs-site` or `mycelium snapshot-indexes` against a substrate at schema version 27
 - **THEN** the command prints the refusal, exits with status 1 and writes nothing
 
+### Requirement: Upgrade floor of the auth and drafts databases
+Each database commits its own upgrade, so the system MUST also refuse an instance whose `mycelium-auth.db` or `mycelium-drafts.db` does not have the tables release v0.8.4 leaves. The refusal MUST come from the same read-only check, before any database is created or changed, and SHALL name the file and say to start the instance once on v0.8.4 until it is ready.
+
+#### Scenario: Auth or drafts database the floor release did not finish
+- **WHEN** a substrate at schema version 32 sits beside a `mycelium-auth.db` or `mycelium-drafts.db` in which a table lacks a column v0.8.4 leaves, or still has a column v0.8.4 drops
+- **THEN** startup fails naming that file and saying to start the instance once on v0.8.4 until it is ready, and no database is changed
+
 ### Requirement: Substrate missing beside other databases
 The system MUST refuse to start on a data directory that holds other instance databases but no `mycelium.db`, or one without tables, without changing it, and SHALL say to restore the substrate or move the other files away. A new substrate SHALL receive its first tables and its version in one transaction, before any other database is written, so an interrupted first start is retried as a new instance.
 
