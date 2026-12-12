@@ -248,7 +248,7 @@ def test_document_destination_change_refuses_old_delivery_coordinates(db, monkey
     )
     row = docs_store.get_document(conn, document_id)
     recorded, _ = destinations.publishing_destination(row, "docs")
-    assert destinations.destination_coordinates(recorded)["repo"] == "original"
+    assert recorded.repo == "original"
     changed = settings.DestinationSettings(
         name="docs",
         owner="acme",

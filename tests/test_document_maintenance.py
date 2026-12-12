@@ -35,7 +35,7 @@ def client(tmp_path, monkeypatch):
 
     monkeypatch.setenv("ANTHROPIC_API_KEY", "fixture-key")
 
-    def runner(prompt, *, guideline_set, document_type):
+    def runner(prompt, *, guideline_set, document_type, **_):
         from mycelium import server
 
         texts = store.get_statement_texts(server._db(), [*_cited])
@@ -48,13 +48,12 @@ def client(tmp_path, monkeypatch):
             "cited_statements": texts,
         }
 
-    doc_runs.RUNNER = runner
+    monkeypatch.setattr(doc_runs, "_default_runner", runner)
     try:
         with _app(tmp_path, monkeypatch) as client:
             yield client
     finally:
         doc_runs.runs.wait_all()
-        doc_runs.RUNNER = None
 
 
 _cited: list[str] = []
@@ -459,11 +458,11 @@ def test_a_refused_revision_is_retried_with_the_review_notes_then_given_up(clien
     _document_id, statement = _document()
     prompts: list[str] = []
 
-    def refuse(prompt, *, guideline_set, document_type):
+    def refuse(prompt, *, guideline_set, document_type, **_):
         prompts.append(prompt)
         return REFUSAL
 
-    doc_runs.RUNNER = refuse
+    doc_runs._default_runner = refuse
     _edit(statement, "Admins can export invoices as CSV or PDF.")
     _sweep(T0)
     first = _sweep(T0 + timedelta(hours=1))[0]
@@ -497,11 +496,11 @@ def test_each_kind_of_retry_has_its_own_limit(client):
     _document_id, statement = _document()
     prompts: list[str] = []
 
-    def refuse(prompt, *, guideline_set, document_type):
+    def refuse(prompt, *, guideline_set, document_type, **_):
         prompts.append(prompt)
         return REFUSAL
 
-    doc_runs.RUNNER = refuse
+    doc_runs._default_runner = refuse
     _edit(statement, "Admins can export invoices as CSV or PDF.")
     _sweep(T0)
     _sweep(T0 + timedelta(hours=1))
@@ -556,11 +555,11 @@ def test_a_failed_run_is_left_for_a_person_without_ai_recovery(client):
     _document_id, statement = _document()
     prompts: list[str] = []
 
-    def refuse(prompt, *, guideline_set, document_type):
+    def refuse(prompt, *, guideline_set, document_type, **_):
         prompts.append(prompt)
         return REFUSAL
 
-    doc_runs.RUNNER = refuse
+    doc_runs._default_runner = refuse
     _edit(statement, "Admins can export invoices as CSV or PDF.")
     _sweep(T0)
     for minute in range(3):

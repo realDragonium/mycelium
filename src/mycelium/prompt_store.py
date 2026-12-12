@@ -308,12 +308,6 @@ def latest(conn: sqlite3.Connection, type: str, name: str) -> sqlite3.Row | None
     return None if row is None or row["deleted"] else row
 
 
-def latest_text(conn: sqlite3.Connection, type: str, name: str) -> str | None:
-    """The current text for (type, name). The read consumers do at run start."""
-    row = latest(conn, type, name)
-    return None if row is None else row["text"]
-
-
 def history(conn: sqlite3.Connection, type: str, name: str) -> list[sqlite3.Row]:
     """Every version ever written for (type, name), newest first, tombstones
     included."""

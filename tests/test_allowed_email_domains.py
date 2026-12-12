@@ -207,9 +207,9 @@ def test_a_token_is_judged_by_its_owners_email(policy, conn):
         uid: auth.issue_token(conn, user_id=uid, name="t", scope="writer")[0]
         for uid in (inside, outside, service)
     }
-    assert auth.resolve_token(conn, tokens[inside]) is not None
-    assert auth.resolve_token(conn, tokens[outside]) is None
-    assert auth.resolve_token(conn, tokens[service]) is not None
+    assert isinstance(auth.examine_token(conn, tokens[inside]), auth.Principal)
+    assert isinstance(auth.examine_token(conn, tokens[outside]), auth.TokenRefusal)
+    assert isinstance(auth.examine_token(conn, tokens[service]), auth.Principal)
 
 
 # --- HTTP: invites, the users screen and OAuth ----------------------------------

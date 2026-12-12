@@ -381,13 +381,13 @@ def test_app_connection_settings_for_documentation(web: TestClient):
         product_settings.DocumentationSettings(destinations=(destination,))
     )
     config = destination.destination()
-    assert config.settings == {
+    assert config.coordinates() == {
         "owner": "acme",
         "repo": "handbook",
         "base_branch": "main",
         "host": "github.com",
-        "connection": name,
     }
+    assert (config.connection, config.token_env) == (name, None)
     with pytest.raises(ValueError, match="different repository"):
         destination.model_copy(update={"repo": "other"}).destination()
 
@@ -413,16 +413,14 @@ def test_app_token_flows_through_pr_delivery(web: TestClient):
     from test_document_destinations import _document, _responses
 
     name = connect(web)
-    config = destinations.DestinationConfig(
-        "docs",
-        "github",
-        "docs/{slug}.md",
-        {
-            "owner": "acme",
-            "repo": "handbook",
-            "base_branch": "docs-main",
-            "connection": name,
-        },
+    config = github_destination.GitHubConfig(
+        name="docs",
+        path_template="docs/{slug}.md",
+        owner="acme",
+        repo="handbook",
+        base_branch="docs-main",
+        host="github.com",
+        connection=name,
     )
     requests, handler = _responses()
     with httpx.Client(transport=httpx.MockTransport(handler)) as transport:
@@ -515,7 +513,7 @@ def test_published_document_keeps_connection_branch_and_path_after_settings_chan
     restored, binding = destinations.publishing_destination(row, "docs")
     assert binding == name
     assert restored.path_template == "docs/policy.md"
-    assert github_destination.GitHubConfig.parse(restored).base_branch == "main"
+    assert restored.base_branch == "main"
     github_connections.disconnect(name)
     with pytest.raises(destinations.DestinationError, match="disconnected"):
         github_destination.pull_request_state(restored, 1)
