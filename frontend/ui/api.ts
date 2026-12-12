@@ -279,7 +279,7 @@ export type IngestResult =
 /* ---------------------------- review mode ----------------------------- */
 // Whether drafts from ingest go straight to the AI reviewer, and
 // whether an accepted review applies without a person.
-export type ReviewMode = 'off' | 'review-only' | 'review-and-apply';
+export type ReviewMode = 'off' | 'review-only' | 'auto-apply';
 export const getReviewMode = () => getJSON<{ mode: ReviewMode }>('/api/draft-review/settings').then(r => r.mode);
 // `system` names the app or platform the text is about, when not our own product.
 export const ingest = (text: string, system: string | null = null) =>
