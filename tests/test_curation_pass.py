@@ -14,12 +14,13 @@ from mycelium import (
     drafts_store,
     model_settings,
     product_settings,
+    runtime,
     server,
     store,
 )
 from mycelium.ingest.schema import NothingToIngest
 from mycelium.server import curation as server_curation
-from mycelium.server import runtime, startup
+from mycelium.server import startup
 from settings_helpers import save_model
 
 
@@ -33,19 +34,19 @@ def configured(tmp_path, monkeypatch):
     store.reset_substrate()
     auth_store.reset()
     drafts_store.reset()
-    runtime._ctx = None
+    runtime.ctx = None
     server.init(tmp_path)
     save_model("connect", claude_model="curation-test-model")
 
     def submit(draft_id):
-        with store.transaction(runtime._drafts_db()):
-            drafts_store.set_submitted(runtime._drafts_db(), draft_id)
+        with store.transaction(runtime.drafts_db()):
+            drafts_store.set_submitted(runtime.drafts_db(), draft_id)
         return True
 
     monkeypatch.setattr(curation_pass, "_auto_submit", submit)
     yield monkeypatch
     startup.stop_workers()
-    runtime._ctx = None
+    runtime.ctx = None
     store.reset_substrate()
     auth_store.reset()
     drafts_store.reset()
@@ -53,7 +54,7 @@ def configured(tmp_path, monkeypatch):
 
 def _settings(**updates):
     current = product_settings.editable(
-        product_settings.ConnectSettings(), runtime._prompts_db()
+        product_settings.ConnectSettings(), runtime.prompts_db()
     )
     assert isinstance(current.settings, product_settings.ConnectSettings)
     product_settings.save(
@@ -74,19 +75,19 @@ def _fake(result: curation_pass.Decisions, calls: list[str]) -> curation_pass.Ca
 
 
 def _submit_status(draft_id):
-    row = drafts_store.get_draft(runtime._drafts_db(), draft_id)
+    row = drafts_store.get_draft(runtime.drafts_db(), draft_id)
     assert row is not None
     return drafts_store.status_for(row)
 
 
 def _pair(monkeypatch, a_id, b_id, *, kind="statement"):
     item_id = "~".join(sorted((a_id, b_id)))
-    text = curation.item_text(runtime._db(), "duplicate", item_id)
+    text = curation.item_text(runtime.db(), "duplicate", item_id)
     assert text is not None
     if kind == "statement":
         sides = []
         for statement_id in sorted((a_id, b_id)):
-            row = store.get_statement(runtime._db(), statement_id)
+            row = store.get_statement(runtime.db(), statement_id)
             assert row is not None
             sides.append({"id": statement_id, "kind": row["kind"], "text": row["text"]})
     else:
@@ -142,7 +143,7 @@ def test_duplicate_merge_creates_a_submitted_draft(configured):
     )
 
     attempt = (
-        runtime._db()
+        runtime.db()
         .execute(
             "SELECT outcome, draft_id FROM curation_attempts WHERE item_id = ?",
             (item_id,),
@@ -151,7 +152,7 @@ def test_duplicate_merge_creates_a_submitted_draft(configured):
     )
     assert attempt["outcome"] == "proposed"
     assert _submit_status(attempt["draft_id"]) == "submitted"
-    [operation] = drafts_store.list_ops(runtime._drafts_db(), attempt["draft_id"])
+    [operation] = drafts_store.list_ops(runtime.drafts_db(), attempt["draft_id"])
     assert operation["kind"] == "merge_statements"
     evidence_ids = {
         item["statement_id"]
@@ -173,7 +174,7 @@ def test_duplicate_proposal_is_recorded_before_submission_can_apply(configured):
 
     def submit_and_apply(draft_id):
         attempt = (
-            runtime._db()
+            runtime.db()
             .execute(
                 "SELECT outcome FROM curation_attempts WHERE item_id = ? "
                 "AND draft_id = ?",
@@ -183,8 +184,8 @@ def test_duplicate_proposal_is_recorded_before_submission_can_apply(configured):
         )
         assert attempt is not None
         assert attempt["outcome"] == "proposed"
-        with store.transaction(runtime._drafts_db()):
-            drafts_store.set_submitted(runtime._drafts_db(), draft_id)
+        with store.transaction(runtime.drafts_db()):
+            drafts_store.set_submitted(runtime.drafts_db(), draft_id)
         server.approve_draft(draft_id, decided_by="curator")
         return True
 
@@ -205,9 +206,9 @@ def test_duplicate_proposal_is_recorded_before_submission_can_apply(configured):
         )
     )
 
-    assert store.get_statement(runtime._db(), second) is None
+    assert store.get_statement(runtime.db(), second) is None
     attempt = (
-        runtime._db()
+        runtime.db()
         .execute("SELECT outcome FROM curation_attempts WHERE item_id = ?", (item_id,))
         .fetchone()
     )
@@ -228,13 +229,13 @@ def test_overlapping_duplicate_disappearing_does_not_abort_batch(configured):
     decisions = []
     for outer_id in (ids[0], ids[2]):
         item_id = "~".join(sorted((outer_id, ids[1])))
-        text = curation.item_text(runtime._db(), "duplicate", item_id)
+        text = curation.item_text(runtime.db(), "duplicate", item_id)
         assert text is not None
         pair = curation.DuplicateCandidate(item_id, text)
         pairs.append(pair)
         sides = []
         for statement_id in item_id.split("~"):
-            row = store.get_statement(runtime._db(), statement_id)
+            row = store.get_statement(runtime.db(), statement_id)
             assert row is not None
             sides.append({"id": statement_id, "kind": row["kind"], "text": row["text"]})
         contexts[item_id] = {
@@ -258,8 +259,8 @@ def test_overlapping_duplicate_disappearing_does_not_abort_batch(configured):
     )
 
     def submit_and_apply(draft_id):
-        with store.transaction(runtime._drafts_db()):
-            drafts_store.set_submitted(runtime._drafts_db(), draft_id)
+        with store.transaction(runtime.drafts_db()):
+            drafts_store.set_submitted(runtime.drafts_db(), draft_id)
         server.approve_draft(draft_id, decided_by="curator")
         return True
 
@@ -271,7 +272,7 @@ def test_overlapping_duplicate_disappearing_does_not_abort_batch(configured):
     )
 
     attempts = (
-        runtime._db()
+        runtime.db()
         .execute(
             "SELECT item_id, outcome FROM curation_attempts WHERE item_id IN (?, ?)",
             [pair.id for pair in pairs],
@@ -283,7 +284,7 @@ def test_overlapping_duplicate_disappearing_does_not_abort_batch(configured):
         [(pairs[1].id, "proposed")],
     )
     claims = (
-        runtime._db()
+        runtime.db()
         .execute(
             "SELECT item_id FROM curation_claims WHERE item_id IN (?, ?)",
             [pair.id for pair in pairs],
@@ -294,7 +295,7 @@ def test_overlapping_duplicate_disappearing_does_not_abort_batch(configured):
 
 
 def test_duplicate_discovery_pages_past_settled_candidates(configured):
-    conn = runtime._db()
+    conn = runtime.db()
     rows = [
         (
             f"stm_page_{index:03d}",
@@ -333,7 +334,7 @@ def test_duplicate_discovery_pages_past_settled_candidates(configured):
     with store.transaction(conn):
         claimed, _, _ = curation.claim(
             conn,
-            runtime._drafts_db(),
+            runtime.drafts_db(),
             "duplicate",
             limit=200,
             claimant="agent:test",
@@ -388,7 +389,7 @@ def test_distinct_concepts_record_a_model_dismissal(configured):
         )
     )
 
-    [dismissal] = store.list_entity_duplicate_dismissals(runtime._db())
+    [dismissal] = store.list_entity_duplicate_dismissals(runtime.db())
     assert dismissal["dismissed_by"] == "model:curation-test-model"
 
 
@@ -417,13 +418,13 @@ def test_description_is_grounded_and_carries_statement_evidence(configured):
     )
 
     attempt = (
-        runtime._db()
+        runtime.db()
         .execute(
             "SELECT draft_id FROM curation_attempts WHERE item_id = ?", (entity_id,)
         )
         .fetchone()
     )
-    [operation] = drafts_store.list_ops(runtime._drafts_db(), attempt["draft_id"])
+    [operation] = drafts_store.list_ops(runtime.drafts_db(), attempt["draft_id"])
     assert operation["kind"] == "upsert_entity"
     [evidence] = drafts_store.serialize_op(operation)["evidence"]
     assert evidence["statement_id"] == statement_id
@@ -454,7 +455,7 @@ def test_ungrounded_description_is_skipped_and_not_retried(configured):
 
     assert len(calls) == 1
     assert (
-        runtime._db()
+        runtime.db()
         .execute(
             "SELECT outcome FROM curation_attempts WHERE item_id = ?", (entity_id,)
         )
@@ -471,16 +472,16 @@ def test_rephrase_and_keep_decisions(configured):
         "statement_id"
     ]
     first_gap = store.create_knowledge_gap(
-        runtime._db(),
+        runtime.db(),
         "Rephrase this statement before it is connected: say what accepts the due date",
         statement_id=first,
     )
     second_gap = store.create_knowledge_gap(
-        runtime._db(),
+        runtime.db(),
         "Rephrase this statement before it is connected: wording is vague",
         statement_id=second,
     )
-    runtime._db().commit()
+    runtime.db().commit()
     _settings(act_on_gaps=True)
 
     curation_pass.curation_pass(
@@ -505,7 +506,7 @@ def test_rephrase_and_keep_decisions(configured):
     )
 
     first_attempt = (
-        runtime._db()
+        runtime.db()
         .execute(
             "SELECT outcome, draft_id FROM curation_attempts WHERE item_id = ?",
             (first_gap,),
@@ -514,46 +515,44 @@ def test_rephrase_and_keep_decisions(configured):
     )
     assert first_attempt["outcome"] == "proposed"
     assert (
-        drafts_store.list_ops(runtime._drafts_db(), first_attempt["draft_id"])[0][
-            "kind"
-        ]
+        drafts_store.list_ops(runtime.drafts_db(), first_attempt["draft_id"])[0]["kind"]
         == "patch_statement"
     )
     assert (
-        store.get_knowledge_gap(runtime._db(), second_gap)["dismissed_by"]
+        store.get_knowledge_gap(runtime.db(), second_gap)["dismissed_by"]
         == "model:curation-test-model"
     )
 
 
 def _decided_draft(decision):
     draft_id = drafts_store.create_draft(
-        runtime._drafts_db(),
+        runtime.drafts_db(),
         created_by=None,
         session_id=None,
         title="Original proposal",
     )
     drafts_store.add_op(
-        runtime._drafts_db(),
+        runtime.drafts_db(),
         draft_id=draft_id,
         kind="patch_statement",
         payload={"id": "stm_missing", "text": "Corrected."},
         created_by=None,
     )
     drafts_store.set_decision(
-        runtime._drafts_db(), draft_id, decision=decision, by="reviewer"
+        runtime.drafts_db(), draft_id, decision=decision, by="reviewer"
     )
-    runtime._drafts_db().commit()
+    runtime.drafts_db().commit()
     return draft_id
 
 
 def test_rejected_draft_gap_proposes_validated_operations(configured):
     draft_id = _decided_draft("rejected")
     gap_id = store.create_knowledge_gap(
-        runtime._db(),
+        runtime.db(),
         "The draft contradicted current invoice behavior.",
         draft_id=draft_id,
     )
-    runtime._db().commit()
+    runtime.db().commit()
     _settings(act_on_gaps=True)
 
     curation_pass.curation_pass(
@@ -578,7 +577,7 @@ def test_rejected_draft_gap_proposes_validated_operations(configured):
     )
 
     attempt = (
-        runtime._db()
+        runtime.db()
         .execute(
             "SELECT outcome, draft_id FROM curation_attempts WHERE item_id = ?",
             (gap_id,),
@@ -587,21 +586,20 @@ def test_rejected_draft_gap_proposes_validated_operations(configured):
     )
     assert attempt["outcome"] == "proposed"
     assert (
-        drafts_store.list_ops(runtime._drafts_db(), attempt["draft_id"])[0]["kind"]
+        drafts_store.list_ops(runtime.drafts_db(), attempt["draft_id"])[0]["kind"]
         == "upsert_statement"
     )
     assert (
-        store.get_knowledge_gap(runtime._db(), gap_id)["draft_id"]
-        == attempt["draft_id"]
+        store.get_knowledge_gap(runtime.db(), gap_id)["draft_id"] == attempt["draft_id"]
     )
 
 
 def test_invalid_gap_tool_is_skipped(configured):
     draft_id = _decided_draft("rejected")
     gap_id = store.create_knowledge_gap(
-        runtime._db(), "The rejected draft needs another approach.", draft_id=draft_id
+        runtime.db(), "The rejected draft needs another approach.", draft_id=draft_id
     )
-    runtime._db().commit()
+    runtime.db().commit()
     _settings(act_on_gaps=True)
 
     curation_pass.curation_pass(
@@ -625,7 +623,7 @@ def test_invalid_gap_tool_is_skipped(configured):
     )
 
     assert (
-        runtime._db()
+        runtime.db()
         .execute("SELECT outcome FROM curation_attempts WHERE item_id = ?", (gap_id,))
         .fetchone()[0]
         == "skipped"
@@ -635,9 +633,9 @@ def test_invalid_gap_tool_is_skipped(configured):
 def test_close_resolves_a_gap_about_an_applied_draft(configured):
     draft_id = _decided_draft("approved")
     gap_id = store.create_knowledge_gap(
-        runtime._db(), "The applied draft resolved the conflict.", draft_id=draft_id
+        runtime.db(), "The applied draft resolved the conflict.", draft_id=draft_id
     )
-    runtime._db().commit()
+    runtime.db().commit()
     _settings(act_on_gaps=True)
 
     curation_pass.curation_pass(
@@ -655,7 +653,7 @@ def test_close_resolves_a_gap_about_an_applied_draft(configured):
         )
     )
 
-    gap = store.get_knowledge_gap(runtime._db(), gap_id)
+    gap = store.get_knowledge_gap(runtime.db(), gap_id)
     assert (gap["resolved_by"], gap["draft_id"]) == (
         "model:curation-test-model",
         draft_id,
@@ -710,15 +708,15 @@ def test_automatic_connect_stops_after_failures_and_an_edit_retries(configured):
         curation_pass.curation_pass(call=_fake(curation_pass.Decisions(), []))
 
     assert calls == 2
-    [stopped] = curation_pass.automation_stops.stops(runtime._db())
+    [stopped] = curation_pass.automation_stops.stops(runtime.db())
     assert (stopped.item_id, stopped.failures) == (statement_id, 2)
 
     store.update_statement_text(
-        runtime._db(),
+        runtime.db(),
         statement_id,
         "Invoice exports include paid invoices and receipts.",
     )
-    runtime._db().commit()
+    runtime.db().commit()
     curation_pass.curation_pass(call=_fake(curation_pass.Decisions(), []))
     assert calls == 3
 
@@ -738,7 +736,7 @@ def test_automatic_connect_stops_a_target_the_run_did_not_inspect(configured):
 
     curation_pass.curation_pass(call=_fake(curation_pass.Decisions(), []))
 
-    [stopped] = curation_pass.automation_stops.stops(runtime._db())
+    [stopped] = curation_pass.automation_stops.stops(runtime.db())
     assert stopped.item_id == statement_id
     assert stopped.reason == (
         "The connect run ended (nothing_to_ingest) without looking at it."

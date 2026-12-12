@@ -26,15 +26,24 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from mycelium import auth, auth_store, drafts_store, plurals, server, store, vector
-from mycelium.server import draft_application, runtime
+from mycelium import (
+    auth,
+    auth_store,
+    drafts_store,
+    plurals,
+    runtime,
+    server,
+    store,
+    vector,
+)
+from mycelium.server import draft_application
 
 
 def _reset_server() -> None:
     store.reset_substrate()
     auth_store.reset()
     drafts_store.reset()
-    runtime._ctx = None
+    runtime.ctx = None
 
 
 def _app(tmp_path, monkeypatch, *, auth_mode: str = "off"):
@@ -92,9 +101,9 @@ def test_drafter_write_creates_session_draft_and_queues_op(tmp_path, monkeypatch
         assert "draft_id" in result and result["seq"] == 1
 
         # One draft, one op.
-        drafts = server._drafts_db().execute("SELECT * FROM drafts").fetchall()
+        drafts = runtime.drafts_db().execute("SELECT * FROM drafts").fetchall()
         assert len(drafts) == 1
-        ops = server._drafts_db().execute("SELECT * FROM draft_ops").fetchall()
+        ops = runtime.drafts_db().execute("SELECT * FROM draft_ops").fetchall()
         assert len(ops) == 1
         assert ops[0]["kind"] == "upsert_entity"
 
@@ -142,9 +151,9 @@ def test_source_round_trip_and_lookup_are_creator_and_run_scoped(tmp_path, monke
             found = server.find_my_draft_by_source(_pr_source())
             rerun = server.find_my_draft_by_source(_pr_source(attempt=2))
             second_draft = drafts_store.create_draft(
-                server._drafts_db(), created_by="d1", session_id=None
+                runtime.drafts_db(), created_by="d1", session_id=None
             )
-            server._drafts_db().commit()
+            runtime.drafts_db().commit()
             with pytest.raises(ValueError, match=queued["draft_id"]):
                 server.attach_draft_source(second_draft, _pr_source())
             second = server.attach_draft_source(second_draft, _pr_source(attempt=2))
@@ -183,7 +192,7 @@ def test_every_reviewable_mutation_advances_revision_and_stale_is_atomic(
 ):
     client = _app(tmp_path, monkeypatch)
     with client:
-        conn = server._drafts_db()
+        conn = runtime.drafts_db()
         draft_id = drafts_store.create_draft(conn, created_by="author", session_id=None)
         drafts_store.add_op(
             conn,
@@ -401,17 +410,17 @@ def test_http_edit_and_removal_return_revision_and_reject_stale(tmp_path, monkey
     client = _app(tmp_path, monkeypatch)
     with client:
         draft_id = drafts_store.create_draft(
-            server._drafts_db(), created_by="author", session_id=None
+            runtime.drafts_db(), created_by="author", session_id=None
         )
         drafts_store.add_op(
-            server._drafts_db(),
+            runtime.drafts_db(),
             draft_id=draft_id,
             kind="upsert_entity",
             payload={"name": "Before"},
             created_by="author",
         )
-        server._drafts_db().commit()
-        ref = _ref(server._drafts_db(), draft_id)
+        runtime.drafts_db().commit()
+        ref = _ref(runtime.drafts_db(), draft_id)
         edited = client.patch(
             f"/api/drafts/{draft_id}/ops/{ref}",
             json={"payload": {"name": "After"}, "expected_revision": 1},
@@ -421,7 +430,7 @@ def test_http_edit_and_removal_return_revision_and_reject_stale(tmp_path, monkey
 
         stale = client.delete(f"/api/drafts/{draft_id}/ops/{ref}?expected_revision=1")
         assert stale.status_code == 409
-        assert len(drafts_store.list_ops(server._drafts_db(), draft_id)) == 1
+        assert len(drafts_store.list_ops(runtime.drafts_db(), draft_id)) == 1
 
         removed = client.delete(f"/api/drafts/{draft_id}/ops/{ref}")
         assert removed.status_code == 200
@@ -435,7 +444,7 @@ def test_explicit_draft_id_queues_op_for_any_writer(tmp_path, monkeypatch):
         from mycelium import drafts_store
 
         draft_id = drafts_store.create_draft(
-            server._drafts_db(),
+            runtime.drafts_db(),
             created_by="someone-else",
             session_id=None,
         )
@@ -470,7 +479,7 @@ def test_mixed_add_links_is_rejected_before_draft_creation(tmp_path, monkeypatch
         finally:
             _restore(tokens)
         assert (
-            server._drafts_db()
+            runtime.drafts_db()
             .execute("SELECT COUNT(*) AS n FROM drafts")
             .fetchone()["n"]
             == 0
@@ -480,7 +489,7 @@ def test_mixed_add_links_is_rejected_before_draft_creation(tmp_path, monkeypatch
 def test_direct_draft_queue_and_edit_reject_mixed_add_links(tmp_path, monkeypatch):
     client = _app(tmp_path, monkeypatch)
     with client:
-        conn = server._drafts_db()
+        conn = runtime.drafts_db()
         draft_id = drafts_store.create_draft(conn, created_by="tester", session_id=None)
         payload = {
             "links": [
@@ -528,7 +537,7 @@ def test_saved_mixed_addition_is_rejected_after_reference_resolution(
 ):
     client = _app(tmp_path, monkeypatch)
     with client:
-        conn = server._drafts_db()
+        conn = runtime.drafts_db()
         draft_id = drafts_store.create_draft(conn, created_by="legacy", session_id=None)
         drafts_store.add_op(
             conn,
@@ -600,9 +609,9 @@ def test_submit_then_approve_replays_to_substrate(tmp_path, monkeypatch):
         finally:
             _restore(tokens)
         draft_id = r["draft_id"]
-        with store.transaction(server._drafts_db()):
+        with store.transaction(runtime.drafts_db()):
             retired_seq = drafts_store.add_op(
-                server._drafts_db(),
+                runtime.drafts_db(),
                 draft_id=draft_id,
                 kind="retired_mutation",
                 payload={},
@@ -671,7 +680,7 @@ def test_discard_draft_op_drops_a_queued_op(tmp_path, monkeypatch):
 
         server.discard_draft_op(draft_id, r2["operation_ref"])
         ops = (
-            server._drafts_db()
+            runtime.drafts_db()
             .execute(
                 "SELECT seq FROM draft_ops WHERE draft_id = ? ORDER BY seq", (draft_id,)
             )
@@ -694,7 +703,7 @@ def test_approve_failure_halts_and_does_not_mark_decided(tmp_path, monkeypatch):
             _restore(tokens)
         from mycelium import drafts_store
 
-        row = drafts_store.find_open_session_draft(server._drafts_db(), "sess-E", "d1")
+        row = drafts_store.find_open_session_draft(runtime.drafts_db(), "sess-E", "d1")
         draft_id = row["id"]
 
         client.post(f"/api/drafts/{draft_id}/submit")
@@ -704,7 +713,7 @@ def test_approve_failure_halts_and_does_not_mark_decided(tmp_path, monkeypatch):
         # Still in submitted (not approved) state — curator can edit & retry.
         from mycelium import drafts_store
 
-        row = drafts_store.get_draft(server._drafts_db(), draft_id)
+        row = drafts_store.get_draft(runtime.drafts_db(), draft_id)
         assert drafts_store.status_for(row) == "submitted"
 
 
@@ -722,9 +731,9 @@ def test_approve_refuses_the_whole_draft_when_a_statement_is_rejected(
         finally:
             _restore(tokens)
         draft_id = queued["draft_id"]
-        with store.transaction(server._db()):
+        with store.transaction(runtime.db()):
             gap_id = store.create_knowledge_gap(
-                server._db(), "Needs a person.", draft_id=draft_id
+                runtime.db(), "Needs a person.", draft_id=draft_id
             )
 
         refused = client.post(f"/api/drafts/{draft_id}/approve")
@@ -737,13 +746,13 @@ def test_approve_refuses_the_whole_draft_when_a_statement_is_rejected(
         assert "must" in rejection["reasons"][0]
         conn = store.substrate_connection()
         assert conn.execute("SELECT COUNT(*) FROM entities").fetchone()[0] == 0
-        row = drafts_store.get_draft(server._drafts_db(), draft_id)
+        row = drafts_store.get_draft(runtime.drafts_db(), draft_id)
         assert drafts_store.status_for(row) == "open"
-        assert store.get_knowledge_gap(server._db(), gap_id)["resolved_at"] is None
+        assert store.get_knowledge_gap(runtime.db(), gap_id)["resolved_at"] is None
 
-        server.discard_draft_op(draft_id, _ref(server._drafts_db(), draft_id, 2))
+        server.discard_draft_op(draft_id, _ref(runtime.drafts_db(), draft_id, 2))
         assert client.post(f"/api/drafts/{draft_id}/approve").status_code == 200
-        gap = store.get_knowledge_gap(server._db(), gap_id)
+        gap = store.get_knowledge_gap(runtime.db(), gap_id)
         assert gap["resolved_at"] is not None
         assert gap["resolved_by"] == auth.LOCAL_ADMIN.id
 
@@ -761,8 +770,8 @@ def test_approve_failure_restores_vector_indexes(tmp_path, monkeypatch):
         finally:
             _restore(tokens)
         draft_id = queued["draft_id"]
-        statement_ids_before = runtime._idx().ids()
-        name_ids_before = runtime._name_idx().ids()
+        statement_ids_before = runtime.idx().ids()
+        name_ids_before = runtime.name_idx().ids()
         assert statement_ids_before == []
         assert name_ids_before == []
 
@@ -774,8 +783,8 @@ def test_approve_failure_restores_vector_indexes(tmp_path, monkeypatch):
         conn = store.substrate_connection()
         assert conn.execute("SELECT COUNT(*) FROM statements").fetchone()[0] == 0
         assert conn.execute("SELECT COUNT(*) FROM entities").fetchone()[0] == 0
-        assert runtime._idx().ids() == statement_ids_before
-        assert runtime._name_idx().ids() == name_ids_before
+        assert runtime.idx().ids() == statement_ids_before
+        assert runtime.name_idx().ids() == name_ids_before
 
         index_path = tmp_path / "mycelium.vec"
         name_index_path = tmp_path / "mycelium-names.vec"
@@ -824,8 +833,8 @@ def test_commit_failure_rolls_back_and_restores_indexes(tmp_path, monkeypatch):
         conn = store.substrate_connection()
         assert conn.execute("SELECT COUNT(*) FROM statements").fetchone()[0] == 0
         assert conn.execute("SELECT COUNT(*) FROM entities").fetchone()[0] == 0
-        assert runtime._idx().ids() == []
-        assert runtime._name_idx().ids() == []
+        assert runtime.idx().ids() == []
+        assert runtime.name_idx().ids() == []
 
         # Suppress plural-name generation so "After" contributes exactly one
         # name vector and the count below stays exact.
@@ -834,8 +843,8 @@ def test_commit_failure_rolls_back_and_restores_indexes(tmp_path, monkeypatch):
 
         assert conn.execute("SELECT COUNT(*) FROM statements").fetchone()[0] == 0
         assert conn.execute("SELECT COUNT(*) FROM entities").fetchone()[0] == 1
-        assert runtime._idx().ids() == []
-        assert len(runtime._name_idx().ids()) == 1
+        assert runtime.idx().ids() == []
+        assert len(runtime.name_idx().ids()) == 1
         assert list(tmp_path.glob("*.pre-apply*")) == []
 
 
@@ -1011,7 +1020,7 @@ def test_drafter_without_session_id_falls_back_to_actor_scope(tmp_path, monkeypa
         assert r1["draft_id"] == r2["draft_id"]
         # session_id is the actor fallback marker.
         row = (
-            server._drafts_db()
+            runtime.drafts_db()
             .execute("SELECT session_id FROM drafts WHERE id = ?", (r1["draft_id"],))
             .fetchone()
         )
@@ -1036,7 +1045,7 @@ def test_another_drafter_cannot_reach_a_draft_by_reusing_its_session_id(
         finally:
             _restore(tokens)
 
-        conn = server._drafts_db()
+        conn = runtime.drafts_db()
         victim = drafts_store.find_open_session_draft(conn, "sess-shared", "d1")
         assert victim is not None
 
@@ -1134,13 +1143,13 @@ def test_a_drafter_cannot_change_another_users_draft(tmp_path, monkeypatch):
             with pytest.raises(auth.RoleRequired):
                 server.upsert_entity(name="Injected", description="", draft_id=victim)
             with pytest.raises(auth.RoleRequired):
-                server.discard_draft_op(victim, _ref(server._drafts_db(), victim))
+                server.discard_draft_op(victim, _ref(runtime.drafts_db(), victim))
             with pytest.raises(auth.RoleRequired):
                 server.submit_draft(draft_id=victim)
         finally:
             auth.current_principal.reset(p_tok)
 
-        conn = server._drafts_db()
+        conn = runtime.drafts_db()
         assert len(drafts_store.list_ops(conn, victim)) == 1
         row = drafts_store.get_draft(conn, victim)
         assert row is not None and drafts_store.status_for(row) == "open"

@@ -9,9 +9,8 @@ from pathlib import Path
 import pytest
 
 import instance_scenario
-from mycelium import ai_prompts, embed, prompt_store, server, store
+from mycelium import ai_prompts, embed, prompt_store, runtime, server, store
 from mycelium.prompt_defaults import Plan, Version, digest, plan
-from mycelium.server import runtime
 
 NOW = "2026-10-22T12:00:00.000Z"
 
@@ -114,7 +113,7 @@ def test_upgrade_updates_untouched_doctrines_and_reports_edited_ones(
         conn.execute("DROP TABLE shipped_prompt_texts")
 
     with caplog.at_level(logging.WARNING, logger="mycelium.server"):
-        runtime._ctx = None
+        runtime.ctx = None
         server.init(tmp_path)
 
     shipped = ai_prompts.shipped_text("ingest")
@@ -128,10 +127,10 @@ def test_upgrade_updates_untouched_doctrines_and_reports_edited_ones(
     assert listed["docgen"].edited and listed["docgen"].newer_default_since
     assert listed["ingest"].edited and listed["ingest"].newer_default_since is None
 
-    runtime._ctx = None
+    runtime.ctx = None
     server.init(tmp_path)
     assert len(_versions(tmp_path, "ingest")) == 2
-    runtime._ctx = None
+    runtime.ctx = None
 
 
 def test_an_instance_that_served_a_retired_default_keeps_it(tmp_path, monkeypatch):
@@ -152,13 +151,13 @@ def test_an_instance_that_served_a_retired_default_keeps_it(tmp_path, monkeypatc
         )
 
     for data_dir in (fresh, served, served):
-        runtime._ctx = None
+        runtime.ctx = None
         server.init(data_dir)
 
     assert _versions(fresh, "audience_labelling") == []
     assert ai_prompts.resolve("audience_labelling").text == previous
     assert _versions(served, "audience_labelling") == [(previous, "upgrade")]
-    runtime._ctx = None
+    runtime.ctx = None
 
 
 def test_editor_works_when_the_configured_doctrine_file_is_missing(

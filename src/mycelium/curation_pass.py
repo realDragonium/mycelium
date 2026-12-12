@@ -14,6 +14,7 @@ from typing import Literal, TypeVar
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter
 
 from . import (
+    admission,
     ai,
     automation_stops,
     curation,
@@ -27,10 +28,10 @@ from . import (
 from .ingest.connect import config_from_settings, run_connect
 from .ingest.connect import looked_at as connect_looked_at
 from .ingest.draft import InProcessDraftEmitter
+from .runtime import context, db, drafts_db
 from .server import curation as server_curation
-from .server import model_loop_slot, model_loops
+from .server import model_loops
 from .server.drafts import _auto_submit
-from .server.runtime import _context, _db, _drafts_db
 
 logger = logging.getLogger(__name__)
 
@@ -131,10 +132,10 @@ def _claim(
         pairs, contexts = server_curation.duplicate_candidates(
             exclude_skipped_by=claimant
         )
-    with store.transaction(_db()):
+    with store.transaction(db()):
         chosen, _, _ = curation.claim(
-            _db(),
-            _drafts_db(),
+            db(),
+            drafts_db(),
             kind,
             limit=limit,
             claimant=claimant,
@@ -160,9 +161,9 @@ def _release(
     reason: str | None = None,
     draft_id: str | None = None,
 ) -> None:
-    with store.transaction(_db()):
+    with store.transaction(db()):
         curation.release(
-            _db(),
+            db(),
             [item_id],
             outcome,
             claimant=claimant,
@@ -187,7 +188,7 @@ def _decide(
                     "text": str(row["text"]),
                 }
                 for statement_id in _referenced_statement_ids(item)
-                if (row := store.get_statement(_db(), statement_id)) is not None
+                if (row := store.get_statement(db(), statement_id)) is not None
             ],
         }
         for item in items
@@ -197,7 +198,7 @@ def _decide(
         prompt=json.dumps({"items": prompt_items}, ensure_ascii=False),
         output_type=Decisions,
     )
-    with model_loop_slot(), ai.usage.attributed("connect"):
+    with admission.model_loop_slot(), ai.usage.attributed("connect"):
         decisions, _ = call(task, config)
     return decisions
 
@@ -205,7 +206,7 @@ def _decide(
 def _evidence(statement_ids: Sequence[str]) -> list[drafts_store.Evidence]:
     evidence: list[drafts_store.Evidence] = []
     for statement_id in dict.fromkeys(statement_ids):
-        row = store.get_statement(_db(), statement_id)
+        row = store.get_statement(db(), statement_id)
         if row is None:
             continue
         evidence.append(
@@ -237,7 +238,7 @@ def _draft(
             raise ValueError(f"invalid arguments for {kind}")
     if not operations:
         raise ValueError("a draft needs at least one operation")
-    conn = _drafts_db()
+    conn = drafts_db()
     with store.transaction(conn):
         (first_kind, first_payload), *rest = operations
         draft_id, first_seq = emitter.create(
@@ -278,12 +279,12 @@ def _submit(draft_id: str) -> None:
 
 
 def _abandon(item_id: str, claimant: str) -> None:
-    with store.transaction(_db()):
-        curation.abandon(_db(), item_id, claimant)
+    with store.transaction(db()):
+        curation.abandon(db(), item_id, claimant)
 
 
 def _duplicate_is_current(item: server_curation.WorkItem) -> bool:
-    return curation.item_text(_db(), "duplicate", item["id"]) == item["text"]
+    return curation.item_text(db(), "duplicate", item["id"]) == item["text"]
 
 
 def _release_duplicate(
@@ -652,7 +653,7 @@ def _connect(settings: product_settings.ConnectSettings) -> None:
     if not _connect_lock.acquire(blocking=False):
         return
     try:
-        conn = _db()
+        conn = db()
         with store.transaction(conn):
             conn.execute(
                 "DELETE FROM automation_stops WHERE kind = 'connect' AND NOT EXISTS "
@@ -661,7 +662,7 @@ def _connect(settings: product_settings.ConnectSettings) -> None:
         stopped = automation_stops.stopped(conn, "connect")
         page = knowledge_health.to_connect(
             conn,
-            _drafts_db(),
+            drafts_db(),
             "isolated",
             limit=settings.batch_size,
             stopped=stopped,
@@ -669,7 +670,7 @@ def _connect(settings: product_settings.ConnectSettings) -> None:
         if not page.items:
             page = knowledge_health.to_connect(
                 conn,
-                _drafts_db(),
+                drafts_db(),
                 "unmentioned",
                 limit=settings.batch_size,
                 stopped=stopped,
@@ -680,9 +681,9 @@ def _connect(settings: product_settings.ConnectSettings) -> None:
         try:
             config = replace(
                 config_from_settings(),
-                trace_log_path=str(_context().data_dir / "connect_trace.jsonl"),
+                trace_log_path=str(context().data_dir / "connect_trace.jsonl"),
             )
-            with model_loop_slot():
+            with admission.model_loop_slot():
                 result = run_connect(
                     targets, known_name=model_loops._known_name, config=config
                 )

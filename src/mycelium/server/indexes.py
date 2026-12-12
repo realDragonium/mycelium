@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Literal
 
 from .. import automation_stops, databases, embed, store, vector
-from .runtime import _db, _idx, _idx_path, _name_idx, _name_idx_path
+from ..runtime import db, idx, idx_path, name_idx, name_idx_path
 
 logger = logging.getLogger(__name__)
 
@@ -117,33 +117,33 @@ def _try_embed(text: str) -> list[float] | None:
 
 
 def _set_statement_vector(statement_id: str, vec: list[float] | None) -> None:
-    vector_id = store.get_vector_id(_db(), statement_id)
+    vector_id = store.get_vector_id(db(), statement_id)
     if vec is None:
         if vector_id is not None:
-            _idx().delete(vector_id)
-            store.drop_vector_id(_db(), statement_id)
+            idx().delete(vector_id)
+            store.drop_vector_id(db(), statement_id)
         return
     if vector_id is None:
-        vector_id = store.next_vector_id(_db())
-        store.set_vector_id(_db(), statement_id, vector_id)
-        _idx().add(vector_id, vec)
+        vector_id = store.next_vector_id(db())
+        store.set_vector_id(db(), statement_id, vector_id)
+        idx().add(vector_id, vec)
     else:
-        _idx().replace(vector_id, vec)
+        idx().replace(vector_id, vec)
 
 
 def _set_name_vector(name_id: str, vec: list[float] | None) -> None:
-    vector_id = store.get_name_vector_id(_db(), name_id)
+    vector_id = store.get_name_vector_id(db(), name_id)
     if vec is None:
         if vector_id is not None:
-            _name_idx().delete(vector_id)
-            store.delete_name_vector_mapping(_db(), name_id)
+            name_idx().delete(vector_id)
+            store.delete_name_vector_mapping(db(), name_id)
         return
     if vector_id is None:
-        vector_id = store.next_name_vector_id(_db())
-        store.set_name_vector_id(_db(), name_id, vector_id)
-        _name_idx().add(vector_id, vec)
+        vector_id = store.next_name_vector_id(db())
+        store.set_name_vector_id(db(), name_id, vector_id)
+        name_idx().add(vector_id, vec)
     else:
-        _name_idx().replace(vector_id, vec)
+        name_idx().replace(vector_id, vec)
 
 
 @dataclass(frozen=True)
@@ -164,10 +164,10 @@ def pending(limit: int, skip: Collection[str] = ()) -> list[Pending]:
     if limit <= 0:
         return []
     statements = store.list_pending_statements(
-        _db(), limit, [key.removeprefix("statement:") for key in skip]
+        db(), limit, [key.removeprefix("statement:") for key in skip]
     )
     names = store.list_pending_names(
-        _db(), limit - len(statements), [key.removeprefix("name:") for key in skip]
+        db(), limit - len(statements), [key.removeprefix("name:") for key in skip]
     )
     return [
         Pending("statement", str(row["id"]), str(row["text"])) for row in statements
@@ -186,11 +186,11 @@ def embed_pending(rows: Sequence[Pending]) -> int:
     ):
         for item, vec in zip(rows, vectors, strict=True):
             if item.kind == "statement":
-                row = store.get_statement(_db(), item.id)
-                mapped = store.get_vector_id(_db(), item.id)
+                row = store.get_statement(db(), item.id)
+                mapped = store.get_vector_id(db(), item.id)
             else:
-                row = store.get_name_by_id(_db(), item.id)
-                mapped = store.get_name_vector_id(_db(), item.id)
+                row = store.get_name_by_id(db(), item.id)
+                mapped = store.get_name_vector_id(db(), item.id)
             if row is None or row["text"] != item.text or mapped is not None:
                 continue
             if item.kind == "statement":
@@ -198,7 +198,7 @@ def embed_pending(rows: Sequence[Pending]) -> int:
             else:
                 _set_name_vector(item.id, vec)
             embedded += 1
-        automation_stops.clear(_db(), "embedding", [row.key for row in rows])
+        automation_stops.clear(db(), "embedding", [row.key for row in rows])
     return embedded
 
 
@@ -240,11 +240,11 @@ def _rebuild_vector_index(
         batch = rows[start : start + _REBUILD_BATCH]
         vectors = embed.embed_many([row["text"] for row in batch])
         for row, embedding in zip(batch, vectors, strict=True):
-            existing = get_id(_db(), row["id"])
-            vid = existing if existing is not None else next_id(_db())
+            existing = get_id(db(), row["id"])
+            vid = existing if existing is not None else next_id(db())
             index.add(vid, embedding)
             if existing is None:
-                set_id(_db(), row["id"], vid)
+                set_id(db(), row["id"], vid)
         done = start + len(batch)
         logger.info(
             "rebuilding %s vector index: %d/%d re-embedded (%.0fs)",
@@ -270,7 +270,7 @@ def _rebuild_reason(
         return f"built by {recorded_identity}, configured embedder is {configured_identity}"
     if recorded is None:
         return None
-    current = fingerprint(mapped(_db()))
+    current = fingerprint(mapped(db()))
     if current != recorded:
         return (
             f"snapshot reflects {recorded.vectors} mapped vector(s) of another "
@@ -313,9 +313,9 @@ def load_or_rebuild(
             logger.warning("rebuilding %s vector index: %s", label, reason)
         _write_dirty_marker(path)
         index = vector.Index.empty()
-        with store.transaction(_db()):
+        with store.transaction(db()):
             _rebuild_vector_index(
-                index, rows(_db()), get_id, next_id, set_id, label=label
+                index, rows(db()), get_id, next_id, set_id, label=label
             )
         index.save(path)
         _fsync_file(path)
@@ -329,7 +329,7 @@ def prune_stranded_name_vectors(index: vector.Index, path: Path) -> None:
     (v6's case-variant merge does). Stranded vectors resolve to nothing but
     still occupy top-k slots in every name search."""
     stranded = [
-        vid for vid in index.ids() if store.get_name_id_by_vector_id(_db(), vid) is None
+        vid for vid in index.ids() if store.get_name_id_by_vector_id(db(), vid) is None
     ]
     if stranded:
         logger.info("pruning %d stranded name vector(s)", len(stranded))
@@ -343,11 +343,11 @@ def prune_stranded_name_vectors(index: vector.Index, path: Path) -> None:
 
 
 def _persist_index() -> None:
-    _idx().save(_idx_path())
+    idx().save(idx_path())
 
 
 def _persist_name_index() -> None:
-    _name_idx().save(_name_idx_path())
+    name_idx().save(name_idx_path())
 
 
 def _dirty_marker_path(index_path: Path) -> Path:
@@ -481,20 +481,20 @@ def _persisted_index_write(
     but only startup reconciliation clears it. If commit fails, DRA-418 rolls
     the DB back and the next startup heals the divergent index.
     """
-    with store.write_lock(), _index_files_lock(_idx_path().parent):
-        conn = _db()
+    with store.write_lock(), _index_files_lock(idx_path().parent):
+        conn = db()
         outermost = not store.in_transaction(conn)
         statement_marker_preexisting = (
-            outermost and statements and _dirty_marker_path(_idx_path()).exists()
+            outermost and statements and _dirty_marker_path(idx_path()).exists()
         )
         name_marker_preexisting = (
-            outermost and names and _dirty_marker_path(_name_idx_path()).exists()
+            outermost and names and _dirty_marker_path(name_idx_path()).exists()
         )
         with store.transaction(conn):
             if statements:
-                _write_dirty_marker(_idx_path())
+                _write_dirty_marker(idx_path())
             if names:
-                _write_dirty_marker(_name_idx_path())
+                _write_dirty_marker(name_idx_path())
             yield
             if statements:
                 _persist_index()
@@ -510,11 +510,11 @@ def _persisted_index_write(
         if outermost:
             if statements:
                 _fsync_and_clear_marker(
-                    _idx_path(), keep_marker=statement_marker_preexisting
+                    idx_path(), keep_marker=statement_marker_preexisting
                 )
             if names:
                 _fsync_and_clear_marker(
-                    _name_idx_path(), keep_marker=name_marker_preexisting
+                    name_idx_path(), keep_marker=name_marker_preexisting
                 )
 
 

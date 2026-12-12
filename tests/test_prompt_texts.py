@@ -7,8 +7,7 @@ import sqlite3
 import pytest
 from fastapi.testclient import TestClient
 
-from mycelium import auth, auth_store, prompt_store, server, store
-from mycelium.server import runtime
+from mycelium import auth, auth_store, prompt_store, runtime, server, store
 
 
 def _conn() -> sqlite3.Connection:
@@ -21,7 +20,7 @@ def _reset_server() -> None:
     store.reset_substrate()
     auth_store.reset()
     prompt_store.reset()
-    runtime._ctx = None
+    runtime.ctx = None
 
 
 def _app(tmp_path, monkeypatch, *, auth_mode: str = "off"):
@@ -315,7 +314,7 @@ def test_rest_rejects_drafter_with_403(tmp_path, monkeypatch):
     """Prompt edits and retirement require real writer/admin roles."""
     client = _app(tmp_path, monkeypatch, auth_mode="on")
     with client:
-        conn = runtime._auth_db()
+        conn = runtime.auth_db()
         uid = auth.create_user(
             conn, name="D", role="drafter", type="human", email="d@x.com"
         )
@@ -479,7 +478,7 @@ def test_a_store_level_tombstone_is_refilled_by_the_next_start(tmp_path, monkeyp
     client = _app(tmp_path, monkeypatch)
     with client:
         assert (
-            prompt_store.delete(runtime._prompts_db(), type="doctrine", name="ingest")
+            prompt_store.delete(runtime.prompts_db(), type="doctrine", name="ingest")
             is True
         )
         with pytest.raises(ValueError):

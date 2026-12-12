@@ -17,10 +17,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from .. import databases, quarantine, store
+from .. import databases, quarantine, runtime, store
 from ..app_context import AppContext
 from ..layout_baker import LayoutBaker
-from . import runtime
+from ..runtime import auth_db, db, drafts_db, prompts_db
 from .draft_application import substrate_application_result
 from .indexes import (
     NAME_INDEX,
@@ -29,7 +29,6 @@ from .indexes import (
     prune_stranded_name_vectors,
 )
 from .prompt_texts import seed_prompt_texts
-from .runtime import _auth_db, _db, _drafts_db, _prompts_db
 
 logger = logging.getLogger(__name__)
 index_logger = logging.getLogger("mycelium.server.indexes")
@@ -129,7 +128,7 @@ def _init(data_dir: Path) -> None:
     # (store providers already repointed at the new data dir), leave the
     # process cleanly uninitialized rather than serving the old context's
     # indexes against the new substrate.
-    runtime._ctx = None
+    runtime.ctx = None
     retired = [name for name in _RETIRED_SWITCHES if name in os.environ]
     if retired:
         raise RuntimeError(
@@ -155,9 +154,9 @@ def _init(data_dir: Path) -> None:
     # The substrate exists whole before any other database is written, so a
     # retry of an interrupted first start is admitted and never mistaken for
     # a data directory restored without it.
-    store.migrate(_db())
+    store.migrate(db())
     prompt_store.configure(data_dir / "mycelium-prompts.db")
-    prompts = _prompts_db()
+    prompts = prompts_db()
     prompt_store.migrate(prompts)
     prompt_store.initialize_settings(prompts)
 
@@ -167,10 +166,10 @@ def _init(data_dir: Path) -> None:
     # thread's connection; every other thread reopens lazily against the same
     # file (see the provider in each store module).
     auth_store.configure(data_dir / "mycelium-auth.db")
-    auth_store.migrate(_auth_db())
+    auth_store.migrate(auth_db())
 
     drafts_store.configure(data_dir / "mycelium-drafts.db")
-    drafts_store.migrate(_drafts_db())
+    drafts_store.migrate(drafts_db())
     from .. import media_bytes, media_store
 
     media_store.configure(data_dir / media_store.DB_NAME)
@@ -184,25 +183,25 @@ def _init(data_dir: Path) -> None:
     ai_usage.install(data_dir / "mycelium-drafts.db")
     from .. import agent_tasks, draft_review_runs, draft_review_store
 
-    docs_store.migrate(_drafts_db())
+    docs_store.migrate(drafts_db())
     draft_review_store.mark_orphaned(
-        _drafts_db(),
+        drafts_db(),
         lambda application_id: substrate_application_result(application_id) is not None,
-        agent_tasks.open_subjects(_drafts_db()),
+        agent_tasks.open_subjects(drafts_db()),
     )
     draft_review_runs.forget_backlog_job()
     from ..docgen import destinations
 
-    destinations.bind_legacy_deliveries(_drafts_db())
+    destinations.bind_legacy_deliveries(drafts_db())
 
     seed_prompt_texts()
 
     from .. import doc_plans
 
-    doc_plans.mark_orphaned(_drafts_db())
+    doc_plans.mark_orphaned(drafts_db())
     from .. import document_maintenance
 
-    document_maintenance.mark_interrupted(_drafts_db())
+    document_maintenance.mark_interrupted(drafts_db())
 
     # The .vec files are re-derivable from the substrate, so a backup may omit
     # them while keeping the *_vector_ids mappings in the DB. When a .vec is
@@ -235,7 +234,7 @@ def _init(data_dir: Path) -> None:
     )
 
     _report("starting", "Starting background workers")
-    runtime._ctx = AppContext(
+    runtime.ctx = AppContext(
         data_dir=data_dir,
         index=index,
         index_path=index_path,
@@ -245,8 +244,8 @@ def _init(data_dir: Path) -> None:
         partial_restore=partial_restore,
     )
 
-    pending_statements = store.count_pending_statements(_db())
-    pending_names = store.count_pending_names(_db())
+    pending_statements = store.count_pending_statements(db())
+    pending_names = store.count_pending_names(db())
     if pending_statements or pending_names:
         index_logger.info(
             "pending embeddings: %d statement(s), %d name(s)",
@@ -266,10 +265,10 @@ def _init(data_dir: Path) -> None:
     if quarantine.active():
         readmitted = 0
         failed = docs_store.fail_unfinished(
-            _drafts_db(), doc_runs.QUARANTINE_RESTART_ERROR
+            drafts_db(), doc_runs.QUARANTINE_RESTART_ERROR
         )
     else:
-        readmitted, failed = doc_runs.resume_after_restart(_drafts_db())
+        readmitted, failed = doc_runs.resume_after_restart(drafts_db())
     if readmitted or failed:
         logger.warning(
             "documentation runs interrupted by restart: re-admitted %d, failed %d",

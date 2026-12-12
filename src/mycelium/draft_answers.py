@@ -9,6 +9,7 @@ from collections.abc import Callable
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter
 
 from . import (
+    admission,
     ai,
     auth,
     draft_review_settings,
@@ -310,10 +311,8 @@ def attempt(
             request_timeout_s=limits.request_timeout_s,
             max_retries=limits.max_retries,
         )
-        from . import server
-
         with (
-            server.model_loop_slot(),
+            admission.model_loop_slot(),
             ai.usage.attributed(
                 "draft_review", run_id=run.run_id, draft_id=run.draft_id
             ),

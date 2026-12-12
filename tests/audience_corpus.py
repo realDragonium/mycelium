@@ -7,8 +7,7 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from mycelium import auth, auth_store, store
-from mycelium.server import runtime
+from mycelium import auth, auth_store, runtime, store
 
 SECRET = "internal queue codenamed ZZQUILL"
 
@@ -20,7 +19,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("MYCELIUM_SESSION_SECRET", "test-secret")
     store.reset_substrate()
     auth_store.reset()
-    runtime._ctx = None
+    runtime.ctx = None
     from mycelium import embed
 
     # One vector for every text: unscoped search would rank every statement.
@@ -32,7 +31,7 @@ def client(tmp_path, monkeypatch):
 
 
 def _bearer(role: str) -> dict[str, str]:
-    conn = runtime._auth_db()
+    conn = runtime.auth_db()
     with store.transaction(conn):
         user = auth.create_user(conn, name=role, role=role, type="service")
         raw, _ = auth.issue_token(conn, user_id=user, name="t", scope=role)

@@ -10,8 +10,7 @@ import sqlite3
 
 from fastapi.testclient import TestClient
 
-from mycelium import auth_store, prompt_store, server, store
-from mycelium.server import runtime
+from mycelium import auth_store, prompt_store, runtime, server, store
 
 # The second variant set, verbatim as it was saved through the tools. Four
 # rows, deliberately minimal: this is the proof that a variant is data, not
@@ -58,7 +57,7 @@ def _reset_server() -> None:
     store.reset_substrate()
     auth_store.reset()
     prompt_store.reset()
-    runtime._ctx = None
+    runtime.ctx = None
 
 
 def _app(tmp_path, monkeypatch):

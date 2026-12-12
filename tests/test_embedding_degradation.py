@@ -8,8 +8,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from mycelium import embed, phrasing, server, store
-from mycelium.server import indexes, runtime
+from mycelium import embed, phrasing, runtime, server, store
+from mycelium.server import indexes
 
 
 def _vector(text: str) -> list[float]:
@@ -21,7 +21,7 @@ def _init(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(embed, "embed", _vector)
     monkeypatch.setattr(phrasing, "check", lambda text, kind=None: [])
     store.reset_substrate()
-    runtime._ctx = None
+    runtime.ctx = None
     server.init(data_dir)
 
 

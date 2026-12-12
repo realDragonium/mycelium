@@ -86,8 +86,8 @@ def test_real_vector_resolution_reuses_search_ranking_without_hydrating_links(
         store.set_vector_id(conn, sid, i)
         index.add(i, vec)
     conn.commit()
-    monkeypatch.setattr(search, "_idx", lambda: index)
-    monkeypatch.setattr(search, "_name_idx", lambda: names)
+    monkeypatch.setattr(search, "idx", lambda: index)
+    monkeypatch.setattr(search, "name_idx", lambda: names)
     monkeypatch.setattr(
         embed, "embed", lambda text: [1.0, 0.0] + [0.0] * (vector.DIM - 2)
     )

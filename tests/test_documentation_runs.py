@@ -1034,7 +1034,7 @@ def test_documentation_tools_are_excluded_from_live_substrate_discovery():
 def documentation_connection(tmp_path):
     """Pin the documentation database as this thread's drafts connection, as a
     booted server would, so the tools can be called without building one —
-    `server._drafts_db()` is exactly `drafts_store.connection()`."""
+    `runtime.drafts_db()` is exactly `drafts_store.connection()`."""
     conn = _conn(tmp_path)
     drafts_store.use_connection(conn)
     try:

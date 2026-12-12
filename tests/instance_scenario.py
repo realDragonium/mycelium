@@ -21,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
-from mycelium.server import runtime
+from mycelium import runtime
 
 STATEMENTS = {
     "submit": ("event", "A user submits the Login form."),
@@ -46,7 +46,7 @@ def populate(data_dir: Path) -> dict[str, str]:
     """
     from mycelium import server
 
-    runtime._ctx = None
+    runtime.ctx = None
     server.init(data_dir)
     ids = _substrate(server)
     _vocabulary(server)
@@ -85,7 +85,7 @@ def _substrate(server) -> dict[str, str]:
         ]
     )
     server.report_knowledge_gap(text="How long does a locked account stay locked?")
-    db = server._db()
+    db = runtime.db()
     from mycelium import store
 
     store.create_knowledge_gap(

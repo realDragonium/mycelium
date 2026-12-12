@@ -72,7 +72,7 @@ import anyio.to_thread
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
-from . import auth, cimd, store
+from . import auth, cimd, runtime, store
 from .request_timing import TimedRoute
 
 router = APIRouter(tags=["oauth"], route_class=TimedRoute)
@@ -150,10 +150,8 @@ def _base_url(request: Request) -> str:
 
 
 def _auth_conn(request: Request) -> sqlite3.Connection:
-    from .server import runtime
-
     try:
-        return runtime._auth_db()
+        return runtime.auth_db()
     except RuntimeError:
         raise HTTPException(status_code=500, detail="auth substrate not initialized")
 

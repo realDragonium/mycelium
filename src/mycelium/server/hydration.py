@@ -12,9 +12,9 @@ from typing import Any
 
 from .. import store
 from ..require import require
+from ..runtime import db
 from ..when_expression import WhenExpression
 from . import systems
-from .runtime import _db
 
 
 def _link_dict(
@@ -40,14 +40,14 @@ def _link_dict(
 
 
 def _hydrate_statement(statement_id: str, score: float | None) -> dict[str, Any]:
-    row = require(store.get_statement(_db(), statement_id), "statement to hydrate")
+    row = require(store.get_statement(db(), statement_id), "statement to hydrate")
     mentions = [
         {"name_id": m["name_id"], "name": m["name"], "entity_id": m["entity_id"]}
-        for m in store.get_mentions(_db(), statement_id)
+        for m in store.get_mentions(db(), statement_id)
     ]
     links = [
         _link_dict(to_id=to_id, link_type=lt, when=when)
-        for to_id, lt, when in store.get_links(_db(), statement_id)
+        for to_id, lt, when in store.get_links(db(), statement_id)
     ]
     out: dict[str, Any] = {
         "id": row["id"],
@@ -94,12 +94,12 @@ def _hydrate_statement_full(
 
     incoming = [
         _link_dict(from_id=from_id, link_type=lt, when=when)
-        for from_id, lt, when in store.get_incoming_links(_db(), statement_id)
+        for from_id, lt, when in store.get_incoming_links(db(), statement_id)
     ]
     when_refs: list[dict[str, Any]] = [
         {"from_id": from_id, "to_id": to_id, "link_type": lt, "when": when_tree}
         for from_id, to_id, lt, when_tree in store.get_when_references(
-            _db(), statement_id
+            db(), statement_id
         )
     ]
     if reverse_cap is not None and len(incoming) > reverse_cap:
@@ -126,12 +126,12 @@ def _expand_graph(seen: set[str], depth: int, direction: str) -> list[dict[str, 
         next_frontier: set[str] = set()
         for bid in frontier:
             if follow_children:
-                for to_id, _lt, _when in store.get_links(_db(), bid):
+                for to_id, _lt, _when in store.get_links(db(), bid):
                     if to_id not in seen:
                         seen.add(to_id)
                         next_frontier.add(to_id)
             if follow_parents:
-                for from_id, _lt, _when in store.get_incoming_links(_db(), bid):
+                for from_id, _lt, _when in store.get_incoming_links(db(), bid):
                     if from_id not in seen:
                         seen.add(from_id)
                         next_frontier.add(from_id)

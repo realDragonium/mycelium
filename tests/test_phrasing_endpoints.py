@@ -6,8 +6,7 @@ import zlib
 import numpy as np
 from fastapi.testclient import TestClient
 
-from mycelium import embed, store
-from mycelium.server import runtime
+from mycelium import embed, runtime, store
 
 
 def deterministic_embed(text: str) -> list[float]:
@@ -20,7 +19,7 @@ def _client(tmp_path, monkeypatch):
     monkeypatch.setattr(embed, "embed", deterministic_embed)
     monkeypatch.setenv("MYCELIUM_DATA_DIR", str(tmp_path))
     store.reset_substrate()
-    runtime._ctx = None
+    runtime.ctx = None
     from mycelium.http import create_app
 
     return TestClient(create_app())

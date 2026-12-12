@@ -8,8 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import test_oauth as oauth_flow
-from mycelium import auth, auth_store, embed, store
-from mycelium.server import runtime
+from mycelium import auth, auth_store, embed, runtime, store
 
 ISSUER = "https://issuer"
 
@@ -222,7 +221,7 @@ def client(tmp_path, monkeypatch, policy):
     monkeypatch.setenv("MYCELIUM_DISABLE_MCP_HTTP", "1")
     store.reset_substrate()
     auth_store.reset()
-    runtime._ctx = None
+    runtime.ctx = None
     monkeypatch.setattr(embed, "embed", lambda t: [0.0] * 768)
     from mycelium.http import app
 
@@ -231,7 +230,7 @@ def client(tmp_path, monkeypatch, policy):
 
 
 def _admin_headers() -> dict[str, str]:
-    conn = runtime._auth_db()
+    conn = runtime.auth_db()
     with store.transaction(conn):
         uid = auth.create_user(
             conn, name="Admin", role="admin", type="human", email="admin@example.com"
@@ -253,7 +252,7 @@ def test_inviting_an_address_outside_the_allowed_domains_is_refused(client):
 
 def test_the_users_screen_marks_who_the_domain_policy_blocks(client):
     h = _admin_headers()
-    conn = runtime._auth_db()
+    conn = runtime.auth_db()
     with store.transaction(conn):
         auth.create_user(
             conn, name="Out", role="reader", type="human", email="o@outside.test"
@@ -265,7 +264,7 @@ def test_the_users_screen_marks_who_the_domain_policy_blocks(client):
 
 
 def _block_admin_domain() -> None:
-    conn = runtime._auth_db()
+    conn = runtime.auth_db()
     with store.transaction(conn):
         conn.execute("UPDATE users SET email = 'admin@evil-example.com'")
 
@@ -299,7 +298,7 @@ def test_oauth_refresh_refuses_a_user_blocked_since_the_grant(client):
 
 
 def test_oauth_authorize_refuses_a_user_outside_the_allowed_domains(client):
-    conn = runtime._auth_db()
+    conn = runtime.auth_db()
     with store.transaction(conn):
         uid = auth.create_user(
             conn, name="Out", role="writer", type="human", email="o@outside.test"

@@ -13,6 +13,7 @@ from mycelium import (
     docs_store,
     document_freshness,
     document_maintenance,
+    runtime,
     store,
     timestamps,
 )
@@ -36,9 +37,8 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "fixture-key")
 
     def runner(prompt, *, guideline_set, document_type, **_):
-        from mycelium import server
 
-        texts = store.get_statement_texts(server._db(), [*_cited])
+        texts = store.get_statement_texts(runtime.db(), [*_cited])
         return {
             "outcome": "document_written",
             "slug": "export-invoices",
@@ -79,13 +79,12 @@ def _profile(maintenance: str | None, audience: str | None = None) -> None:
 def _document(text: str = "Admins can export invoices as CSV.") -> tuple[str, str]:
     """A document of the `public` profile citing one statement, written by
     a run that recorded the profile's audience."""
-    from mycelium import server
 
-    conn = server._db()
+    conn = runtime.db()
     with store.transaction(conn):
         statement = store.create_statement(conn, "capability", text)
     _cited[:] = [statement]
-    drafts = server._drafts_db()
+    drafts = runtime.drafts_db()
     run = docs_store.create_run(drafts, prompt="Export invoices", created_by=None)
     snapshot = {
         "audience": {
@@ -119,10 +118,9 @@ def _document(text: str = "Admins can export invoices as CSV.") -> tuple[str, st
 
 
 def _edit(statement: str, text: str) -> None:
-    from mycelium import server
 
-    with store.transaction(server._db()):
-        store.update_statement_text(server._db(), statement, text)
+    with store.transaction(runtime.db()):
+        store.update_statement_text(runtime.db(), statement, text)
 
 
 def _sweep(at: datetime) -> list[str]:
@@ -132,9 +130,8 @@ def _sweep(at: datetime) -> list[str]:
 
 
 def _revision(document: str) -> int:
-    from mycelium import server
 
-    row = docs_store.get_document(server._drafts_db(), document)
+    row = docs_store.get_document(runtime.drafts_db(), document)
     assert row is not None
     return int(row["current_revision"])
 
@@ -274,7 +271,7 @@ def test_auto_revise_waits_for_quiet_and_revises_once(client):
 
 
 def test_auto_revise_stops_at_the_daily_cap(client):
-    from mycelium import product_settings, server
+    from mycelium import product_settings
     from product_settings_helpers import set_product
 
     _profile("auto-revise", "external-technical")
@@ -289,20 +286,19 @@ def test_auto_revise_stops_at_the_daily_cap(client):
 
     assert _sweep(T0 + timedelta(hours=3)) == []
     (started,) = _sweep(T0 + timedelta(hours=26))
-    assert docs_store.get_run(server._drafts_db(), started)["target_revision"] == 2
+    assert docs_store.get_run(runtime.drafts_db(), started)["target_revision"] == 2
 
 
 def test_a_published_document_is_republished_for_a_person_to_merge(client, monkeypatch):
-    from mycelium import server
 
     _profile("auto-revise", "external-technical")
     document, statement = _document()
-    server._drafts_db().execute(
+    runtime.drafts_db().execute(
         "UPDATE generated_documents SET delivery_destination = 'docs', "
         "pull_request_number = 7, pull_request_state = 'open' WHERE id = ?",
         (document,),
     )
-    server._drafts_db().commit()
+    runtime.drafts_db().commit()
     published = []
     monkeypatch.setattr(
         publication,
@@ -336,19 +332,18 @@ def test_a_dismissed_document_is_not_revised(client):
 
 
 def test_an_interrupted_claim_is_reported_not_repeated(client):
-    from mycelium import server
 
     _profile("auto-revise", "external-technical")
     _document_id, statement = _document()
     _edit(statement, "Admins can export invoices as CSV or PDF.")
     _sweep(T0)
-    server._drafts_db().execute(
+    runtime.drafts_db().execute(
         "UPDATE document_maintenance SET action = 'auto-revise', acted_at = ?",
         (timestamps.of(T0),),
     )
-    server._drafts_db().commit()
+    runtime.drafts_db().commit()
 
-    document_maintenance.mark_interrupted(server._drafts_db())
+    document_maintenance.mark_interrupted(runtime.drafts_db())
 
     assert _sweep(T0 + timedelta(hours=1)) == []
     (entry,) = client.get("/api/documentation/maintenance").json()["entries"]
@@ -357,16 +352,15 @@ def test_an_interrupted_claim_is_reported_not_repeated(client):
 
 
 def test_a_cited_statement_hidden_from_the_audience_makes_it_out_of_date(client):
-    from mycelium import server
 
     _profile(None, "external-technical")
     document, statement = _document()
     stale = client.get(f"/api/documentation/documents/{document}").json()["stale"]
     assert stale["status"] == "current"
 
-    with store.transaction(server._db()):
+    with store.transaction(runtime.db()):
         store.audience_labels.set_label(
-            server._db(),
+            runtime.db(),
             statement,
             ["internal-technical"],
             source="curator",
@@ -377,7 +371,7 @@ def test_a_cited_statement_hidden_from_the_audience_makes_it_out_of_date(client)
     assert stale["status"] == "out_of_date"
     assert [change["change"] for change in stale["changes"]] == ["no_longer_visible"]
     assert "no longer visible to this audience" in document_freshness.revision_brief(
-        document_freshness.for_documents(server._drafts_db(), server._db, [document])[
+        document_freshness.for_documents(runtime.drafts_db(), runtime.db, [document])[
             document
         ].changes
     )
@@ -386,22 +380,21 @@ def test_a_cited_statement_hidden_from_the_audience_makes_it_out_of_date(client)
 def test_an_edit_waits_for_its_new_label_and_its_confirmation_instead_of_reading_as_hidden(
     client,
 ):
-    from mycelium import server
 
     _profile("propose", "external-technical")
     _document_id, statement = _document()
-    with store.transaction(server._db()):
+    with store.transaction(runtime.db()):
         store.audience_labels.set_label(
-            server._db(), statement, ["external-technical"], source="ai", reason="ai"
+            runtime.db(), statement, ["external-technical"], source="ai", reason="ai"
         )
     _edit(statement, "Admins can export invoices as CSV or PDF.")
 
     _sweep(T0)
     assert client.get("/api/documentation/plans/public").json()["items"] == []
 
-    with store.transaction(server._db()):
+    with store.transaction(runtime.db()):
         store.audience_labels.apply_ai_label(
-            server._db(),
+            runtime.db(),
             statement,
             ["external-technical"],
             reason="ai",
@@ -411,9 +404,9 @@ def test_an_edit_waits_for_its_new_label_and_its_confirmation_instead_of_reading
     _sweep(T0 + timedelta(minutes=1))
     assert client.get("/api/documentation/plans/public").json()["items"] == []
 
-    with store.transaction(server._db()):
+    with store.transaction(runtime.db()):
         store.audience_labels.decide_pending(
-            server._db(), statement, "external-technical", confirm=True, by="c"
+            runtime.db(), statement, "external-technical", confirm=True, by="c"
         )
     _sweep(T0 + timedelta(minutes=2))
     (item,) = client.get("/api/documentation/plans/public").json()["items"]
@@ -451,7 +444,6 @@ REFUSAL = {
 
 
 def test_a_refused_revision_is_retried_with_the_review_notes_then_given_up(client):
-    from mycelium import server
 
     _profile("auto-revise", "external-technical")
     _slot("recovery", "ai")
@@ -472,18 +464,18 @@ def test_a_refused_revision_is_retried_with_the_review_notes_then_given_up(clien
     assert len(prompts) == 3
     (entry,) = client.get("/api/documentation/maintenance").json()["entries"]
     last = docs_store.serialize_run(
-        docs_store.get_run(server._drafts_db(), entry["run_id"])
+        docs_store.get_run(runtime.drafts_db(), entry["run_id"])
     )
     assert (last["attempt"], last["recovery"]) == (2, "gave_up")
     assert last["review_notes"] == [
         {"check": "conformance", "where": "Steps", "problem": "no steps"}
     ]
     assert last["recovery_note"].startswith("Gave up after 2 automatic retries")
-    assert docs_store.get_run(server._drafts_db(), first)["recovery"] == "retried"
+    assert docs_store.get_run(runtime.drafts_db(), first)["recovery"] == "retried"
 
 
 def test_each_kind_of_retry_has_its_own_limit(client):
-    from mycelium import product_settings, server
+    from mycelium import product_settings
     from product_settings_helpers import set_product
 
     _profile("auto-revise", "external-technical")
@@ -509,13 +501,13 @@ def test_each_kind_of_retry_has_its_own_limit(client):
 
     assert len(prompts) == 2
     (entry,) = client.get("/api/documentation/maintenance").json()["entries"]
-    last = docs_store.get_run(server._drafts_db(), entry["run_id"])
+    last = docs_store.get_run(runtime.drafts_db(), entry["run_id"])
     assert (last["attempt"], last["recovery"]) == (1, "gave_up")
     assert last["recovery_note"].startswith("Gave up after 1 automatic retry")
 
 
 def test_delivery_with_no_retries_fails_once(client, monkeypatch):
-    from mycelium import product_settings, server
+    from mycelium import product_settings
     from product_settings_helpers import set_product
 
     _profile(None, "external-technical")
@@ -536,13 +528,13 @@ def test_delivery_with_no_retries_fails_once(client, monkeypatch):
         guideline_set="public",
         document_type="how-to",
         created_by=None,
-        conn=server._drafts_db(),
+        conn=runtime.drafts_db(),
     )
     doc_runs.runs.wait_all()
     for minute in range(3):
         _sweep(T0 + timedelta(minutes=minute))
 
-    failed = docs_store.get_run(server._drafts_db(), run)
+    failed = docs_store.get_run(runtime.drafts_db(), run)
     assert (failed["delivery"], failed["delivery_error"]) == (
         "failed",
         "GitHub is unavailable",
@@ -571,7 +563,6 @@ def test_a_failed_run_is_left_for_a_person_without_ai_recovery(client):
 def test_a_reviewed_revision_is_delivered_automatically_and_retried(
     client, monkeypatch
 ):
-    from mycelium import server
 
     _profile(None, "external-technical")
     _slot("delivery", "auto")
@@ -592,11 +583,11 @@ def test_a_reviewed_revision_is_delivered_automatically_and_retried(
         guideline_set="public",
         document_type="how-to",
         created_by=None,
-        conn=server._drafts_db(),
+        conn=runtime.drafts_db(),
     )
     doc_runs.runs.wait_all()
     _sweep(T0)
-    failed = docs_store.serialize_run(docs_store.get_run(server._drafts_db(), run))
+    failed = docs_store.serialize_run(docs_store.get_run(runtime.drafts_db(), run))
     assert (failed["delivery"], failed["delivery_error"]) == (
         None,
         "GitHub is unavailable",
@@ -604,15 +595,14 @@ def test_a_reviewed_revision_is_delivered_automatically_and_retried(
     _sweep(T0 + timedelta(minutes=1))
     _sweep(T0 + timedelta(minutes=2))
 
-    document = docs_store.get_run(server._drafts_db(), run)["document_id"]
+    document = docs_store.get_run(runtime.drafts_db(), run)["document_id"]
     assert published == [(document, "docs", _revision(document))]
-    assert docs_store.get_run(server._drafts_db(), run)["delivery"] == "published"
+    assert docs_store.get_run(runtime.drafts_db(), run)["delivery"] == "published"
 
 
 def test_people_deliver_a_new_document_unless_delivery_is_automatic(
     client, monkeypatch
 ):
-    from mycelium import server
 
     _profile(None, "external-technical")
     _slot("delivery_destination", "docs")
@@ -628,30 +618,29 @@ def test_people_deliver_a_new_document_unless_delivery_is_automatic(
         guideline_set="public",
         document_type="how-to",
         created_by=None,
-        conn=server._drafts_db(),
+        conn=runtime.drafts_db(),
     )
     doc_runs.runs.wait_all()
     _sweep(T0)
 
     assert published == []
-    assert docs_store.get_run(server._drafts_db(), run)["delivery"] == "none"
+    assert docs_store.get_run(runtime.drafts_db(), run)["delivery"] == "none"
 
 
 def test_an_interrupted_claim_is_tried_again_while_ai_recovers(client):
-    from mycelium import server
 
     _profile("auto-revise", "external-technical")
     _slot("recovery", "ai")
     document, statement = _document()
     _edit(statement, "Admins can export invoices as CSV or PDF.")
     _sweep(T0)
-    server._drafts_db().execute(
+    runtime.drafts_db().execute(
         "UPDATE document_maintenance SET action = 'auto-revise', acted_at = ?",
         (timestamps.of(T0),),
     )
-    server._drafts_db().commit()
+    runtime.drafts_db().commit()
 
-    document_maintenance.mark_interrupted(server._drafts_db())
+    document_maintenance.mark_interrupted(runtime.drafts_db())
     _sweep(T0 + timedelta(hours=1))
     _sweep(T0 + timedelta(hours=1, minutes=1))
 

@@ -10,11 +10,11 @@ from mycelium import (
     draft_review_settings,
     embed,
     product_settings,
+    runtime,
     server,
     store,
 )
 from mycelium.draft_review_store import Answer, Assessment, ReviewRun
-from mycelium.server import runtime
 from product_settings_helpers import set_product
 from settings_helpers import save_model, set_review_controls
 from test_reviewed_application import _principal
@@ -40,9 +40,9 @@ def answer_server(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
     monkeypatch.setattr(embed, "embed", lambda text: [0.0] * 768)
     server.init(tmp_path)
-    with store.transaction(runtime._auth_db()):
+    with store.transaction(runtime.auth_db()):
         reviewer = auth.create_user(
-            runtime._auth_db(), name="Reviewer", role="writer", type="service"
+            runtime.auth_db(), name="Reviewer", role="writer", type="service"
         )
     set_review_controls(
         mode="review-and-apply",

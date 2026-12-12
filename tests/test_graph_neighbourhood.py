@@ -2,8 +2,7 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
-from mycelium import store
-from mycelium.server import runtime
+from mycelium import runtime, store
 
 
 def _dump() -> dict[str, Any]:
@@ -83,7 +82,7 @@ def test_the_graph_endpoints_read_the_callers_substrate(tmp_path, monkeypatch):
     monkeypatch.setenv("MYCELIUM_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("MYCELIUM_AUTH", "off")
     store.reset_substrate()
-    runtime._ctx = None
+    runtime.ctx = None
     from mycelium import embed
 
     monkeypatch.setattr(embed, "embed", lambda text: [0.0] * 768)

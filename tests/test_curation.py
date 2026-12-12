@@ -720,11 +720,10 @@ def test_evidence_must_be_located_short_and_one_line(evidence):
 
 @pytest.mark.parametrize("role", ["writer", "admin"])
 def test_health_shows_holders_and_only_an_admin_frees_them(app, role):
-    from mycelium import auth, server
-    from mycelium.server import runtime
+    from mycelium import auth, runtime, server
 
     server.upsert_statement("event", "A user signs in.", [])
-    conn = runtime._auth_db()
+    conn = runtime.auth_db()
     with store.transaction(conn):
         agent = auth.create_user(
             conn, name="Code agent", role="drafter", type="service"
@@ -738,9 +737,9 @@ def test_health_shows_holders_and_only_an_admin_frees_them(app, role):
         server.claim_curation_work("isolated")
     finally:
         auth.current_principal.reset(token)
-    with store.transaction(runtime._db()):
+    with store.transaction(runtime.db()):
         automation_stops.stop(
-            runtime._db(),
+            runtime.db(),
             "connect",
             "stm_stopped",
             "Exports include invoices.",

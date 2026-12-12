@@ -20,6 +20,7 @@ from .. import (
     drafts_store,
     model_settings,
     product_settings,
+    runtime,
     server,
     setup_checklist,
 )
@@ -107,7 +108,7 @@ def ai_usage_report(
 def setup_view(request: Request) -> setup_checklist.SetupView:
     _require_admin(request)
     try:
-        return setup_checklist.view(server._db())
+        return setup_checklist.view(runtime.db())
     except model_settings.Unavailable as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from None
 
@@ -123,6 +124,6 @@ def dismiss_setup_step(
     principal = _require_admin(request)
     try:
         setup_checklist.dismiss(step, body.dismissed, principal)
-        return setup_checklist.view(server._db())
+        return setup_checklist.view(runtime.db())
     except model_settings.Unavailable as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from None

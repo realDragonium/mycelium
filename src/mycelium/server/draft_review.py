@@ -20,12 +20,12 @@ from pydantic import JsonValue
 from typing_extensions import TypedDict
 
 from .. import mentions, phrasing, store
+from ..runtime import db, drafts_db
 from .draft_queue import _MUTATION_PREFIXES
 from .drafts import _identified_principal, _require_mutable_draft
 from .entities import get_entity
 from .lookups import get_statements
 from .registry import _ORIG_SIGNATURES, TOOLS, tool
-from .runtime import _db, _drafts_db
 from .specs import (
     BatchStatementSpec,
     EdgeSpec,
@@ -117,7 +117,7 @@ _MENTION_REMAPPING_OPERATIONS = frozenset(
 def _name_owner_ids(name_ids: set[str]) -> set[str]:
     owners: set[str] = set()
     for name_id in name_ids:
-        row = store.get_name_by_id(_db(), name_id)
+        row = store.get_name_by_id(db(), name_id)
         if row is not None:
             owners.add(row["entity_id"])
     return owners
@@ -153,7 +153,7 @@ def _upserted_entity_ids(kind: str, payload: dict[str, Any]) -> set[str]:
         )
     entity_ids: set[str] = set()
     for name in names:
-        row = store.get_name_by_text(_db(), name)
+        row = store.get_name_by_text(db(), name)
         if row is not None:
             entity_ids.add(row["entity_id"])
     return entity_ids
@@ -180,7 +180,7 @@ def _rows(ops: list[sqlite3.Row]) -> list[Operation]:
 
 def operation_knowledge(ops: list[Operation]) -> dict[str, OperationKnowledge]:
     """The live records each operation touches, by operation_ref."""
-    all_names = store.list_all_names(_db())
+    all_names = store.list_all_names(db())
     out: dict[str, OperationKnowledge] = {}
     for ref, kind, payload in ops:
         entities, statements, names = _payload_knowledge_ids(payload)
@@ -189,9 +189,9 @@ def operation_knowledge(ops: list[Operation]) -> dict[str, OperationKnowledge]:
         )
         if kind in _MENTION_REMAPPING_OPERATIONS:
             for entity_id in targeted:
-                for name_row in store.get_names_by_entity(_db(), entity_id):
+                for name_row in store.get_names_by_entity(db(), entity_id):
                     statements.update(
-                        store.statements_mentioning_name(_db(), name_row["id"])
+                        store.statements_mentioning_name(db(), name_row["id"])
                     )
         targets: set[RecordKey] = {("entity", item) for item in targeted}
         targets |= {("statement", item) for item in statements}
@@ -378,7 +378,7 @@ def _unbypassed_phrasing_texts(
     if kind in ("replace_text", "patch_statement") and isinstance(
         payload.get("text"), str
     ):
-        row = store.get_statement(_db(), str(payload.get("id")))
+        row = store.get_statement(db(), str(payload.get("id")))
         statement_kind = payload.get("kind") or (row["kind"] if row else None)
         return [("text", payload["text"], str(statement_kind or "event"))]
     return []
@@ -445,12 +445,12 @@ def inspect_draft_review(draft_id: str) -> DraftReviewInspection:
     from .. import drafts_store
 
     _identified_principal()
-    row, ops = drafts_store.get_draft_snapshot(_drafts_db(), draft_id)
+    row, ops = drafts_store.get_draft_snapshot(drafts_db(), draft_id)
     if row is None:
         raise ValueError(f"draft '{draft_id}' not found")
     findings = _draft_operation_findings(ops)
-    reviews = drafts_store.list_reviews(_drafts_db(), draft_id)
-    applications = drafts_store.list_applications(_drafts_db(), draft_id)
+    reviews = drafts_store.list_reviews(drafts_db(), draft_id)
+    applications = drafts_store.list_applications(drafts_db(), draft_id)
     return {
         "draft": drafts_store.serialize_draft(row, ops=ops),
         "draft_revision": int(row["revision"]),
@@ -481,7 +481,7 @@ def append_draft_correction(
         raise ValueError(f"unsupported correction tool '{tool_name}'")
     signature = _ORIG_SIGNATURES[tool_name]
     signature.bind(**payload)
-    conn = _drafts_db()
+    conn = drafts_db()
     with store.transaction(conn):
         row = _require_mutable_draft(draft_id)
         drafts_store._check_revision(row, expected_revision)
@@ -524,7 +524,7 @@ def record_draft_review(
         raise ValueError("invalid review outcome")
     if not rationale.strip():
         raise ValueError("review rationale is required")
-    conn = _drafts_db()
+    conn = drafts_db()
     with store.write_lock():
         inspected = inspect_draft_review(draft_id)
         if inspected["draft"]["status"] != "submitted":

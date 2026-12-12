@@ -19,6 +19,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter
 
 from . import (
+    admission,
     agent_tasks,
     ai,
     ai_prompts,
@@ -37,6 +38,7 @@ from . import (
     product_settings,
     quarantine,
     request_timing,
+    runtime,
     server,
     store,
     timestamps,
@@ -55,7 +57,7 @@ from .draft_review_store import (
     PartReview,
     ReviewRun,
 )
-from .server import draft_application, draft_review, runtime
+from .server import draft_application, draft_review
 from .server.draft_application import DraftReplay
 from .server.draft_review import DraftReviewInspection, RecordKey
 
@@ -132,7 +134,7 @@ def credentials_error(settings: draft_review_settings.Snapshot) -> str | None:
 
 
 def reviewer(identity: str) -> auth.Principal:
-    principal = auth.resolve_session_user(runtime._auth_db(), identity)
+    principal = auth.resolve_session_user(runtime.auth_db(), identity)
     if principal is None or not auth.principal_has_real_role(principal, "writer"):
         raise ValueError(
             "configured review user must be an active real writer or admin"
@@ -985,7 +987,7 @@ def _execute(
     auth.current_principal.set(principal)
     try:
         with (
-            server.model_loop_slot(),
+            admission.model_loop_slot(),
             ai.usage.attributed(
                 "draft_review", run_id=run.run_id, draft_id=run.draft_id
             ),

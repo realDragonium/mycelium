@@ -18,8 +18,8 @@ from typing import Any, Literal
 from .. import documentation_plan_view, store
 from ..documentation_plan_view import PlanSummary, PlanView
 from ..require import require
+from ..runtime import db, drafts_db, prompts_db
 from .registry import tool
-from .runtime import _db, _drafts_db, _prompts_db
 
 
 def _check_guideline_selection(
@@ -47,7 +47,7 @@ def _check_guideline_selection(
     if guideline_set is None:
         return
 
-    catalogue = guidelines.catalogue(_prompts_db())
+    catalogue = guidelines.catalogue(prompts_db())
     if guideline_set not in catalogue:
         raise ValueError(
             f"unknown guideline set '{guideline_set}'; configured: {sorted(catalogue)}"
@@ -123,7 +123,7 @@ def request_documentation(
     _check_guideline_selection(guideline_set, document_type)
     anchor_entity_id = _optional_name(anchor_entity_id)
     if anchor_entity_id is not None and (
-        store.get_entity_by_id(_db(), anchor_entity_id) is None
+        store.get_entity_by_id(db(), anchor_entity_id) is None
     ):
         raise ValueError(f"anchor entity not found: {anchor_entity_id}")
 
@@ -134,12 +134,12 @@ def request_documentation(
         guideline_set=guideline_set,
         document_type=document_type,
         created_by=created_by,
-        conn=_drafts_db(),
+        conn=drafts_db(),
         provider=provider,
         anchor_entity_id=anchor_entity_id,
     )
     row = require(
-        docs_store.get_run(_drafts_db(), run_id), "documentation run just created"
+        docs_store.get_run(drafts_db(), run_id), "documentation run just created"
     )
     return docs_store.serialize_run(row)
 
@@ -168,10 +168,10 @@ def revise_document(
         raise ValueError(
             "The revision instructions exceed the documentation prompt limit."
         )
-    row = docs_store.require_revision(_drafts_db(), document_id, expected_revision)
+    row = docs_store.require_revision(drafts_db(), document_id, expected_revision)
     _check_guideline_selection(str(row["guideline_set"]), str(row["document_type"]))
     if update_sources:
-        freshness = document_freshness.for_documents(_drafts_db(), _db, [document_id])[
+        freshness = document_freshness.for_documents(drafts_db(), db, [document_id])[
             document_id
         ]
         if freshness.status != "out_of_date":
@@ -186,13 +186,13 @@ def revise_document(
         guideline_set=str(row["guideline_set"]),
         document_type=str(row["document_type"]),
         created_by=principal.id if principal is not None else None,
-        conn=_drafts_db(),
+        conn=drafts_db(),
         provider=provider,
         target_document_id=document_id,
         expected_revision=expected_revision,
     )
     return docs_store.serialize_run(
-        require(docs_store.get_run(_drafts_db(), run_id), "new documentation run")
+        require(docs_store.get_run(drafts_db(), run_id), "new documentation run")
     )
 
 
@@ -214,7 +214,7 @@ def retry_documentation_run(
     the count again."""
     from .. import auth, doc_runs, docs_store
 
-    row = docs_store.get_run(_drafts_db(), run_id)
+    row = docs_store.get_run(drafts_db(), run_id)
     if row is None:
         raise LookupError(f"documentation run not found: {run_id}")
     refusal = _retry_refusal(row)
@@ -235,7 +235,7 @@ def retry_documentation_run(
         guideline_set=row["guideline_set"],
         document_type=row["document_type"],
         created_by=principal.id if principal is not None else None,
-        conn=_drafts_db(),
+        conn=drafts_db(),
         provider=row["provider"],
         target_document_id=None if anchored else row["target_document_id"],
         expected_revision=None if anchored else row["target_revision"],
@@ -244,9 +244,9 @@ def retry_documentation_run(
         retry_of=run_id,
         attempt=int(row["attempt"]) + 1 if automatic else 0,
     )
-    docs_store.follow_retry(_drafts_db(), run_id, new_id)
+    docs_store.follow_retry(drafts_db(), run_id, new_id)
     return docs_store.serialize_run(
-        require(docs_store.get_run(_drafts_db(), new_id), "new documentation run")
+        require(docs_store.get_run(drafts_db(), new_id), "new documentation run")
     )
 
 
@@ -255,12 +255,12 @@ def list_document_revisions(document_id: str) -> dict[str, object]:
     """List the stored versions of a document, newest first, without bodies."""
     from .. import docs_store
 
-    if docs_store.get_document(_drafts_db(), document_id) is None:
+    if docs_store.get_document(drafts_db(), document_id) is None:
         raise ValueError("generated document not found")
     return {
         "revisions": [
             docs_store.serialize_revision(row, include_body=False)
-            for row in docs_store.list_revisions(_drafts_db(), document_id)
+            for row in docs_store.list_revisions(drafts_db(), document_id)
         ]
     }
 
@@ -271,12 +271,12 @@ def get_document_revision(document_id: str, revision: int) -> dict[str, object]:
     backlink, and the `concept_links` and `flows` stored for its body."""
     from .. import docs_store
 
-    row = docs_store.get_revision(_drafts_db(), document_id, revision)
+    row = docs_store.get_revision(drafts_db(), document_id, revision)
     if row is None:
         raise ValueError("generated document revision not found")
     result = docs_store.serialize_revision(row)
     delivery = (
-        _drafts_db()
+        drafts_db()
         .execute(
             "SELECT destination, target, path, reference, content_revision, created_at "
             "FROM generated_document_deliveries WHERE document_id = ? AND revision = ?",
@@ -328,7 +328,7 @@ def list_documentation_runs() -> dict[str, Any]:
 
     return {
         "runs": [
-            docs_store.serialize_run(row) for row in docs_store.list_runs(_drafts_db())
+            docs_store.serialize_run(row) for row in docs_store.list_runs(drafts_db())
         ]
     }
 
@@ -352,7 +352,7 @@ def get_documentation_run(run_id: str) -> dict[str, Any]:
     Returns the serialized run row. Raises for an unknown run_id."""
     from .. import docs_store
 
-    row = docs_store.get_run(_drafts_db(), run_id)
+    row = docs_store.get_run(drafts_db(), run_id)
     if row is None:
         raise ValueError(f"documentation run not found: {run_id}")
     return {
@@ -381,7 +381,7 @@ def list_generated_documents() -> dict[str, Any]:
     the body."""
     from .. import docs_store
 
-    rows = docs_store.list_documents(_drafts_db(), limit=None)
+    rows = docs_store.list_documents(drafts_db(), limit=None)
     stale = _freshness([str(row["id"]) for row in rows])
     audiences = _document_audiences(rows)
     return {
@@ -409,12 +409,12 @@ def get_generated_document(document_id: str) -> dict[str, Any]:
     from .. import docs_store
     from ..docgen import publication
 
-    publication.refresh_pull_request(_drafts_db(), document_id)
-    row = docs_store.get_document(_drafts_db(), document_id)
+    publication.refresh_pull_request(drafts_db(), document_id)
+    row = docs_store.get_document(drafts_db(), document_id)
     if row is None:
         raise ValueError(f"generated document not found: {document_id}")
     revision = docs_store.get_revision(
-        _drafts_db(), document_id, int(row["current_revision"])
+        drafts_db(), document_id, int(row["current_revision"])
     )
     return {
         **docs_store.serialize_document(row),
@@ -434,7 +434,7 @@ def _document_audiences(
     written: dict[str, dict[str, str]] = {}
     for offset in range(0, len(run_ids), 500):
         chunk = run_ids[offset : offset + 500]
-        for run in _drafts_db().execute(
+        for run in drafts_db().execute(
             "SELECT id, json_extract(profile_snapshot, '$.audience') AS audience "
             f"FROM documentation_runs WHERE id IN ({', '.join('?' for _ in chunk)})",
             chunk,
@@ -456,7 +456,7 @@ def _freshness(document_ids: list[str]) -> dict[str, dict[str, object]]:
     return {
         document_id: freshness.as_dict()
         for document_id, freshness in document_freshness.for_documents(
-            _drafts_db(), _db, document_ids
+            drafts_db(), db, document_ids
         ).items()
     }
 
@@ -526,13 +526,13 @@ def deliver_document(
 
     if expected_revision < 1:
         raise ValueError("expected_revision must be a revision number from 1")
-    row = docs_store.get_document(_drafts_db(), document_id)
+    row = docs_store.get_document(drafts_db(), document_id)
     if row is None:
         raise ValueError("generated document not found")
     profile = next(
         (
             item
-            for item in documentation_profiles.capture(_prompts_db()).profiles
+            for item in documentation_profiles.capture(prompts_db()).profiles
             if item.name == row["guideline_set"]
         ),
         None,
@@ -543,9 +543,7 @@ def deliver_document(
             "its documents. A person can deliver it from the web app, or turn on "
             "Agents may deliver for the profile in Settings → Documentation."
         )
-    return publication.publish(
-        _drafts_db(), document_id, destination, expected_revision
-    )
+    return publication.publish(drafts_db(), document_id, destination, expected_revision)
 
 
 @tool(role="reader")

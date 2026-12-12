@@ -18,10 +18,10 @@ from .. import auth as _auth
 from .. import drafts_store, store
 from ..draft_review_store import Correction
 from ..drafts_store import DecisionNote, Evidence
+from ..runtime import drafts_db
 from .draft_application import approve_draft
 from .drafts import _identified_principal
 from .registry import tool
-from .runtime import _drafts_db
 
 Verdict = Literal["approve", "approve_with_corrections", "reject", "needs_context"]
 
@@ -42,7 +42,7 @@ class DraftDecision(TypedDict):
 
 
 def _draft(draft_id: str) -> sqlite3.Row:
-    row = drafts_store.get_draft(_drafts_db(), draft_id)
+    row = drafts_store.get_draft(drafts_db(), draft_id)
     if row is None:
         raise ValueError(f"draft '{draft_id}' not found")
     return row
@@ -57,7 +57,7 @@ def _text(value: str | None, name: str, limit: int) -> str:
 
 def reject(draft_id: str, note: DecisionNote) -> None:
     """Close an open or submitted draft without applying it."""
-    conn = _drafts_db()
+    conn = drafts_db()
     with store.transaction(conn):
         row = _draft(draft_id)
         if drafts_store.status_for(row) not in ("open", "submitted"):
@@ -76,7 +76,7 @@ def reopen(draft_id: str, note: DecisionNote) -> None:
             raise ValueError("only rejected drafts can be reopened")
         if newer := draft_review_runs.newer_knowledge(draft_id):
             raise ValueError(f"the draft cannot be reopened: {newer}")
-        conn = _drafts_db()
+        conn = drafts_db()
         with store.transaction(conn):
             drafts_store.reopen(conn, draft_id)
             drafts_store.record_decision(conn, draft_id, "reopened", note)
@@ -85,7 +85,7 @@ def reopen(draft_id: str, note: DecisionNote) -> None:
 def ask(draft_id: str, question: str, note: DecisionNote) -> None:
     """Leave a submitted draft waiting on a person's answer, filed as a
     knowledge gap naming the draft."""
-    conn = _drafts_db()
+    conn = drafts_db()
     with store.transaction(conn):
         if drafts_store.status_for(_draft(draft_id)) != "submitted":
             raise ValueError("only submitted drafts can wait on a question")

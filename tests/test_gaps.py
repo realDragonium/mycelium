@@ -9,14 +9,13 @@ the terminal state. Also confirms a reader can call the report tool
 import pytest
 from fastapi.testclient import TestClient
 
-from mycelium import auth, auth_store, server, store
-from mycelium.server import runtime
+from mycelium import auth, auth_store, runtime, server, store
 
 
 def _reset_server() -> None:
     store.reset_substrate()
     auth_store.reset()
-    runtime._ctx = None
+    runtime.ctx = None
 
 
 def _app(tmp_path, monkeypatch, *, auth_mode: str = "off"):
@@ -165,7 +164,7 @@ def test_only_a_real_writer_changes_a_gaps_status(tmp_path, monkeypatch):
     monkeypatch.setenv("MYCELIUM_SESSION_SECRET", "gap-test-secret")
     client = _app(tmp_path, monkeypatch, auth_mode="on")
     with client:
-        conn = runtime._auth_db()
+        conn = runtime.auth_db()
         bearers = {}
         with store.transaction(conn):
             for role in ("reader", "drafter", "writer"):

@@ -10,8 +10,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from mycelium import auth, embed, phrasing, server, store, vector
-from mycelium.server import indexes, runtime
+from mycelium import auth, embed, phrasing, runtime, server, store, vector
+from mycelium.server import indexes
 
 
 def _embed(text: str) -> list[float]:
@@ -31,12 +31,12 @@ def _init(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("MYCELIUM_DATA_DIR", str(data_dir))
     monkeypatch.setenv("MYCELIUM_AUTH", "off")
     store.reset_substrate()
-    runtime._ctx = None
+    runtime.ctx = None
     server.init(data_dir)
 
 
 def _restart(data_dir: Path) -> None:
-    runtime._ctx = None
+    runtime.ctx = None
     server.init(data_dir)
 
 
@@ -81,8 +81,8 @@ def test_index_persists_before_outermost_commit(
         assert not indexes._dirty_marker_path(index_path).exists()
         events.clear()
 
-    statement_path = runtime._idx_path()
-    name_path = runtime._name_idx_path()
+    statement_path = runtime.idx_path()
+    name_path = runtime.name_idx_path()
 
     server.upsert_statement(kind="state", text="alpha is ready", links=[])
     assert_persisted(statement_path)
@@ -165,10 +165,10 @@ def test_draft_replay_clears_markers_only_after_outermost_commit(
             transaction_depth -= 1
 
     def tracked_save(index: vector.Index, path: Path) -> None:
-        if index is runtime._idx():
-            live_path = runtime._idx_path()
-        elif index is runtime._name_idx():
-            live_path = runtime._name_idx_path()
+        if index is runtime.idx():
+            live_path = runtime.idx_path()
+        elif index is runtime.name_idx():
+            live_path = runtime.name_idx_path()
         else:
             raise AssertionError("unexpected index")
         assert indexes._dirty_marker_path(live_path).exists()
@@ -201,17 +201,17 @@ def test_draft_replay_clears_markers_only_after_outermost_commit(
     # The pre-apply snapshot saves also count as persist events, so require
     # the LIVE .vec files explicitly or the assertion passes vacuously.
     persisted_files = {event[1] for event in events if event[0] == "persist"}
-    assert runtime._idx_path().name in persisted_files
-    assert runtime._name_idx_path().name in persisted_files
+    assert runtime.idx_path().name in persisted_files
+    assert runtime.name_idx_path().name in persisted_files
     assert all(position < commit_positions[0] for position in persist_positions)
     assert clear_positions
     assert all(position > commit_positions[0] for position in clear_positions)
     assert {event[1] for event in events if event[0] == "clear"} == {
-        runtime._idx_path().name,
-        runtime._name_idx_path().name,
+        runtime.idx_path().name,
+        runtime.name_idx_path().name,
     }
-    assert not indexes._dirty_marker_path(runtime._idx_path()).exists()
-    assert not indexes._dirty_marker_path(runtime._name_idx_path()).exists()
+    assert not indexes._dirty_marker_path(runtime.idx_path()).exists()
+    assert not indexes._dirty_marker_path(runtime.name_idx_path()).exists()
 
 
 def test_startup_rebuilds_dirty_indexes(
@@ -233,17 +233,17 @@ def test_startup_rebuilds_dirty_indexes(
     assert statement_vector_id is not None
     assert name_vector_id is not None
 
-    indexes._write_dirty_marker(runtime._idx_path())
-    indexes._write_dirty_marker(runtime._name_idx_path())
-    vector.Index.empty().save(runtime._idx_path())
-    vector.Index.empty().save(runtime._name_idx_path())
+    indexes._write_dirty_marker(runtime.idx_path())
+    indexes._write_dirty_marker(runtime.name_idx_path())
+    vector.Index.empty().save(runtime.idx_path())
+    vector.Index.empty().save(runtime.name_idx_path())
 
     _restart(tmp_path)
 
-    assert not indexes._dirty_marker_path(runtime._idx_path()).exists()
-    assert not indexes._dirty_marker_path(runtime._name_idx_path()).exists()
-    assert runtime._idx().get_vector(statement_vector_id) is not None
-    name_hits = runtime._name_idx().search(_embed("reviewer"), k=1)
+    assert not indexes._dirty_marker_path(runtime.idx_path()).exists()
+    assert not indexes._dirty_marker_path(runtime.name_idx_path()).exists()
+    assert runtime.idx().get_vector(statement_vector_id) is not None
+    name_hits = runtime.name_idx().search(_embed("reviewer"), k=1)
     assert name_hits
     assert (
         store.get_name_id_by_vector_id(store.substrate_connection(), name_hits[0][0])
@@ -262,17 +262,17 @@ def test_startup_rebuilds_an_index_from_empty_when_embedder_changes(
     statement_id = server.upsert_statement(
         kind="state", text="the workspace is ready", links=[]
     )["statement_id"]
-    statement_path = runtime._idx_path()
-    runtime._idx().add(999, _embed("stranded legacy vector"))
-    runtime._idx().save(statement_path)
+    statement_path = runtime.idx_path()
+    runtime.idx().add(999, _embed("stranded legacy vector"))
+    runtime.idx().save(statement_path)
     indexes._write_index_identity(statement_path, "openai/catalog-v2/768")
 
     _restart(tmp_path)
 
     vector_id = store.get_vector_id(store.substrate_connection(), statement_id)
     assert vector_id is not None
-    assert runtime._idx().get_vector(vector_id) is not None
-    assert 999 not in runtime._idx().ids()
+    assert runtime.idx().get_vector(vector_id) is not None
+    assert 999 not in runtime.idx().ids()
     assert indexes._read_index_identity(statement_path) == embed.identity()
 
 
@@ -283,19 +283,19 @@ def test_startup_rebuilds_an_index_of_an_earlier_format_once(
     statement_id = server.upsert_statement(
         kind="state", text="the workspace remains available", links=[]
     )["statement_id"]
-    statement_path = runtime._idx_path()
-    runtime._idx().add(999, _embed("a vector the earlier format kept"))
-    runtime._idx().save(statement_path)
+    statement_path = runtime.idx_path()
+    runtime.idx().add(999, _embed("a vector the earlier format kept"))
+    runtime.idx().save(statement_path)
     indexes._meta_path(statement_path).write_text(
         json.dumps({"embedder": embed.identity()}), encoding="utf-8"
     )
 
     _restart(tmp_path)
 
-    assert 999 not in runtime._idx().ids()
+    assert 999 not in runtime.idx().ids()
     vector_id = store.get_vector_id(store.substrate_connection(), statement_id)
     assert vector_id is not None
-    assert runtime._idx().get_vector(vector_id) is not None
+    assert runtime.idx().get_vector(vector_id) is not None
 
     def unexpected_embed(text: str) -> list[float]:
         raise AssertionError(f"index was rebuilt again for {text}")
@@ -303,7 +303,7 @@ def test_startup_rebuilds_an_index_of_an_earlier_format_once(
     monkeypatch.setattr(embed, "embed", unexpected_embed)
     _restart(tmp_path)
 
-    assert runtime._idx().get_vector(vector_id) is not None
+    assert runtime.idx().get_vector(vector_id) is not None
 
 
 def test_startup_rebuilds_an_index_with_unreadable_identity_metadata(
@@ -314,14 +314,14 @@ def test_startup_rebuilds_an_index_with_unreadable_identity_metadata(
     monkeypatch.delenv("EMBED_MODEL", raising=False)
     embed.reset()
     _init(tmp_path, monkeypatch)
-    statement_path = runtime._idx_path()
-    runtime._idx().add(999, _embed("stranded corrupt vector"))
-    runtime._idx().save(statement_path)
+    statement_path = runtime.idx_path()
+    runtime.idx().add(999, _embed("stranded corrupt vector"))
+    runtime.idx().save(statement_path)
     indexes._meta_path(statement_path).write_bytes(b"\xff")
 
     _restart(tmp_path)
 
-    assert 999 not in runtime._idx().ids()
+    assert 999 not in runtime.idx().ids()
     assert indexes._read_index_identity(statement_path) == embed.identity()
 
 
@@ -341,7 +341,7 @@ def test_persist_failure_marker_stays_sticky_until_restart(
         return statement_id
 
     def fail_live_statement_save(index: vector.Index, path: Path) -> None:
-        if path == runtime._idx_path():
+        if path == runtime.idx_path():
             raise OSError("simulated index persistence failure")
         original_save(index, path)
 
@@ -352,7 +352,7 @@ def test_persist_failure_marker_stays_sticky_until_restart(
         server.upsert_statement(kind="state", text="write is pending", links=[])
 
     assert len(created_ids) == 1
-    assert indexes._dirty_marker_path(runtime._idx_path()).exists()
+    assert indexes._dirty_marker_path(runtime.idx_path()).exists()
     assert store.get_statement(store.substrate_connection(), created_ids[0]) is None
 
     monkeypatch.setattr(vector.Index, "save", original_save)
@@ -361,12 +361,12 @@ def test_persist_failure_marker_stays_sticky_until_restart(
     )["statement_id"]
 
     assert len(created_ids) == 2
-    assert indexes._dirty_marker_path(runtime._idx_path()).exists()
+    assert indexes._dirty_marker_path(runtime.idx_path()).exists()
     assert store.get_statement(store.substrate_connection(), successful_id) is not None
 
     _restart(tmp_path)
 
-    assert not indexes._dirty_marker_path(runtime._idx_path()).exists()
+    assert not indexes._dirty_marker_path(runtime.idx_path()).exists()
     assert store.get_statement(store.substrate_connection(), created_ids[0]) is None
     assert store.get_statement(store.substrate_connection(), successful_id) is not None
     hits = server.search_statements("the later write succeeds", limit=5, name_boost=0.0)
@@ -405,21 +405,21 @@ def test_failed_draft_replay_leaves_markers_until_restart(
     finally:
         auth.current_principal.reset(curator_token)
 
-    assert indexes._dirty_marker_path(runtime._idx_path()).exists()
-    assert indexes._dirty_marker_path(runtime._name_idx_path()).exists()
+    assert indexes._dirty_marker_path(runtime.idx_path()).exists()
+    assert indexes._dirty_marker_path(runtime.name_idx_path()).exists()
     assert store.all_statements_with_text(store.substrate_connection()) == []
     assert store.list_all_names(store.substrate_connection()) == []
-    assert runtime._idx().ids() == []
-    assert runtime._name_idx().ids() == []
+    assert runtime.idx().ids() == []
+    assert runtime.name_idx().ids() == []
 
     _restart(tmp_path)
 
-    assert not indexes._dirty_marker_path(runtime._idx_path()).exists()
-    assert not indexes._dirty_marker_path(runtime._name_idx_path()).exists()
+    assert not indexes._dirty_marker_path(runtime.idx_path()).exists()
+    assert not indexes._dirty_marker_path(runtime.name_idx_path()).exists()
     assert store.all_statements_with_text(store.substrate_connection()) == []
     assert store.list_all_names(store.substrate_connection()) == []
-    assert runtime._idx().ids() == []
-    assert runtime._name_idx().ids() == []
+    assert runtime.idx().ids() == []
+    assert runtime.name_idx().ids() == []
 
 
 def test_kind_only_patch_does_not_mark_or_persist(
@@ -449,4 +449,4 @@ def test_kind_only_patch_does_not_mark_or_persist(
 
     assert save_calls == []
     assert marker_writes == []
-    assert not indexes._dirty_marker_path(runtime._idx_path()).exists()
+    assert not indexes._dirty_marker_path(runtime.idx_path()).exists()

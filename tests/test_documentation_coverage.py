@@ -16,6 +16,7 @@ from mycelium import (
     document_maintenance,
     documentation_planning,
     product_settings,
+    runtime,
     store,
 )
 from mycelium.documentation_planning import Proposal, ProposedItem
@@ -64,19 +65,17 @@ def _profile(**slots: str) -> None:
 
 
 def _statements(*texts: str) -> list[str]:
-    from mycelium import server
 
-    with store.transaction(server._db()):
+    with store.transaction(runtime.db()):
         return [
-            store.create_statement(server._db(), "capability", text) for text in texts
+            store.create_statement(runtime.db(), "capability", text) for text in texts
         ]
 
 
 def _document(cites: list[str]) -> str:
-    from mycelium import server
 
     return docs_store.upsert_document(
-        server._drafts_db(),
+        runtime.drafts_db(),
         slug="sign-in",
         title="Sign in",
         body="# Sign in\n\nHow members sign in to a workspace.\n",
@@ -189,11 +188,10 @@ def _sweep() -> list[str]:
 
 
 def _plans() -> list[dict[str, object]]:
-    from mycelium import server
 
     return [
         dict(row)
-        for row in server._drafts_db().execute(
+        for row in runtime.drafts_db().execute(
             "SELECT automatic, outcome FROM documentation_plans "
             "WHERE kind = 'model' ORDER BY created_at, rowid"
         )
@@ -201,7 +199,6 @@ def _plans() -> list[dict[str, object]]:
 
 
 def test_automatic_planning_proposes_waits_and_writes(client, monkeypatch):
-    from mycelium import server
 
     _profile(planning="propose")
     set_product(
@@ -247,4 +244,4 @@ def test_automatic_planning_proposes_waits_and_writes(client, monkeypatch):
     assert len(started) == 1
     # Every statement was offered to a plan, so nothing triggers another.
     assert _sweep() == [] and len(_plans()) == 1
-    assert doc_plans.offered(server._drafts_db(), "public") >= {first, second, third}
+    assert doc_plans.offered(runtime.drafts_db(), "public") >= {first, second, third}

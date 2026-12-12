@@ -12,11 +12,12 @@ from mycelium import (
     draft_review_store,
     drafts_store,
     embed,
+    runtime,
     server,
     store,
 )
 from mycelium.draft_review_store import Assessment
-from mycelium.server import draft_review, runtime
+from mycelium.server import draft_review
 from review_helpers import correction
 from settings_helpers import save_model
 from settings_helpers import set_review_controls as _set_review_controls
@@ -47,9 +48,9 @@ def running_app(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
     monkeypatch.setattr(draft_review_runs, "RUNNER", lambda context: _assessment())
     with _app(tmp_path, monkeypatch) as client:
-        with store.transaction(runtime._auth_db()):
+        with store.transaction(runtime.auth_db()):
             reviewer = auth.create_user(
-                runtime._auth_db(), name="Reviewer", role="writer", type="service"
+                runtime.auth_db(), name="Reviewer", role="writer", type="service"
             )
         _set_review_controls(reviewer_id=reviewer, auto_apply="with_corrections")
         _set_review_model("gpt-fixture")
@@ -62,9 +63,9 @@ def review_server(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
     monkeypatch.setattr(embed, "embed", lambda text: [0.0] * 768)
     server.init(tmp_path)
-    with store.transaction(runtime._auth_db()):
+    with store.transaction(runtime.auth_db()):
         reviewer = auth.create_user(
-            runtime._auth_db(), name="Reviewer", role="writer", type="service"
+            runtime.auth_db(), name="Reviewer", role="writer", type="service"
         )
     _set_review_controls(reviewer_id=reviewer, auto_apply="with_corrections")
     _set_review_model("gpt-fixture")
@@ -134,7 +135,7 @@ def test_review_only_is_advisory(running_app, monkeypatch, label):
     draft = server.get_draft(draft_id)
     assert draft["status"] == "submitted"
     assert len(draft["ops"]) == 1
-    assert drafts_store.list_reviews(server._drafts_db(), draft_id) == []
+    assert drafts_store.list_reviews(runtime.drafts_db(), draft_id) == []
     assert server.list_entities()["entities"] == []
     assert result["corrections"] == [c.model_dump() for c in corrections]
 
@@ -189,7 +190,7 @@ def test_rerun_concurrency_and_evidence_staleness(running_app, monkeypatch):
     release.set()
     result = _result(draft_id)
     assert result["stale"] is True
-    listed = drafts_store.list_draft_summaries(server._drafts_db())
+    listed = drafts_store.list_draft_summaries(runtime.drafts_db())
     assert next(d for d in listed if d["id"] == draft_id)["review_assessment"]["stale"]
     assert result["status"] == "failed"
     assert "changed" in result["detail"]
@@ -213,16 +214,16 @@ def test_running_review_cannot_retain_mutation_privilege(
         if change in ("off", "review-only"):
             _set_review_controls(mode=change)
         elif change == "demote":
-            with store.transaction(runtime._auth_db()):
-                runtime._auth_db().execute(
+            with store.transaction(runtime.auth_db()):
+                runtime.auth_db().execute(
                     "UPDATE users SET role = 'drafter' WHERE id = ?", (reviewer,)
                 )
         elif change == "same-creator":
             _set_review_controls(reviewer_id="drafter-1")
         else:
-            with store.transaction(runtime._auth_db()):
+            with store.transaction(runtime.auth_db()):
                 other = auth.create_user(
-                    runtime._auth_db(), name="Other", role="writer", type="service"
+                    runtime.auth_db(), name="Other", role="writer", type="service"
                 )
             _set_review_controls(reviewer_id=other)
         return _assessment("reject")
@@ -234,7 +235,7 @@ def test_running_review_cannot_retain_mutation_privilege(
     result = _result(draft_id)
     assert result["application"] == "unapplied"
     assert server.get_draft(draft_id)["status"] == "submitted"
-    assert drafts_store.list_reviews(server._drafts_db(), draft_id) == []
+    assert drafts_store.list_reviews(runtime.drafts_db(), draft_id) == []
 
 
 def test_review_only_cannot_upgrade_inflight(running_app, monkeypatch):
@@ -345,7 +346,7 @@ def test_default_application_gate_and_bad_reviewer(running_app, monkeypatch):
     _set_review_controls(mode="review-and-apply")
     draft_id = _draft()
     assert "gate is disabled" in _result(draft_id)["detail"]
-    assert drafts_store.list_reviews(server._drafts_db(), draft_id) == []
+    assert drafts_store.list_reviews(runtime.drafts_db(), draft_id) == []
     _set_review_controls(reviewer_id="local-admin")
     _request(draft_id, rerun=True)
     result = _result(draft_id)
@@ -355,7 +356,7 @@ def test_default_application_gate_and_bad_reviewer(running_app, monkeypatch):
 
 def test_interrupted_runs_are_retryable(running_app, monkeypatch):
     draft_id = _draft()
-    conn = server._drafts_db()
+    conn = runtime.drafts_db()
     with store.transaction(conn):
         run = draft_review_store.new(
             draft_id, "review-only", server.get_draft(draft_id)["revision"]
@@ -552,7 +553,7 @@ def test_failed_correction_batch_rolls_back_all_edits(running_app, monkeypatch):
     assert before["ops"] == after["ops"]
     assert before["revision"] == after["revision"]
     assert [
-        r["outcome"] for r in drafts_store.list_reviews(server._drafts_db(), draft_id)
+        r["outcome"] for r in drafts_store.list_reviews(runtime.drafts_db(), draft_id)
     ] == ["rejected"]
 
 
@@ -607,7 +608,7 @@ def test_review_without_credentials_is_refused_before_a_run(running_app, monkeyp
 def test_http_review_uses_real_curator_role(running_app, monkeypatch, role):
     client, _ = running_app
     draft_id = _draft()
-    conn = runtime._auth_db()
+    conn = runtime.auth_db()
     with store.transaction(conn):
         user_id = auth.create_user(conn, name=role, role=role, type="service")
         raw, _ = auth.issue_token(conn, user_id=user_id, name="Fixture", scope=role)
@@ -700,12 +701,12 @@ def test_interrupted_final_status_recovers_committed_outcome(
     draft_id = _draft()
     result = _result(draft_id)
     assert result["status"] == "completed", result
-    run = draft_review_store.get(server._drafts_db(), result["run_id"])
+    run = draft_review_store.get(runtime.drafts_db(), result["run_id"])
     run.status = "running"
     run.application = "unapplied"
-    with store.transaction(server._drafts_db()):
-        draft_review_store.save(server._drafts_db(), run)
-    draft_review_store.mark_orphaned(server._drafts_db())
+    with store.transaction(runtime.drafts_db()):
+        draft_review_store.save(runtime.drafts_db(), run)
+    draft_review_store.mark_orphaned(runtime.drafts_db())
     recovered = server.get_draft(draft_id)["review_assessment"]
     assert recovered["status"] == "completed"
     assert recovered["application"] == ("applied" if label == "good" else "rejected")
@@ -850,7 +851,7 @@ def test_configuration_downgrade_during_corrections_rolls_back(
     after = server.get_draft(draft_id)
     assert after["ops"] == before["ops"]
     assert after["revision"] == before["revision"]
-    assert drafts_store.list_reviews(server._drafts_db(), draft_id) == []
+    assert drafts_store.list_reviews(runtime.drafts_db(), draft_id) == []
 
 
 def test_committed_substrate_receipt_survives_failed_finalization(
@@ -1011,7 +1012,7 @@ def test_uninspected_glossary_cannot_be_automatically_overwritten(
 
 
 def _gaps():
-    return [row["text"] for row in store.list_knowledge_gaps(server._db())]
+    return [row["text"] for row in store.list_knowledge_gaps(runtime.db())]
 
 
 def _automatic():
@@ -1045,7 +1046,7 @@ def test_resolved_contradiction_is_filed_as_gap_after_apply(running_app, monkeyp
     assert draft_id in gap and statement_id in gap
     assert "Marked the feature as retired." in gap
     # Filed after the apply, so the apply does not resolve it.
-    [row] = store.list_knowledge_gaps(server._db(), status="open")
+    [row] = store.list_knowledge_gaps(runtime.db(), status="open")
     assert (row["draft_id"], row["statement_id"]) == (draft_id, statement_id)
 
 
@@ -1058,7 +1059,7 @@ def test_rejected_draft_is_filed_as_gap(running_app, monkeypatch):
     assert _result(draft_id)["application"] == "rejected"
     [gap] = _gaps()
     assert draft_id in gap and "Supported by supplied facts." in gap
-    [row] = store.list_knowledge_gaps(server._db())
+    [row] = store.list_knowledge_gaps(runtime.db())
     assert row["draft_id"] == draft_id
 
 
@@ -1103,7 +1104,7 @@ def test_provider_failure_is_retried_once_and_never_rejects(running_app, monkeyp
 
 def test_upgrade_fails_a_review_an_earlier_budget_paused(review_server):
     draft_id = _draft()
-    conn = server._drafts_db()
+    conn = runtime.drafts_db()
     run = draft_review_store.new(draft_id, "review-and-apply", 1)
     run.finished_at = run.started_at
     body = run.model_dump_json().replace('"status":"running"', '"status":"paused"')
@@ -1217,7 +1218,7 @@ def test_clean_policy_holds_a_corrected_draft_for_a_curator(running_app, monkeyp
     after = server.get_draft(draft_id)
     assert after["status"] == "submitted"
     assert after["ops"] == before["ops"]
-    assert drafts_store.list_reviews(server._drafts_db(), draft_id) == []
+    assert drafts_store.list_reviews(runtime.drafts_db(), draft_id) == []
     assert draft_id not in draft_review_runs.backlog()
 
 
@@ -1271,8 +1272,8 @@ def test_accepting_needs_the_current_held_review(running_app, monkeypatch):
     older = client.post(url, json={"run_id": "drv_older"})
     assert older.status_code == 400
     assert "reviewed again" in older.json()["detail"]
-    with store.transaction(server._drafts_db()):
-        server._drafts_db().execute(
+    with store.transaction(runtime.drafts_db()):
+        runtime.drafts_db().execute(
             "UPDATE drafts SET revision = revision + 1 WHERE id = ?", (draft_id,)
         )
     stale = client.post(url, json={"run_id": run_id})

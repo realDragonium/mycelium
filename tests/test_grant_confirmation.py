@@ -14,6 +14,7 @@ from mycelium import (
     audiences,
     grant_confirmation,
     product_settings,
+    runtime,
     store,
 )
 from mycelium.audiences import Audience
@@ -267,10 +268,9 @@ def test_a_sample_is_stratified_and_accepting_the_rest_records_its_precision(
 def test_a_pending_statement_reaches_an_external_audience_only_once_confirmed(
     client,  # noqa: F811 — the imported fixture
 ):
-    from mycelium import server
 
     admin, reader = _bearer("admin"), _bearer("reader")
-    conn = server._db()
+    conn = runtime.db()
     with store.transaction(conn):
         sid = store.create_statement(conn, "capability", "admins can export invoices")
         labels.apply_ai_label(

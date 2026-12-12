@@ -4,12 +4,12 @@
 This module is the single seam through which a draft is created and ops are
 queued — and it does so exclusively via `drafts_store`, which touches only the
 drafts DB. It imports **no** substrate write tool and **never** touches
-`server._db()`.
+`server.db()`.
 
 That is the structural guarantee: the inner model is handed read tools plus one
 terminal `emit_draft` tool and never sees a write tool; the only write path in
 the whole package is `drafts_store.create_draft` / `add_op` against this
-thread's drafts connection (`server._drafts_db()`), reached only through here.
+thread's drafts connection (`server.drafts_db()`), reached only through here.
 A draft is only ever created together with its first op, in one transaction,
 so no run can leave an empty draft behind.
 Alias suggestions also read existing names and statements to capture review
@@ -70,7 +70,7 @@ class InProcessDraftEmitter:
     """Creates a draft and queues ops in the live drafts DB, in-process.
 
     `server_module` is injectable so tests can supply a stub; in production it
-    is `mycelium.server` (it must be `init()`-ialised, so `_drafts_db()`
+    is `mycelium.server` (it must be `init()`-ialised, so `drafts_db()`
     returns this thread's live drafts connection).
     """
 
@@ -115,7 +115,7 @@ class InProcessDraftEmitter:
     ) -> tuple[str, int]:
         """Open a draft holding its first op; returns the draft id and the
         op's seq. If the op can't be queued, no draft is left behind."""
-        conn = self._server._drafts_db()
+        conn = self._server.drafts_db()
         with store.transaction(conn):
             draft_id = drafts_store.create_draft(
                 conn,
@@ -142,16 +142,14 @@ class InProcessDraftEmitter:
             proposal = Proposal.model_validate(clean)
             source = source_text
             if proposal.statement_id is not None:
-                row = store.get_statement(self._server._db(), proposal.statement_id)
+                row = store.get_statement(self._server.db(), proposal.statement_id)
                 if row is None:
                     raise ValueError("Supporting statement not found.")
                 source = row["text"]
             if source is None:
                 raise ValueError("Alias suggestions require their actual source text.")
-            clean = prepare(self._server._db(), proposal, source).model_dump(
-                mode="json"
-            )
-        conn = self._server._drafts_db()
+            clean = prepare(self._server.db(), proposal, source).model_dump(mode="json")
+        conn = self._server.drafts_db()
         with store.transaction(conn):
             return drafts_store.add_op(
                 conn,
@@ -163,7 +161,7 @@ class InProcessDraftEmitter:
 
     def submit_aliases(self, draft_id: str) -> None:
         """Submit a draft of alias suggestions for configured review."""
-        conn = self._server._drafts_db()
+        conn = self._server.drafts_db()
         with store.transaction(conn):
             drafts_store.set_submitted(conn, draft_id)
         from .. import draft_review_runs

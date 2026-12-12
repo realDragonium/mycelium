@@ -16,6 +16,7 @@ from types import SimpleNamespace
 import pytest
 
 from mycelium import (
+    admission,
     auth,
     doc_runs,
     docs_store,
@@ -24,7 +25,6 @@ from mycelium import (
     prompt_store,
     server,
 )
-from mycelium.server import admission
 from product_settings_helpers import set_product
 from settings_helpers import assume_configured_models
 

@@ -11,7 +11,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Request
 from pydantic import JsonValue
 
-from .. import alias_suggestions, names_workspace, server
+from .. import alias_suggestions, names_workspace, runtime, server
 from ..request_timing import TimedRoute
 from ..server import names_workspace as workspace
 from .access import _enforce_curator, _enforce_role, _require_principal
@@ -38,7 +38,7 @@ def names_preview_http(
 ) -> names_workspace.Preview:
     _enforce_curator(request, "editing names and aliases")
     workspace.require_name_edit(body.action)
-    return names_workspace.preview(server._db(), body.action)
+    return names_workspace.preview(runtime.db(), body.action)
 
 
 @router.post("/api/names-workspace/apply")
@@ -55,7 +55,7 @@ def names_dismiss_duplicate_http(
     body: names_workspace.DismissDuplicate, request: Request
 ) -> None:
     _enforce_curator(request, "dismissing possible duplicates")
-    names_workspace.dismiss_duplicate(server._db(), body)
+    names_workspace.dismiss_duplicate(runtime.db(), body)
 
 
 @router.get("/api/names-workspace/duplicates/dismissed")
@@ -63,7 +63,7 @@ def names_dismissed_duplicates_http(
     request: Request,
 ) -> names_workspace.DismissedDuplicates:
     _require_principal(request)
-    return names_workspace.dismissed_duplicates(server._db())
+    return names_workspace.dismissed_duplicates(runtime.db())
 
 
 @router.post("/api/names-workspace/duplicates/restore", status_code=204)
@@ -71,13 +71,13 @@ def names_restore_duplicate_http(
     body: names_workspace.DismissDuplicate, request: Request
 ) -> None:
     _enforce_curator(request, "restoring dismissed duplicates")
-    names_workspace.restore_duplicate(server._db(), body)
+    names_workspace.restore_duplicate(runtime.db(), body)
 
 
 @router.get("/api/names-workspace/{entity_id}")
 def names_detail_http(entity_id: str, request: Request) -> names_workspace.Detail:
     _require_principal(request)
-    return names_workspace.detail(server._db(), entity_id)
+    return names_workspace.detail(runtime.db(), entity_id)
 
 
 @router.get("/api/alias-suggestions")

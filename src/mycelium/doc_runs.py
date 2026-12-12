@@ -32,6 +32,7 @@ from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any, Literal
 
 from . import (
+    admission,
     ai,
     ai_prompts,
     docs_store,
@@ -660,6 +661,11 @@ def _execute_run(
         if conn is None:
             own_conn = docs_store.connect(db_path)
             conn = own_conn
+
+        def progress(update: RunSummary) -> None:
+            assert conn is not None
+            docs_store.record_progress(conn, run_id, update)
+
         # A generation run is a model loop like `ask` and `ingest`, so it draws
         # on the same budget rather than a private one — otherwise the two caps
         # add up and the box holds more model contexts than either intended.
@@ -667,13 +673,7 @@ def _execute_run(
         # and the saved documentation run limit already bounds how many can be
         # queued behind it. The row stays 'running' while waiting, which is honest:
         # the run has been accepted and nothing else needs to happen to it.
-        from . import server
-
-        def progress(update: RunSummary) -> None:
-            assert conn is not None
-            docs_store.record_progress(conn, run_id, update)
-
-        with server.model_loop_slot():
+        with admission.model_loop_slot():
             if runner is _default_runner:
                 result = runner(
                     prompt,

@@ -26,8 +26,8 @@ from .. import (
     setup_checklist,
 )
 from .. import draft_review_settings as review_settings
+from ..runtime import caller, db
 from .registry import tool
-from .runtime import _caller, _db
 
 SettingsKind = Literal[
     "product",
@@ -75,7 +75,7 @@ class InstructionPreview(BaseModel):
 
 
 def _require_admin(what: str) -> auth.Principal:
-    principal = _caller()
+    principal = caller()
     if not principal.is_admin:
         raise auth.RoleRequired(f"{what} needs the admin role")
     return principal
@@ -116,7 +116,7 @@ def _read(
     text_type: str | None,
     text_name: str | None,
 ) -> BaseModel:
-    principal = _caller()
+    principal = caller()
     if kind == "product":
         return product_settings.view(principal)
     if kind == "models":
@@ -125,7 +125,7 @@ def _read(
         return review_settings.view(principal)
     if kind == "setup":
         _require_admin("the setup checklist")
-        return setup_checklist.view(_db())
+        return setup_checklist.view(db())
     if kind == "ai_usage":
         _require_admin("AI usage")
         if not 1 <= days <= 366:
@@ -188,7 +188,7 @@ def edit_prompt_text(request: TextChange) -> dict[str, JsonValue]:
     only; a profile's audience or destinations slot needs an admin. Lands
     live. Returns the saved version."""
     request = _text_change.validate_python(request)
-    principal = _caller()
+    principal = caller()
     body = request.model_dump(exclude={"action"})
     saved = (
         save_text(documentation_profiles.SaveText(**body), principal)

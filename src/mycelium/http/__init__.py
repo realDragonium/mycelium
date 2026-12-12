@@ -115,7 +115,7 @@ def create_app(*, on_startup_failure: Callable[[], None] | None = None) -> FastA
     # protocol revisions — a 2025-era client's `initialize` handshake and a
     # 2026-07-28 client's self-describing requests — with nothing to configure.
     mcp_subapp = server.mcp.streamable_http_app(
-        transport_security=registry._build_transport_security(),
+        transport_security=registry.build_transport_security(),
         max_request_body_size=_max_body_bytes(),
     )
     # `streamable_http_app` replaces the server's session manager with a new

@@ -14,9 +14,8 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 from pydantic import Field as PydField
 
-from .. import auth, quarantine, store
+from .. import auth, quarantine, runtime, store
 from ..request_timing import TimedRoute
-from ..server import runtime
 from .access import _require_principal
 
 router = APIRouter(route_class=TimedRoute)
@@ -61,7 +60,7 @@ async def get_server_info(request: Request) -> dict[str, Any]:
     a replacement task would restore the same incomplete set.
     """
     base = str(request.base_url).rstrip("/")
-    ctx = runtime._ctx
+    ctx = runtime.ctx
     return {
         "base_url": base,
         "mcp_url": f"{base}/mcp",
@@ -94,7 +93,7 @@ def list_my_tokens(request: Request) -> dict[str, Any]:
     list (UI greys them out) so a user can see what was revoked and
     when — useful when the same label was reused later."""
     p = _require_principal(request)
-    conn = runtime._auth_db()
+    conn = runtime.auth_db()
     rows = auth.list_tokens(conn, auth.owner_id_for(p))
     return {"tokens": [_serialize_token_row(r) for r in rows]}
 
@@ -114,7 +113,7 @@ def create_my_token(body: CreateTokenBody, request: Request) -> dict[str, Any]:
     it immediately; it cannot be retrieved later.
     """
     p = _require_principal(request)
-    conn = runtime._auth_db()
+    conn = runtime.auth_db()
     with store.transaction(conn):
         raw, row = auth.mint_own_token(
             conn, principal=p, name=body.name, scope=body.scope
@@ -125,7 +124,7 @@ def create_my_token(body: CreateTokenBody, request: Request) -> dict[str, Any]:
 @router.delete("/api/me/tokens/{token_id}")
 def revoke_my_token(token_id: str, request: Request) -> dict[str, Any]:
     p = _require_principal(request)
-    conn = runtime._auth_db()
+    conn = runtime.auth_db()
     try:
         with store.transaction(conn):
             auth.revoke_own_token(

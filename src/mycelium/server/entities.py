@@ -13,6 +13,7 @@ import logging
 from typing import Any, TypedDict
 
 from .. import docs_store, embed, media, store
+from ..runtime import baker, db, drafts_db, name_idx
 from .indexes import _persisted_index_write
 from .names import (
     _create_name_with_plural,
@@ -20,7 +21,6 @@ from .names import (
     _embed_name_ahead,
 )
 from .registry import draft_listing_tool, draftable_tool, tool
-from .runtime import _baker, _db, _drafts_db, _name_idx
 from .specs import EntityEdgeSpec, ResultLimit, _check_limit
 
 search_logger = logging.getLogger("mycelium.server.search")
@@ -35,16 +35,16 @@ def upsert_entity(name: str, description: str) -> dict[str, str]:
     that entity's description and returns its id. Otherwise creates a
     new entity AND a name pointing at it.
     """
-    existing = store.get_name_by_text(_db(), name)
+    existing = store.get_name_by_text(db(), name)
     if existing is None:
         _embed_name_ahead(name)
     with _persisted_index_write(names=existing is None):
         if existing is not None:
-            store.update_entity_description(_db(), existing["entity_id"], description)
+            store.update_entity_description(db(), existing["entity_id"], description)
             return {"entity_id": existing["entity_id"]}
-        entity_id = store.create_entity(_db(), description)
+        entity_id = store.create_entity(db(), description)
         _create_name_with_plural(name, entity_id)
-    _baker().schedule_rebake()
+    baker().schedule_rebake()
     return {"entity_id": entity_id}
 
 
@@ -80,35 +80,35 @@ def merge_entities(from_entity_id: str, into_entity_id: str) -> EntityMerge:
             "names_moved": 0,
             "documents_unanchored": 0,
         }
-    if store.get_entity_by_id(_db(), from_entity_id) is None:
+    if store.get_entity_by_id(db(), from_entity_id) is None:
         raise ValueError(f"entity {from_entity_id!r} does not exist")
-    if store.get_entity_by_id(_db(), into_entity_id) is None:
+    if store.get_entity_by_id(db(), into_entity_id) is None:
         raise ValueError(f"entity {into_entity_id!r} does not exist")
     # Names move from source to target, so the entity-grouping of every
     # statement mentioning them changes — recompute those statements.
-    with store.transaction(_db()):
+    with store.transaction(db()):
         moved_name_ids = [
-            r["id"] for r in store.get_names_by_entity(_db(), from_entity_id)
+            r["id"] for r in store.get_names_by_entity(db(), from_entity_id)
         ]
-        moved = store.reassign_names(_db(), from_entity_id, into_entity_id)
+        moved = store.reassign_names(db(), from_entity_id, into_entity_id)
         # Rewrite any entity_links referencing the source — outgoing rows
         # become outgoing on the target, incoming rows become incoming on
         # the target, and self-loops the merge would create are dropped.
         # Required before deleting the source: FK enforcement otherwise
         # blocks the delete.
-        store.rewrite_entity_link_endpoints(_db(), from_entity_id, into_entity_id)
-        store.reassign_statement_systems(_db(), from_entity_id, into_entity_id)
-        store.delete_entity(_db(), from_entity_id)
+        store.rewrite_entity_link_endpoints(db(), from_entity_id, into_entity_id)
+        store.reassign_statement_systems(db(), from_entity_id, into_entity_id)
+        store.delete_entity(db(), from_entity_id)
         affected: list[str] = []
         for nid in moved_name_ids:
-            affected.extend(store.statements_mentioning_name(_db(), nid))
-        store.enqueue_recompute_statements(_db(), affected)
+            affected.extend(store.statements_mentioning_name(db(), nid))
+        store.enqueue_recompute_statements(db(), affected)
         # Anchors live in the drafts DB, so this commits first: a failed
         # substrate commit then leaves anchors on the surviving target, never
         # on a deleted source.
-        with store.transaction(_drafts_db()):
+        with store.transaction(drafts_db()):
             unanchored = docs_store.move_anchors(
-                _drafts_db(), from_entity_id, into_entity_id
+                drafts_db(), from_entity_id, into_entity_id
             )
         media.target_merged("entity", from_entity_id, into_entity_id)
     return {
@@ -142,13 +142,13 @@ def delete_entity(id: str) -> EntityDeletion:
     Returns counts of cascaded rows so the caller can sanity-check the
     blast radius. Permanent. Raises ValueError on unknown id.
     """
-    if store.get_entity_by_id(_db(), id) is None:
+    if store.get_entity_by_id(db(), id) is None:
         raise ValueError(f"entity {id!r} does not exist")
 
     # Checked under the lock the delete takes, so no write sets this
     # entity as a system in between.
     with store.write_lock():
-        uses = store.count_system_uses(_db(), id)
+        uses = store.count_system_uses(db(), id)
         if uses:
             raise ValueError(
                 f"entity {id!r} is the system of {uses} "
@@ -160,31 +160,31 @@ def delete_entity(id: str) -> EntityDeletion:
 
 def _delete_entity(id: str) -> EntityDeletion:
     with _persisted_index_write(names=True):
-        name_rows = store.get_names_by_entity(_db(), id)
+        name_rows = store.get_names_by_entity(db(), id)
         name_ids = [r["id"] for r in name_rows]
         affected: list[str] = []
         mentions_removed = 0
         for nid in name_ids:
             # Statements that mentioned this entity may now match a name they
             # were shadowing (e.g. "data" surfacing once "data science" is gone).
-            affected.extend(store.statements_mentioning_name(_db(), nid))
-            mentions_removed += store.delete_name_mentions(_db(), nid)
+            affected.extend(store.statements_mentioning_name(db(), nid))
+            mentions_removed += store.delete_name_mentions(db(), nid)
             _drop_name_from_index(nid)
         # Break generated-plural self-references within this entity before the
         # bulk delete (generated_from_name_id REFERENCES names(id)).
-        store.delete_names_clearing_generated_refs(_db(), name_ids)
+        store.delete_names_clearing_generated_refs(db(), name_ids)
         outgoing_entity_links_removed, incoming_entity_links_removed = (
-            store.delete_entity_links_touching(_db(), id)
+            store.delete_entity_links_touching(db(), id)
         )
-        store.delete_entity(_db(), id)
-        store.enqueue_recompute_statements(_db(), affected)
+        store.delete_entity(db(), id)
+        store.enqueue_recompute_statements(db(), affected)
         # Committed before the substrate, as in merge_entities: a failed
         # substrate commit leaves a live entity without anchors, never a
         # deleted one still holding them.
-        with store.transaction(_drafts_db()):
-            unanchored = docs_store.clear_anchors(_drafts_db(), id)
+        with store.transaction(drafts_db()):
+            unanchored = docs_store.clear_anchors(drafts_db(), id)
         media.target_deleted("entity", id)
-    _baker().schedule_rebake()
+    baker().schedule_rebake()
     return {
         "deleted": True,
         "names_removed": len(name_ids),
@@ -214,11 +214,11 @@ def get_entity(id: str) -> dict[str, Any]:
     key besides `id`: there is no entity to describe, and returning empty
     `names`/`links` would read as "exists but is bare".
     """
-    row = store.get_entity_by_id(_db(), id)
+    row = store.get_entity_by_id(db(), id)
     if row is None:
         return {"id": id, "missing": [id]}
-    outgoing = store.get_entity_links_outgoing(_db(), id)
-    incoming = store.get_entity_links_incoming(_db(), id)
+    outgoing = store.get_entity_links_outgoing(db(), id)
+    incoming = store.get_entity_links_incoming(db(), id)
     return {
         "id": row["id"],
         "missing": [],
@@ -230,7 +230,7 @@ def get_entity(id: str) -> dict[str, Any]:
         "updated_by": row["updated_by"],
         "names": [
             {"id": n["id"], "text": n["text"]}
-            for n in store.get_names_by_entity(_db(), id)
+            for n in store.get_names_by_entity(db(), id)
         ],
         "links": [{"to_entity_id": to_id, "link_type": lt} for (to_id, lt) in outgoing],
         "incoming_links": [
@@ -260,9 +260,9 @@ def list_entities(
     lookup, use `search_entities`. `limit` is at most 100.
     """
     _check_limit(limit)
-    rows = store.list_entities(_db(), prefix=prefix or None, limit=limit, offset=offset)
+    rows = store.list_entities(db(), prefix=prefix or None, limit=limit, offset=offset)
     return {
-        "total": store.count_entities(_db(), prefix=prefix or None),
+        "total": store.count_entities(db(), prefix=prefix or None),
         "entities": [
             {
                 "id": r["id"],
@@ -310,7 +310,7 @@ def search_entities(
             "entity embedding search failed; using keyword retrieval: %s", exc
         )
         keyword_fallback = True
-        for row in store.find_names_containing(_db(), query, max(k * 3, 20)):
+        for row in store.find_names_containing(db(), query, max(k * 3, 20)):
             score = 1.0 if row["text"].casefold() == query.casefold() else 0.5
             if score < min_score:
                 continue
@@ -320,14 +320,14 @@ def search_entities(
     else:
         # Over-fetch: several aliases of one entity can occupy top slots,
         # and dedup-to-entity may otherwise leave fewer than k results.
-        for vid, distance in _name_idx().search(vec, k=max(k * 3, 20)):
+        for vid, distance in name_idx().search(vec, k=max(k * 3, 20)):
             score = 1.0 - distance
             if score < min_score:
                 continue
-            nid = store.get_name_id_by_vector_id(_db(), vid)
+            nid = store.get_name_id_by_vector_id(db(), vid)
             if nid is None:
                 continue
-            name_row = store.get_name_by_id(_db(), nid)
+            name_row = store.get_name_by_id(db(), nid)
             if name_row is None:
                 continue
             eid = name_row["entity_id"]
@@ -338,10 +338,10 @@ def search_entities(
     )[:k]
     entities: list[dict[str, Any]] = []
     for eid, (score, matched_name) in ranked:
-        entity = store.get_entity_by_id(_db(), eid)
+        entity = store.get_entity_by_id(db(), eid)
         if entity is None:
             continue
-        names = store.get_names_by_entity(_db(), eid)
+        names = store.get_names_by_entity(db(), eid)
         item: dict[str, Any] = {
             "id": eid,
             "name": names[0]["text"] if names else eid,
@@ -389,16 +389,16 @@ def add_entity_links(links: list[EntityEdgeSpec]) -> dict[str, int]:
         needed.add(link["from_entity_id"])
         needed.add(link["to_entity_id"])
     for eid in needed:
-        if store.get_entity_by_id(_db(), eid) is None:
+        if store.get_entity_by_id(db(), eid) is None:
             raise ValueError(f"entity {eid!r} does not exist")
     edges = [
         (link["from_entity_id"], link["to_entity_id"], link["link_type"])
         for link in links
     ]
-    with store.transaction(_db()):
-        inserted = store.insert_entity_links(_db(), edges)
+    with store.transaction(db()):
+        inserted = store.insert_entity_links(db(), edges)
     if inserted:
-        _baker().schedule_rebake()
+        baker().schedule_rebake()
     return {"inserted": inserted}
 
 
@@ -419,8 +419,8 @@ def remove_entity_links(links: list[EntityEdgeSpec]) -> dict[str, int]:
         (link["from_entity_id"], link["to_entity_id"], link["link_type"])
         for link in links
     ]
-    with store.transaction(_db()):
-        removed = store.delete_entity_links(_db(), edges)
+    with store.transaction(db()):
+        removed = store.delete_entity_links(db(), edges)
     if removed:
-        _baker().schedule_rebake()
+        baker().schedule_rebake()
     return {"removed": removed}

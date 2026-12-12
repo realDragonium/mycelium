@@ -60,7 +60,7 @@ from typing import TYPE_CHECKING, Any
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse
 
-from . import auth
+from . import auth, runtime
 from .request_timing import TimedRoute
 
 if TYPE_CHECKING:
@@ -209,10 +209,9 @@ async def callback(request: Request) -> RedirectResponse:
         raise HTTPException(status_code=400, detail="OIDC response missing subject")
 
     from . import store
-    from .server import runtime
 
     try:
-        conn = runtime._auth_db()
+        conn = runtime.auth_db()
     except RuntimeError:
         raise HTTPException(status_code=500, detail="auth store not initialized")
     try:

@@ -9,7 +9,8 @@ that surface is a deliberate, documented subset (`docs/MCP_TOOLS.md`).
 
 from __future__ import annotations
 
-from .admission import limiter_for, model_loop_slot
+from ..admission import limiter_for
+from ..runtime import db, drafts_db
 from .agent_tasks import (
     claim_agent_task,
     get_agent_task,
@@ -120,7 +121,6 @@ from .prompt_texts import (
     retire_prompt_text,
 )
 from .registry import _ORIG_SIGNATURES, MCP_TOOLS, TOOLS, mcp, publish, tool
-from .runtime import _db, _drafts_db
 from .search import (
     SNIPPET_CHARS,
     discover_facts,
@@ -286,7 +286,6 @@ __all__ = [
     "TOOLS",
     "limiter_for",
     "mcp",
-    "model_loop_slot",
     "tool",
     "init",
     "run",
@@ -316,8 +315,8 @@ __all__ = [
     # accepts every parameter when `_ORIG_SIGNATURES` is missing. Exported so
     # they stay here even when nothing in this module uses them.
     "_ORIG_SIGNATURES",
-    "_db",
-    "_drafts_db",
+    "db",
+    "drafts_db",
 ]
 
 

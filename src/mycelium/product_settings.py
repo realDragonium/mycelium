@@ -19,6 +19,7 @@ from pydantic import (
 )
 
 from . import (
+    admission,
     auth,
     github_connections,
     github_credentials,
@@ -619,8 +620,6 @@ def save(request: SaveSettings, principal: auth.Principal) -> Snapshot:
         )
         result = Snapshot(revision=current.revision + 1, settings=request.settings)
     if isinstance(request.settings, ConcurrencySettings):
-        from .server import admission
-
         admission._model_loop_budget().changed()
     return result
 

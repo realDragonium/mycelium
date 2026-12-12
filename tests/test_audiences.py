@@ -11,6 +11,7 @@ from functools import partial
 import pytest
 
 from mycelium import (
+    admission,
     agent_tasks,
     ai,
     ai_usage,
@@ -20,6 +21,7 @@ from mycelium import (
     drafts_store,
     product_settings,
     prompt_store,
+    runtime,
     server,
     store,
 )
@@ -454,7 +456,7 @@ def test_batches_run_concurrently_without_the_shared_model_loop_slot(
     def shared_slot():
         raise AssertionError("audience labelling used the shared model-loop slot")
 
-    monkeypatch.setattr(server, "model_loop_slot", shared_slot)
+    monkeypatch.setattr(admission, "model_loop_slot", shared_slot)
 
     assert audience_labelling.label_batches(db, call=call) == 3
     assert all(
@@ -630,12 +632,11 @@ def test_a_statement_written_during_a_backfill_is_labelled_before_its_backlog(db
 
 
 def test_curators_override_labels_and_the_filter_finds_them(tmp_path, monkeypatch):
-    from mycelium import server
     from test_prompt_texts import _app
 
     client = _app(tmp_path, monkeypatch)
     with client:
-        conn = server._db()
+        conn = runtime.db()
         with store.transaction(conn):
             public = store.create_statement(conn, "state", "invoices can be exported")
             store.create_statement(conn, "state", "the billing queue drains hourly")

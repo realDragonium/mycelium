@@ -15,13 +15,14 @@ from mycelium import (
     drafts_store,
     model_settings,
     prompt_store,
+    runtime,
     server,
     store,
 )
 from mycelium import (
     draft_review_settings as settings,
 )
-from mycelium.server import draft_application, runtime
+from mycelium.server import draft_application
 from settings_helpers import assume_configured_models, offer_models
 from test_backup import _seed_substrate
 from test_internal_draft_review import (
@@ -152,7 +153,7 @@ def test_save_persists_and_environment_cannot_override(configured_app, monkeypat
 @pytest.mark.parametrize("role", ["reader", "drafter", "writer", "admin"])
 def test_only_real_admin_can_configure(configured_app, role):
     client, _ = configured_app
-    conn = runtime._auth_db()
+    conn = runtime.auth_db()
     with store.transaction(conn):
         user = auth.create_user(conn, name=role, role=role, type="service")
         raw, _ = auth.issue_token(conn, user_id=user, name="Fixture", scope=role)
@@ -168,12 +169,12 @@ def test_only_real_admin_can_configure(configured_app, role):
 
 def test_scoped_admin_token_cannot_configure(configured_app):
     client, _ = configured_app
-    with store.transaction(runtime._auth_db()):
+    with store.transaction(runtime.auth_db()):
         user = auth.create_user(
-            runtime._auth_db(), name="Admin", role="admin", type="service"
+            runtime.auth_db(), name="Admin", role="admin", type="service"
         )
         raw, _ = auth.issue_token(
-            runtime._auth_db(), user_id=user, name="Scoped", scope="writer"
+            runtime.auth_db(), user_id=user, name="Scoped", scope="writer"
         )
     response = client.patch(
         "/api/draft-review/settings",
@@ -260,9 +261,9 @@ def test_any_settings_generation_change_prevents_old_automatic_action(
         elif change == "provider":
             changes = {"provider": "claude", "model": "claude-new"}
         elif change == "reviewer":
-            with store.transaction(runtime._auth_db()):
+            with store.transaction(runtime.auth_db()):
                 other = auth.create_user(
-                    runtime._auth_db(), name="Other", role="writer", type="service"
+                    runtime.auth_db(), name="Other", role="writer", type="service"
                 )
             changes = {"reviewer_id": other}
         settings.save(
@@ -279,7 +280,7 @@ def test_any_settings_generation_change_prevents_old_automatic_action(
     assert result["status"] == "completed", result
     assert result["application"] == "unapplied"
     assert result["settings_revision"] == 4
-    assert drafts_store.list_reviews(server._drafts_db(), draft_id) == []
+    assert drafts_store.list_reviews(runtime.drafts_db(), draft_id) == []
     assert server.get_draft(draft_id)["status"] == "submitted"
 
 
@@ -674,12 +675,10 @@ def test_review_controls_and_model_save_are_atomic_with_cas(configured_app):
 @pytest.mark.parametrize("role", ["reader", "drafter", "writer", "admin"])
 def test_model_settings_writes_require_admin(configured_app, role):
     client, _ = configured_app
-    with store.transaction(runtime._auth_db()):
-        user = auth.create_user(
-            runtime._auth_db(), name=role, role=role, type="service"
-        )
+    with store.transaction(runtime.auth_db()):
+        user = auth.create_user(runtime.auth_db(), name=role, role=role, type="service")
         raw, _ = auth.issue_token(
-            runtime._auth_db(), user_id=user, name="Fixture", scope=role
+            runtime.auth_db(), user_id=user, name="Fixture", scope=role
         )
     response = client.patch(
         "/api/model-settings/ask",
@@ -739,7 +738,7 @@ def test_empty_legacy_review_model_cannot_create_a_run(configured_app):
         )
     with pytest.raises(ValueError, match="Choose an OpenAI model for draft review"):
         _request(draft_id)
-    assert draft_review_store.latest(server._drafts_db(), draft_id) is None
+    assert draft_review_store.latest(runtime.drafts_db(), draft_id) is None
 
 
 def test_model_setting_change_alone_invalidates_automatic_review(

@@ -22,8 +22,8 @@ from .. import (
     product_settings,
     store,
 )
+from ..runtime import caller, db
 from .registry import tool
-from .runtime import _caller, _db
 
 
 class AudiencesResponse(audiences.AudiencesView):
@@ -31,9 +31,9 @@ class AudiencesResponse(audiences.AudiencesView):
 
 
 def audiences_view(principal: auth.Principal) -> AudiencesResponse:
-    view = audiences.view(principal, _db())
+    view = audiences.view(principal, db())
     return AudiencesResponse(
-        **view.model_dump(), labelling=audience_labelling.status(_db())
+        **view.model_dump(), labelling=audience_labelling.status(db())
     )
 
 
@@ -89,7 +89,7 @@ def _label(row: sqlite3.Row | None) -> Label | None:
 def statement_audiences(
     statement_id: str, principal: auth.Principal
 ) -> StatementAudiences:
-    conn = _db()
+    conn = db()
     if store.get_statement(conn, statement_id) is None:
         raise ValueError(f"Statement {statement_id} does not exist.")
     row = store.audience_labels.get_label(conn, statement_id)
@@ -144,7 +144,7 @@ def labelled_statements(
         chosen = next((item for item in audiences.live() if item.id == audience), None)
         if chosen is None:
             raise ValueError("Choose a live audience to filter by visibility.")
-    conn = _db()
+    conn = db()
     rows, total = store.audience_labels.list_labelled_statements(
         conn,
         sees=chosen.sees if chosen else None,
@@ -181,7 +181,7 @@ class PendingGrants(BaseModel):
 
 def pending_grants(audience_id: str, principal: auth.Principal) -> PendingGrants:
     audience = grant_confirmation.live_audience(audience_id)
-    groups = grant_confirmation.groups(_db(), audience.id)
+    groups = grant_confirmation.groups(db(), audience.id)
     limits = product_settings.get(product_settings.AudienceLabellingSettings)
     return PendingGrants(
         audience_id=audience.id,
@@ -201,7 +201,7 @@ def pending_sample(audience_id: str) -> PendingSample:
     audience = grant_confirmation.live_audience(audience_id)
     limits = product_settings.get(product_settings.AudienceLabellingSettings)
     return PendingSample(
-        groups=grant_confirmation.sample(_db(), audience.id, limits.sample_size)
+        groups=grant_confirmation.sample(db(), audience.id, limits.sample_size)
     )
 
 
@@ -212,7 +212,7 @@ class SpotChecks(BaseModel):
 
 def spot_checks(principal: auth.Principal) -> SpotChecks:
     return SpotChecks(
-        statements=grant_confirmation.spot_checks(_db()),
+        statements=grant_confirmation.spot_checks(db()),
         can_curate=auth.principal_has_real_role(principal, "writer"),
     )
 
@@ -265,7 +265,7 @@ def _read(
     offset: int,
     limit: int,
 ) -> BaseModel:
-    principal = _caller()
+    principal = caller()
     if view == "audiences":
         return audiences_view(principal)
     if view == "statement":
@@ -339,7 +339,7 @@ def manage_audiences(request: AudienceChange) -> dict[str, JsonValue]:
 
 
 def _manage(request: AudienceChange) -> AudienceSaved:
-    principal = _caller()
+    principal = caller()
     if isinstance(request, Backfill):
         return AudienceSaved(
             backfill=audience_labelling.backfill(relabel_ai=request.relabel_ai)
@@ -461,7 +461,7 @@ def curate_audiences(request: AudienceCuration) -> dict[str, JsonValue]:
 
 
 def _curate(request: AudienceCuration) -> BaseModel:
-    principal = _caller()
+    principal = caller()
     if isinstance(request, DecidePending):
         return decide_pending(
             request.audience_id, request.statement_ids, request.decision, principal.id

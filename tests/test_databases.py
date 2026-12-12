@@ -18,9 +18,8 @@ import httpx
 import pytest
 
 import instance_scenario
-from mycelium import databases, embed, migrations, phrasing, server, store
+from mycelium import databases, embed, migrations, phrasing, runtime, server, store
 from mycelium.http import create_app
-from mycelium.server import runtime
 
 _FIXTURES = sorted((Path(__file__).parent / "migration_fixtures").iterdir())
 _PEERS = [name for name in databases.FILES if name != databases.SUBSTRATE]
@@ -35,7 +34,7 @@ def populated(tmp_path, monkeypatch):
     instance_scenario.populate(source)
     store.set_actor(None)
     yield source
-    runtime._ctx = None
+    runtime.ctx = None
 
 
 def _restore(source: Path, target: Path, names: list[str]) -> None:
@@ -78,11 +77,11 @@ def test_a_complete_restore_starts_clean(populated, tmp_path, caplog):
     restored = tmp_path / "restored"
     _restore(populated, restored, list(databases.FILES))
 
-    runtime._ctx = None
+    runtime.ctx = None
     with caplog.at_level(logging.ERROR, logger="mycelium.databases"):
         server.init(restored)
 
-    assert runtime._context().partial_restore == ()
+    assert runtime.context().partial_restore == ()
     assert _probe() == []
     assert not caplog.records
 
@@ -95,11 +94,11 @@ def test_a_restore_missing_the_prompts_database_starts_and_shouts(
         populated, restored, [n for n in databases.FILES if n != "mycelium-prompts.db"]
     )
 
-    runtime._ctx = None
+    runtime.ctx = None
     with caplog.at_level(logging.ERROR, logger="mycelium.databases"):
         server.init(restored)
 
-    assert runtime._context().partial_restore == ("mycelium-prompts.db",)
+    assert runtime.context().partial_restore == ("mycelium-prompts.db",)
     assert _probe() == ["mycelium-prompts.db"]
     [record] = caplog.records
     assert record.levelno == logging.ERROR
@@ -119,7 +118,7 @@ def test_a_restore_missing_the_substrate_is_refused_untouched(
         with closing(sqlite3.connect(target / databases.SUBSTRATE)) as conn:
             conn.execute(f"PRAGMA user_version = {migrations.CURRENT_VERSION}")
     before = {path.name: path.read_bytes() for path in target.iterdir()}
-    runtime._ctx = None
+    runtime.ctx = None
 
     with pytest.raises(databases.SubstrateMissing, match="restored without"):
         server.init(target)

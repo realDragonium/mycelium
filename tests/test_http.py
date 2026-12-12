@@ -3,8 +3,7 @@ import zlib
 import numpy as np
 from fastapi.testclient import TestClient
 
-from mycelium import docs_store, embed, mention_worker, server, store
-from mycelium.server import runtime
+from mycelium import docs_store, embed, mention_worker, runtime, server, store
 from mycelium.server.history import _history_target_id
 
 
@@ -28,7 +27,7 @@ def _client(tmp_path, monkeypatch, embedder):
     monkeypatch.setattr(embed, "embed", embedder)
     monkeypatch.setenv("MYCELIUM_DATA_DIR", str(tmp_path))
     store.reset_substrate()
-    runtime._ctx = None
+    runtime.ctx = None
     from mycelium.http import create_app
 
     return TestClient(create_app())
@@ -2493,7 +2492,7 @@ def test_delete_entity_cascades_names_mentions_and_links(tmp_path, monkeypatch):
         ).json()["statement_id"]
 
         anchored = docs_store.upsert_document(
-            server._drafts_db(),
+            runtime.drafts_db(),
             slug="login",
             title="Login",
             body="# Login\n",
@@ -2513,7 +2512,7 @@ def test_delete_entity_cascades_names_mentions_and_links(tmp_path, monkeypatch):
             "incoming_entity_links_removed": 1,
             "documents_unanchored": 1,
         }
-        document = docs_store.get_document(server._drafts_db(), anchored)
+        document = docs_store.get_document(runtime.drafts_db(), anchored)
         assert (document["anchor_entity_id"], document["body"]) == (None, "# Login\n")
 
         # Entity is gone.
@@ -3029,7 +3028,7 @@ def test_init_prunes_stranded_name_vectors(tmp_path, monkeypatch):
 
     with _client(tmp_path, monkeypatch, deterministic_embed):
         for vid in stranded_vids:
-            assert runtime._name_idx().get_vector(vid) is None
+            assert runtime.name_idx().get_vector(vid) is None
 
 
 def test_shutting_the_app_down_stops_the_background_workers(tmp_path, monkeypatch):

@@ -23,20 +23,20 @@ from pydantic import JsonValue
 
 from .. import auth, embed, link_authoring, media, store, timestamps
 from ..drafts_store import DecisionNote
+from ..runtime import (
+    db,
+    drafts_db,
+    idx,
+    idx_path,
+    name_idx,
+    name_idx_path,
+    prompts_db,
+)
 from .draft_review import _draft_operation_findings, _review_knowledge_preconditions
 from .drafts import _identified_principal
 from .indexes import _persisted_index_write, _restore_index_snapshots
 from .names import _embed_name_ahead
 from .registry import _ORIG_SIGNATURES, TOOLS, tool
-from .runtime import (
-    _db,
-    _drafts_db,
-    _idx,
-    _idx_path,
-    _name_idx,
-    _name_idx_path,
-    _prompts_db,
-)
 
 logger = logging.getLogger(__name__)
 _MANUAL_REVIEW_PREFIX = "rev_manual_"
@@ -278,7 +278,7 @@ def embed_draft_ahead(draft_id: str) -> None:
     from .. import drafts_store
 
     try:
-        for kind, text in _draft_texts(drafts_store.list_ops(_drafts_db(), draft_id)):
+        for kind, text in _draft_texts(drafts_store.list_ops(drafts_db(), draft_id)):
             if kind == "name":
                 _embed_name_ahead(text)
             else:
@@ -316,7 +316,7 @@ def apply_draft(
     """
     from .. import drafts_store
 
-    row = drafts_store.get_draft(_drafts_db(), draft_id)
+    row = drafts_store.get_draft(drafts_db(), draft_id)
     if row is None:
         raise ValueError(f"draft '{draft_id}' not found")
     status = drafts_store.status_for(row)
@@ -325,13 +325,13 @@ def apply_draft(
             f"draft '{draft_id}' is {status}; only open or submitted "
             f"drafts can be approved"
         )
-    active = drafts_store.active_application(_drafts_db(), draft_id)
+    active = drafts_store.active_application(drafts_db(), draft_id)
     if active is not None and active["id"] != application_id:
         raise drafts_store.ActiveApplicationError(
             f"draft '{draft_id}' has an active reviewed application"
         )
 
-    ops = drafts_store.list_ops(_drafts_db(), draft_id)
+    ops = drafts_store.list_ops(drafts_db(), draft_id)
     from .. import alias_suggestions
 
     if alias_suggestions.pending(ops):
@@ -344,19 +344,19 @@ def apply_draft(
     results: list[dict[str, Any]] = []
 
     snapshot_id = uuid.uuid4().hex
-    index_snapshot_path = _idx_path().with_name(
-        _idx_path().name + ".pre-apply-" + snapshot_id
+    index_snapshot_path = idx_path().with_name(
+        idx_path().name + ".pre-apply-" + snapshot_id
     )
-    name_index_snapshot_path = _name_idx_path().with_name(
-        _name_idx_path().name + ".pre-apply-" + snapshot_id
+    name_index_snapshot_path = name_idx_path().with_name(
+        name_idx_path().name + ".pre-apply-" + snapshot_id
     )
     snapshots = (
-        (_idx(), index_snapshot_path, _idx_path()),
-        (_name_idx(), name_index_snapshot_path, _name_idx_path()),
+        (idx(), index_snapshot_path, idx_path()),
+        (name_idx(), name_index_snapshot_path, name_idx_path()),
     )
 
     # All-or-nothing replay: one transaction owns every op's substrate
-    # writes. Each replayed tool opens its own `transaction(_db())`, which
+    # writes. Each replayed tool opens its own `transaction(db())`, which
     # joins this outer one (reentrant), so a single op raising rolls the
     # whole draft back. Per-attempt paths preserve recovery artifacts across
     # retries; the write lock serializes snapshots and both recovery paths
@@ -369,8 +369,8 @@ def apply_draft(
     try:
         with _persisted_index_write(statements=True, names=True):
             try:
-                _idx().save(index_snapshot_path)
-                _name_idx().save(name_index_snapshot_path)
+                idx().save(index_snapshot_path)
+                name_idx().save(name_index_snapshot_path)
             except BaseException:
                 for _, snapshot_path, _ in snapshots:
                     with contextlib.suppress(OSError):
@@ -381,14 +381,14 @@ def apply_draft(
                 results = _replay_draft_ops(ops)
                 approver = auth.current_principal.get()
                 store.resolve_draft_gaps(
-                    _db(), draft_id, approver.id if approver is not None else None
+                    db(), draft_id, approver.id if approver is not None else None
                 )
                 replay_result: DraftReplay = {
                     "applied": sum("result" in item for item in results),
                     "skipped": sum("skipped" in item for item in results),
                     "results": results,
                 }
-                _db().execute(
+                db().execute(
                     "INSERT OR IGNORE INTO reviewed_draft_applications "
                     "(application_id, draft_id, review_id, committed_at, result_json) "
                     "VALUES (?, ?, ?, ?, ?)",
@@ -412,7 +412,7 @@ def apply_draft(
                 # Roll back before restoring so no writer can interleave or
                 # later commit the failed replay's pending rows.
                 with contextlib.suppress(sqlite3.Error):
-                    _db().rollback()
+                    db().rollback()
                 _restore_index_snapshots(snapshots)
         raise
 
@@ -445,14 +445,14 @@ def _attach_media(
 def _reviewed_apply_enabled() -> bool:
     from .. import draft_review_settings
 
-    return draft_review_settings.load_controls(_prompts_db()).application_enabled
+    return draft_review_settings.load_controls(prompts_db()).application_enabled
 
 
 def substrate_application_result(
     application_id: str,
 ) -> DraftReplay | None:
     row = (
-        _db()
+        db()
         .execute(
             "SELECT result_json FROM reviewed_draft_applications WHERE application_id = ?",
             (application_id,),
@@ -478,7 +478,7 @@ def approve_draft(
     from .. import drafts_store
 
     note = note or drafts_store.decision_note(decided_by)
-    conn = _drafts_db()
+    conn = drafts_db()
     embed_draft_ahead(draft_id)
     with store.write_lock():
         with store.transaction(conn):
@@ -538,7 +538,7 @@ def apply_reviewed_draft(draft_id: str, review_id: str) -> ReviewedApplicationRe
     from .. import drafts_store
 
     principal = _identified_principal()
-    conn = _drafts_db()
+    conn = drafts_db()
     embed_draft_ahead(draft_id)
     with store.write_lock():
         if not _reviewed_apply_enabled():
@@ -609,7 +609,7 @@ def _apply_claimed_draft(
     A `note` is logged as the draft's decision when it is finalized."""
     from .. import drafts_store
 
-    conn = _drafts_db()
+    conn = drafts_db()
     result = substrate_application_result(application_id)
     if result is None:
         try:

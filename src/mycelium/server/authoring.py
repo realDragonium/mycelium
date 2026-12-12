@@ -15,6 +15,7 @@ from typing import Any
 from pydantic.experimental.missing_sentinel import MISSING
 
 from .. import media, phrasing, store
+from ..runtime import db, idx
 from . import systems
 from .batch_planning import (
     _assemble_batch_results,
@@ -23,7 +24,6 @@ from .batch_planning import (
 )
 from .indexes import _persisted_index_write, _set_statement_vector, _try_embed
 from .registry import draftable_tool
-from .runtime import _db, _idx
 from .search import _near_duplicates
 from .specs import BatchStatementSpec, IncomingLinkSpec, LinkSpec
 from .write_checks import (
@@ -39,7 +39,7 @@ def _derive_statement_mentions(statement_id: str, text: str) -> None:
     text (auto-links + suspect review rows). Called on the hot path
     whenever a statement's text is created or changed, so its mentions are
     always consistent with its text the moment the write returns."""
-    store.derive_mentions(_db(), statement_id, text, store.build_name_index(_db()))
+    store.derive_mentions(db(), statement_id, text, store.build_name_index(db()))
 
 
 def _validate_statement_refs(
@@ -54,7 +54,7 @@ def _validate_statement_refs(
     statement_rows: dict[str, sqlite3.Row] = {}
 
     def _check_existing(ref: str, position: str) -> str:
-        row = store.get_statement(_db(), ref)
+        row = store.get_statement(db(), ref)
         if row is None:
             raise ValueError(f"{position}: statement {ref!r} does not exist")
         statement_rows[ref] = row
@@ -194,14 +194,14 @@ def upsert_statement(
 
     with _persisted_index_write(statements=True):
         if id is not None:
-            store.update_statement(_db(), id, kind, text, system_id)
+            store.update_statement(db(), id, kind, text, system_id)
             _set_statement_vector(id, vec)
-            store.replace_links(_db(), id, link_pairs)
+            store.replace_links(db(), id, link_pairs)
             statement_id = id
         else:
-            statement_id = store.create_statement(_db(), kind, text, system_id)
+            statement_id = store.create_statement(db(), kind, text, system_id)
             _set_statement_vector(statement_id, vec)
-            store.replace_links(_db(), statement_id, link_pairs)
+            store.replace_links(db(), statement_id, link_pairs)
 
         # Mentions are derived from the text, not asserted by the caller.
         _derive_statement_mentions(statement_id, text)
@@ -211,7 +211,7 @@ def upsert_statement(
                 (il["from_id"], statement_id, il["link_type"], il.get("when"))
                 for il in incoming_links
             ]
-            store.insert_links(_db(), edges)
+            store.insert_links(db(), edges)
 
     response: dict[str, Any] = {
         "statement_id": statement_id,
@@ -301,7 +301,7 @@ def upsert_statements(
     # Phase 2: create surviving statements with their derived mentions, no
     # links yet. The name index is stable across the batch (statements
     # don't create names), so build it once.
-    name_index = store.build_name_index(_db())
+    name_index = store.build_name_index(db())
     statement_ids: dict[int, str] = {}
     with _persisted_index_write(
         statements=any(vec is not None for vec in vecs.values())
@@ -310,10 +310,10 @@ def upsert_statements(
             if i in plan.rejected:
                 continue
             bid = store.create_statement(
-                _db(), spec["kind"], spec["text"], system_ids[i]
+                db(), spec["kind"], spec["text"], system_ids[i]
             )
             _set_statement_vector(bid, vecs[i])
-            store.derive_mentions(_db(), bid, spec["text"], name_index)
+            store.derive_mentions(db(), bid, spec["text"], name_index)
             statement_ids[i] = bid
 
         # Phase 3: insert edges between surviving items. Cascade guarantees no
@@ -328,7 +328,7 @@ def upsert_statements(
             statement_ids,
         )
         if edges:
-            store.insert_links(_db(), edges)
+            store.insert_links(db(), edges)
 
     # Near-duplicate warnings per newly-inserted statement.
     near_dups: dict[str, list[dict[str, Any]]] = {}
@@ -379,7 +379,7 @@ def replace_text(
 
     If embedding is unavailable, the write succeeds with `embedding_pending: true`.
     """
-    row = store.get_statement(_db(), id)
+    row = store.get_statement(db(), id)
     if row is None:
         raise ValueError(f"statement {id!r} does not exist")
 
@@ -389,7 +389,7 @@ def replace_text(
 
     vec = _try_embed(text)
     with _persisted_index_write(statements=True):
-        store.update_statement_text(_db(), id, text)
+        store.update_statement_text(db(), id, text)
         _set_statement_vector(id, vec)
         # Text changed → re-derive mentions.
         _derive_statement_mentions(id, text)
@@ -446,7 +446,7 @@ def patch_statement(
 
     Raises ValueError if `id` does not exist.
     """
-    row = store.get_statement(_db(), id)
+    row = store.get_statement(db(), id)
     if row is None:
         raise ValueError(f"statement {id!r} does not exist")
 
@@ -473,10 +473,10 @@ def patch_statement(
 
     with _persisted_index_write(statements=text is not None):
         if kind is None and text is None:
-            store.set_statement_system(_db(), id, system_id)
+            store.set_statement_system(db(), id, system_id)
         else:
             store.update_statement(
-                _db(),
+                db(),
                 id,
                 effective_kind,
                 text if text is not None else row["text"],
@@ -552,10 +552,10 @@ def merge_statements(from_id: str, into_id: str) -> dict[str, Any]:
             "incoming_links_moved": 0,
         }
 
-    source = store.get_statement(_db(), from_id)
+    source = store.get_statement(db(), from_id)
     if source is None:
         raise ValueError(f"statement {from_id!r} does not exist")
-    target = store.get_statement(_db(), into_id)
+    target = store.get_statement(db(), into_id)
     if target is None:
         raise ValueError(f"statement {into_id!r} does not exist")
     if source["system_entity_id"] != target["system_entity_id"]:
@@ -577,18 +577,18 @@ def merge_statements(from_id: str, into_id: str) -> dict[str, Any]:
     # can be deleted under FK enforcement. Nothing is moved.
     mentions_moved = 0
     with _persisted_index_write(statements=True):
-        store.clear_derived_for_statement(_db(), from_id)
-        outgoing_moved = store.merge_outgoing_links_into(_db(), from_id, into_id)
-        incoming_moved = store.merge_incoming_links_into(_db(), from_id, into_id)
+        store.clear_derived_for_statement(db(), from_id)
+        outgoing_moved = store.merge_outgoing_links_into(db(), from_id, into_id)
+        incoming_moved = store.merge_incoming_links_into(db(), from_id, into_id)
         # Any remaining links that referenced the source as a `when` condition
         # need their reference rewritten to the target before deleting the
         # source, otherwise FK enforcement blocks the delete.
-        store.rewrite_when_references(_db(), from_id, into_id)
+        store.rewrite_when_references(db(), from_id, into_id)
 
-        vector_id = store.get_vector_id(_db(), from_id)
+        vector_id = store.get_vector_id(db(), from_id)
         if vector_id is not None:
-            _idx().delete(vector_id)
-        store.delete_statement(_db(), from_id, merged_into=into_id)
+            idx().delete(vector_id)
+        store.delete_statement(db(), from_id, merged_into=into_id)
         # Media lives in its own database and commits first, as anchors do
         # in `merge_entities`: a failed substrate commit leaves the media on
         # the surviving statement.
@@ -637,7 +637,7 @@ def delete_statement(id: str) -> dict[str, Any]:
     Permanent. Raises ValueError on unknown id.
     """
 
-    if store.get_statement(_db(), id) is None:
+    if store.get_statement(db(), id) is None:
         raise ValueError(f"statement {id!r} does not exist")
 
     # Order matters under FK enforcement: drop everything that points AT this
@@ -648,13 +648,13 @@ def delete_statement(id: str) -> dict[str, Any]:
             outgoing_removed,
             incoming_removed,
             when_removed,
-        ) = store.delete_links_touching_statement(_db(), id)
-        mentions_removed = store.clear_derived_for_statement(_db(), id)
+        ) = store.delete_links_touching_statement(db(), id)
+        mentions_removed = store.clear_derived_for_statement(db(), id)
 
-        vector_id = store.get_vector_id(_db(), id)
+        vector_id = store.get_vector_id(db(), id)
         if vector_id is not None:
-            _idx().delete(vector_id)
-        store.delete_statement(_db(), id)
+            idx().delete(vector_id)
+        store.delete_statement(db(), id)
         media.target_deleted("statement", id)
     return {
         "deleted": True,

@@ -8,9 +8,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from mycelium import audience_scope, embed, phrasing, server, store
+from mycelium import audience_scope, embed, phrasing, runtime, server, store
 from mycelium.audiences import Audience
-from mycelium.server import runtime
 
 EXTERNAL = Audience(
     "external-technical", "External technical", "external", "Integrators.", 1
@@ -27,7 +26,7 @@ def statements(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, str
     monkeypatch.setattr(embed, "embed", _vector)
     monkeypatch.setattr(phrasing, "check", lambda text, kind=None: [])
     store.reset_substrate()
-    runtime._ctx = None
+    runtime.ctx = None
     server.init(tmp_path)
     return {
         text: server.upsert_statement(kind=kind, text=text, links=[])["statement_id"]

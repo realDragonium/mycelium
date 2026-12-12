@@ -200,7 +200,7 @@ def _draft_ops(draft_id: str | None) -> list[dict[str, JsonValue]]:
     if not draft_id:
         return []
     from mycelium import drafts_store
-    from mycelium.server import _drafts_db
+    from mycelium.server import drafts_db
 
     return [
         {
@@ -208,7 +208,7 @@ def _draft_ops(draft_id: str | None) -> list[dict[str, JsonValue]]:
             "kind": row["kind"],
             "payload": json.loads(row["payload_json"]),
         }
-        for row in drafts_store.list_ops(_drafts_db(), draft_id)
+        for row in drafts_store.list_ops(drafts_db(), draft_id)
     ]
 
 

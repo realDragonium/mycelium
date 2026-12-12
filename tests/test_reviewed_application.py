@@ -6,8 +6,8 @@ from contextlib import contextmanager
 import pytest
 from fastapi.testclient import TestClient
 
-from mycelium import auth, auth_store, drafts_store, server, store
-from mycelium.server import authoring, draft_application, runtime
+from mycelium import auth, auth_store, drafts_store, runtime, server, store
+from mycelium.server import authoring, draft_application
 
 
 @contextmanager
@@ -17,7 +17,7 @@ def _app(tmp_path, monkeypatch, *, application_enabled=False):
     store.reset_substrate()
     auth_store.reset()
     drafts_store.reset()
-    runtime._ctx = None
+    runtime.ctx = None
     from mycelium import embed
 
     monkeypatch.setattr(embed, "embed", lambda text: [0.0] * 768)
@@ -172,7 +172,7 @@ def test_inspection_refuses_obsolete_operations_and_correction_is_versioned(
             assert added["operation_ref"].startswith("op_")
             assert added["revision"] == evidence["draft_revision"] + 1
 
-            conn = server._drafts_db()
+            conn = runtime.drafts_db()
             with store.transaction(conn):
                 drafts_store.add_op(
                     conn,
@@ -203,7 +203,7 @@ def test_inspection_tracks_name_owner_and_rejects_nested_batch_fields(
         name_id = store.get_names_by_entity(store.substrate_connection(), entity_id)[0][
             "id"
         ]
-        conn = server._drafts_db()
+        conn = runtime.drafts_db()
         with store.transaction(conn):
             draft_id = drafts_store.create_draft(
                 conn, created_by="drafter-1", session_id=None
@@ -240,7 +240,7 @@ def test_inspection_tracks_name_owner_and_rejects_nested_batch_fields(
 def test_inspection_rejects_dangling_operation_references(tmp_path, monkeypatch):
     with _app(tmp_path, monkeypatch):
         draft_id = _submitted_entity_draft()
-        conn = server._drafts_db()
+        conn = runtime.drafts_db()
         with store.transaction(conn):
             producer_seq = drafts_store.add_op(
                 conn,
@@ -275,7 +275,7 @@ def test_inspection_rejects_dangling_operation_references(tmp_path, monkeypatch)
 
 
 def _inspect_submitted(kind, payload):
-    conn = server._drafts_db()
+    conn = runtime.drafts_db()
     with store.transaction(conn):
         draft_id = drafts_store.create_draft(
             conn, created_by="drafter-1", session_id=None
@@ -350,7 +350,7 @@ def test_apply_rechecks_affected_knowledge_and_real_tool_role(tmp_path, monkeypa
             with pytest.raises(RuntimeError, match="requires the admin role"):
                 server.apply_reviewed_draft(queued["draft_id"], review["review_id"])
             failure = (
-                server._drafts_db()
+                runtime.drafts_db()
                 .execute(
                     "SELECT status, failure FROM draft_applications "
                     "WHERE draft_id = ? ORDER BY rowid DESC LIMIT 1",
@@ -400,7 +400,7 @@ def test_commit_before_finalization_recovers_without_replay(tmp_path, monkeypatc
         assert repeated["application_id"] == recovered["application_id"]
         assert repeated["recovered"] is True
         attempt = (
-            server._drafts_db()
+            runtime.drafts_db()
             .execute(
                 "SELECT failure FROM draft_applications WHERE id = ?",
                 (recovered["application_id"],),
@@ -424,9 +424,9 @@ def test_interrupted_claim_with_stale_knowledge_is_failed(tmp_path, monkeypatch)
         token = _principal("admin")
         try:
             review = _accepted_review(queued["draft_id"])
-            with store.transaction(server._drafts_db()):
+            with store.transaction(runtime.drafts_db()):
                 application_id = drafts_store.claim_application(
-                    server._drafts_db(),
+                    runtime.drafts_db(),
                     draft_id=queued["draft_id"],
                     review_id=review["review_id"],
                     claimed_by="admin-1",
@@ -440,7 +440,7 @@ def test_interrupted_claim_with_stale_knowledge_is_failed(tmp_path, monkeypatch)
         finally:
             auth.current_principal.reset(token)
         attempt = (
-            server._drafts_db()
+            runtime.drafts_db()
             .execute(
                 "SELECT status, failure FROM draft_applications WHERE id = ?",
                 (application_id,),
@@ -453,7 +453,7 @@ def test_interrupted_claim_with_stale_knowledge_is_failed(tmp_path, monkeypatch)
 
 def test_soft_replay_rejection_rolls_back_and_records_failure(tmp_path, monkeypatch):
     with _app(tmp_path, monkeypatch, application_enabled=True):
-        conn = server._drafts_db()
+        conn = runtime.drafts_db()
         draft_id = drafts_store.create_draft(
             conn, created_by="drafter-1", session_id=None
         )
@@ -509,7 +509,7 @@ def test_failure_before_substrate_commit_is_durable(tmp_path, monkeypatch):
         finally:
             auth.current_principal.reset(token)
         attempt = (
-            server._drafts_db()
+            runtime.drafts_db()
             .execute(
                 "SELECT status, failure FROM draft_applications WHERE draft_id = ?",
                 (draft_id,),
@@ -561,9 +561,9 @@ def test_active_claim_blocks_manual_apply_and_edits(tmp_path, monkeypatch):
         token = _principal()
         try:
             review = _accepted_review(draft_id)
-            with store.transaction(server._drafts_db()):
+            with store.transaction(runtime.drafts_db()):
                 drafts_store.claim_application(
-                    server._drafts_db(),
+                    runtime.drafts_db(),
                     draft_id=draft_id,
                     review_id=review["review_id"],
                     claimed_by="writer-1",

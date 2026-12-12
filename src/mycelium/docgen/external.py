@@ -32,6 +32,7 @@ from typing import Literal
 from pydantic import BaseModel, JsonValue, TypeAdapter
 
 from .. import (
+    admission,
     agent_tasks,
     ai,
     ai_prompts,
@@ -386,10 +387,8 @@ def submit(task: Task, claimant: str, result: dict[str, JsonValue]) -> Submitted
 def _server_review(
     task: Task, state: WritingState, ctx: loop._RunContext, pending: Pending
 ) -> Submitted:
-    from .. import server
-
     with (
-        server.model_loop_slot(),
+        admission.model_loop_slot(),
         ai.usage.attributed("docgen", run_id=state.request.run_id),
     ):
         record = loop._review(

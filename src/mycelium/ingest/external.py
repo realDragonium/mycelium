@@ -24,6 +24,7 @@ from .. import agent_tasks, ai, model_settings
 from ..agent_tasks import Finding, Kind, ReadResult, Submitted, Task
 from ..agentloop import RunTrace
 from ..ask.substrate import InProcessSubstrate
+from ..runtime import db
 from . import loop
 from .config import IngestConfig
 from .connect import Target, config_from_settings, connect_task
@@ -85,9 +86,8 @@ def connecting(conn: sqlite3.Connection) -> set[str]:
 
 def _targets(state: LoopState) -> list[Target]:
     from .. import knowledge_health
-    from ..server.runtime import _db
 
-    return knowledge_health.targets(_db(), state.statement_ids)
+    return knowledge_health.targets(db(), state.statement_ids)
 
 
 def _open(kind: Kind, state: LoopState, claimant: str) -> loop._RunContext:

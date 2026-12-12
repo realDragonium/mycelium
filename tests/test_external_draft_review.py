@@ -14,10 +14,10 @@ from mycelium import (
     embed,
     model_settings,
     product_settings,
+    runtime,
     server,
     store,
 )
-from mycelium.server import runtime
 from product_settings_helpers import set_product
 from review_helpers import correction
 from settings_helpers import set_review_controls
@@ -47,16 +47,16 @@ def agent(tmp_path, monkeypatch):
     set_review_controls(
         mode="review-and-apply", application_enabled=True, auto_apply="with_corrections"
     )
-    with store.transaction(runtime._auth_db()):
+    with store.transaction(runtime.auth_db()):
         agent_id = auth.create_user(
-            runtime._auth_db(), name="Agent", role="writer", type="service"
+            runtime.auth_db(), name="Agent", role="writer", type="service"
         )
     yield agent_id
     draft_review_runs.wait_all()
 
 
 def _as(principal_id):
-    principal = auth.resolve_session_user(runtime._auth_db(), principal_id)
+    principal = auth.resolve_session_user(runtime.auth_db(), principal_id)
     assert principal is not None
     return auth.current_principal.set(principal)
 
@@ -74,7 +74,7 @@ def _draft():
 
 
 def _unsupported_draft():
-    conn = server._drafts_db()
+    conn = runtime.drafts_db()
     with store.transaction(conn):
         draft_id = drafts_store.create_draft(
             conn, created_by="drafter-1", session_id=None, title="Unsupported change"
@@ -162,7 +162,7 @@ def test_an_agent_corrects_and_the_draft_is_applied_as_reviewed(agent):
     assert result["status"] == "approved"
     review = result["review_assessment"]
     assert (review["application"], review["reviewer_id"]) == ("applied", agent)
-    [reviewed] = drafts_store.list_reviews(server._drafts_db(), draft_id)
+    [reviewed] = drafts_store.list_reviews(runtime.drafts_db(), draft_id)
     assert (reviewed["outcome"], reviewed["reviewed_by"]) == ("refined", agent)
     [entity] = server.list_entities()["entities"]
     assert entity["description"] == "Billing records of a workspace"
@@ -197,13 +197,13 @@ def test_review_only_leaves_the_decision_to_a_person(agent):
     result = server.get_draft(draft_id)
     assert result["status"] == "submitted"
     assert result["review_assessment"]["application"] == "unapplied"
-    assert drafts_store.list_reviews(server._drafts_db(), draft_id) == []
+    assert drafts_store.list_reviews(runtime.drafts_db(), draft_id) == []
 
 
 def test_server_refusal_rejects_the_draft_when_enabled(agent):
     set_review_controls(reject_refused=True)
     draft_id = _unsupported_draft()
-    run = draft_review_store.latest(server._drafts_db(), draft_id)
+    run = draft_review_store.latest(runtime.drafts_db(), draft_id)
     assert run is not None
 
     assert _claim(agent).tasks == []
@@ -216,10 +216,10 @@ def test_server_refusal_rejects_the_draft_when_enabled(agent):
         "rejected",
         agent,
     )
-    [recorded] = drafts_store.list_reviews(server._drafts_db(), draft_id)
+    [recorded] = drafts_store.list_reviews(runtime.drafts_db(), draft_id)
     assert (recorded["outcome"], recorded["reviewed_by"]) == ("rejected", agent)
     assert any(draft_id in gap and "cannot inspect" in gap for gap in _gaps())
-    task = agent_tasks.latest_for(server._drafts_db(), run.run_id)
+    task = agent_tasks.latest_for(runtime.drafts_db(), run.run_id)
     assert task is not None
     assert task.status == "done"
     assert task.result == {
@@ -230,7 +230,7 @@ def test_server_refusal_rejects_the_draft_when_enabled(agent):
 
 def test_server_refusal_stays_advisory_when_disabled(agent):
     draft_id = _unsupported_draft()
-    run = draft_review_store.latest(server._drafts_db(), draft_id)
+    run = draft_review_store.latest(runtime.drafts_db(), draft_id)
     assert run is not None
 
     assert _claim(agent).tasks == []
@@ -240,8 +240,8 @@ def test_server_refusal_stays_advisory_when_disabled(agent):
     assert result["status"] == "submitted"
     assert (review["status"], review["application"]) == ("completed", "unapplied")
     assert "person decides" in review["detail"]
-    assert drafts_store.list_reviews(server._drafts_db(), draft_id) == []
-    task = agent_tasks.latest_for(server._drafts_db(), run.run_id)
+    assert drafts_store.list_reviews(runtime.drafts_db(), draft_id) == []
+    task = agent_tasks.latest_for(runtime.drafts_db(), run.run_id)
     assert task is not None
     assert task.status == "done"
     assert task.result == {"refused": review["rationale"]}
@@ -286,12 +286,12 @@ def test_alias_quote_outside_source_is_refused_with_findings(agent):
     entity_id = server.upsert_entity(
         name="Workspace exports", description="Downloadable workspace archives"
     )["entity_id"]
-    with store.transaction(server._db()):
+    with store.transaction(runtime.db()):
         statement_id = store.create_statement(
-            server._db(), "state", "Workspace exports (WE) include invoices"
+            runtime.db(), "state", "Workspace exports (WE) include invoices"
         )
     suggestion = alias_suggestions.prepare(
-        server._db(),
+        runtime.db(),
         alias_suggestions.Proposal(
             entity_id=entity_id,
             alias="WE",
@@ -302,7 +302,7 @@ def test_alias_quote_outside_source_is_refused_with_findings(agent):
         ),
         "Workspace exports (WE) include invoices",
     )
-    conn = server._drafts_db()
+    conn = runtime.drafts_db()
     with store.transaction(conn):
         draft_id = drafts_store.create_draft(
             conn, created_by="drafter-1", session_id=None, title="Export alias"
@@ -345,12 +345,12 @@ def test_agent_refreshes_stale_alias_names_and_reviews_again(agent):
     entity_id = server.upsert_entity(
         name="Workspace exports", description="Downloadable workspace archives"
     )["entity_id"]
-    with store.transaction(server._db()):
+    with store.transaction(runtime.db()):
         statement_id = store.create_statement(
-            server._db(), "state", "Workspace exports (WE) include invoices"
+            runtime.db(), "state", "Workspace exports (WE) include invoices"
         )
     suggestion = alias_suggestions.prepare(
-        server._db(),
+        runtime.db(),
         alias_suggestions.Proposal(
             entity_id=entity_id,
             alias="WE",
@@ -362,7 +362,7 @@ def test_agent_refreshes_stale_alias_names_and_reviews_again(agent):
         "Workspace exports (WE) include invoices",
     )
     server.upsert_name(text="Export archive", entity_id=entity_id)
-    conn = server._drafts_db()
+    conn = runtime.drafts_db()
     with store.transaction(conn):
         draft_id = drafts_store.create_draft(
             conn, created_by=agent, session_id=None, title="Export alias"
@@ -410,12 +410,12 @@ def test_agent_stops_after_the_refreshed_review_limit(agent):
     entity_id = server.upsert_entity(
         name="Workspace exports", description="Downloadable workspace archives"
     )["entity_id"]
-    with store.transaction(server._db()):
+    with store.transaction(runtime.db()):
         statement_id = store.create_statement(
-            server._db(), "state", "Workspace exports (WE) include invoices"
+            runtime.db(), "state", "Workspace exports (WE) include invoices"
         )
     suggestion = alias_suggestions.prepare(
-        server._db(),
+        runtime.db(),
         alias_suggestions.Proposal(
             entity_id=entity_id,
             alias="WE",
@@ -427,7 +427,7 @@ def test_agent_stops_after_the_refreshed_review_limit(agent):
         "Workspace exports (WE) include invoices",
     )
     server.upsert_name(text="Export archive", entity_id=entity_id)
-    conn = server._drafts_db()
+    conn = runtime.drafts_db()
     with store.transaction(conn):
         draft_id = drafts_store.create_draft(
             conn, created_by="drafter-1", session_id=None, title="Export alias"
@@ -488,7 +488,7 @@ def test_held_corrections_wait_in_the_backlog_for_an_agent(agent):
 
 def test_a_waiting_review_survives_a_restart(agent):
     draft_id = _draft()
-    conn = server._drafts_db()
+    conn = runtime.drafts_db()
     draft_review_store.mark_orphaned(conn, waiting=agent_tasks.open_subjects(conn))
 
     assert server.get_draft(draft_id)["review_assessment"]["status"] == "running"

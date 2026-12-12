@@ -20,6 +20,7 @@ from .. import (
     product_settings,
 )
 from ..docgen import site
+from ..runtime import caller, db, drafts_db
 from .documentation import (
     get_document_revision,
     list_document_revisions,
@@ -30,7 +31,6 @@ from .documentation import (
     retry_documentation_run,
 )
 from .registry import tool
-from .runtime import _caller, _db, _drafts_db
 
 
 def _profile_audiences() -> dict[str, dict[str, str] | None]:
@@ -87,8 +87,8 @@ def list_documentation(
     if kind == "destinations":
         return list_documentation_destinations()
     if kind == "options":
-        return documentation_options(_caller())
-    return document_maintenance.feed(_drafts_db()).model_dump(mode="json")
+        return documentation_options(caller())
+    return document_maintenance.feed(drafts_db()).model_dump(mode="json")
 
 
 _DIFF_OPS: dict[str, Literal["+", "-", " "]] = {"+": "+", "-": "-", " ": " "}
@@ -111,7 +111,7 @@ def revision_diff(document_id: str, revision: int) -> RevisionDiff:
     """A revision's body against the one it was revised from."""
     from .. import docs_store
 
-    conn = _drafts_db()
+    conn = drafts_db()
     new = docs_store.get_revision(conn, document_id, revision)
     if new is None:
         raise LookupError("revision not found")
@@ -263,7 +263,7 @@ def decide_documentation_plan(request: PlanDecision) -> dict[str, JsonValue]:
 
 
 def _decide(request: PlanDecision) -> PlanDecided:
-    decided_by = _caller().id
+    decided_by = caller().id
     if isinstance(request, ApproveItems):
         return PlanDecided(approved=approve_items(request.item_ids, decided_by))
     if isinstance(request, DismissItem):
@@ -293,8 +293,8 @@ def site_archive(
     through the audience the profile writes for (`docgen.site`). Raises
     `site.SiteRefused` when the profile or an address in it cannot be used."""
     files, _ = site.build_site(
-        _db(),
-        _drafts_db(),
+        db(),
+        drafts_db(),
         profile=guideline_set,
         audience=site.profile_audience(guideline_set),
         feedback_url=feedback_url,

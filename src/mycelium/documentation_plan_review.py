@@ -26,6 +26,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
 
 from . import (
+    admission,
     agent_tasks,
     ai,
     ai_prompts,
@@ -36,6 +37,7 @@ from . import (
     model_settings,
     product_settings,
     request_timing,
+    runtime,
     store,
     timestamps,
     workers,
@@ -85,10 +87,8 @@ def due(
 ) -> list[sqlite3.Row]:
     """The profile's proposed items no review has decided, the planner's
     first, including those whose review failed at most `retries` times."""
-    from . import server
-
     documents = documentation_planning.profile_documents(
-        drafts, server._db, guideline_set
+        drafts, runtime.db, guideline_set
     )
     shown = {
         str(row["id"])
@@ -342,10 +342,8 @@ def review(guideline_set: str, item_ids: list[str]) -> None:
         config = documentation_planning.model_config(
             product_settings.get(product_settings.DocumentationPlanningSettings)
         )
-        from . import server  # local import: server owns the model-loop budget
-
         with (
-            server.model_loop_slot(),
+            admission.model_loop_slot(),
             ai.usage.attributed(
                 "documentation_planning", run_id=str(rows[0]["plan_id"])
             ),

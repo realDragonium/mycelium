@@ -16,8 +16,8 @@ from typing import Any
 
 from .. import audiences, documentation_profiles
 from ..auth import Principal as AuthPrincipal
+from ..runtime import prompts_db
 from .registry import tool
-from .runtime import _prompts_db
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +57,7 @@ def seed_prompt_texts() -> None:
     from .. import ai_prompts, audience_labelling, prompt_defaults, prompt_store
 
     try:
-        audiences.seed(_prompts_db())
+        audiences.seed(prompts_db())
     except Exception:
         logger.warning("could not seed documentation audiences", exc_info=True)
 
@@ -67,7 +67,7 @@ def seed_prompt_texts() -> None:
             # numeric tunables, and one malformed op cap must not stop a
             # server booting.
             prompt_store.save_if_absent(
-                _prompts_db(),
+                prompts_db(),
                 type=type,
                 name=name,
                 text=source().read_text(encoding="utf-8"),
@@ -80,7 +80,7 @@ def seed_prompt_texts() -> None:
 
     try:
         prompt_defaults.keep_retired_default(
-            _prompts_db(),
+            prompts_db(),
             "doctrine",
             "audience_labelling",
             audience_labelling.PREVIOUS_DEFAULT_INSTRUCTIONS,
@@ -93,7 +93,7 @@ def seed_prompt_texts() -> None:
     for action in ai_prompts.ACTIONS:
         try:
             since = prompt_defaults.sync(
-                _prompts_db(), "doctrine", action, ai_prompts.shipped_text(action)
+                prompts_db(), "doctrine", action, ai_prompts.shipped_text(action)
             )
         except Exception:
             logger.warning(
@@ -127,7 +127,7 @@ def get_prompt_text(type: str, name: str) -> dict[str, Any]:
     created_by}. Raises when the name has never been saved or was retired."""
     from .. import prompt_store
 
-    row = prompt_store.latest(_prompts_db(), type, name)
+    row = prompt_store.latest(prompts_db(), type, name)
     if row is None:
         raise ValueError(f"prompt text not found: {type}/{name}")
     return prompt_store.serialize(row)
@@ -146,7 +146,7 @@ def list_prompt_texts(type: str | None = None) -> dict[str, Any]:
     return {
         "prompt_texts": [
             prompt_store.serialize_summary(row)
-            for row in prompt_store.list_current(_prompts_db(), type)
+            for row in prompt_store.list_current(prompts_db(), type)
         ]
     }
 
