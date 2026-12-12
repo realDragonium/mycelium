@@ -766,6 +766,12 @@ def test_repository_coordinates_and_token_names_are_validated_fail_closed(field,
         _config(**{field: value})
 
 
+@pytest.mark.parametrize("connection", ["", " "])
+def test_a_blank_connection_reference_is_refused(connection):
+    with pytest.raises(DestinationError, match="connection"):
+        _config(token_env=None, connection=connection)
+
+
 def test_document_values_cannot_render_a_path_outside_the_destination():
     requests, handler = _responses()
     client = httpx.Client(transport=httpx.MockTransport(handler))

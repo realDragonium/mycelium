@@ -159,6 +159,10 @@ class GitHubConfig:
             )
         if self.token_env is not None:
             _validate(self.name, "token_env", self.token_env, _TOKEN_ENV_RE)
+        if self.connection is not None and not self.connection.strip():
+            raise DestinationError(
+                f"destination {self.name!r} has an invalid 'connection' value"
+            )
 
     def coordinates(self) -> dict[str, str]:
         return {
