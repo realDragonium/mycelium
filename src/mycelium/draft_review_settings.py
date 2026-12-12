@@ -143,19 +143,16 @@ def load_controls(conn: sqlite3.Connection) -> ControlSnapshot:
 
 
 def store_current_shape(conn: sqlite3.Connection) -> None:
-    """Rewrite the saved controls as this version writes them."""
-    try:
-        controls = load_controls(conn)
-    except Unavailable:
+    """Rewrite saved controls an earlier version wrote as this one writes them."""
+    row = conn.execute("SELECT body_json FROM draft_review_settings").fetchone()
+    if row is None:
         return
-    conn.execute(
-        "UPDATE draft_review_settings SET body_json = ?",
-        (
-            Controls(
-                **controls.model_dump(exclude={"revision", "source"})
-            ).model_dump_json(),
-        ),
-    )
+    try:
+        current = read_stored(Controls, row["body_json"]).model_dump_json()
+    except ValidationError:
+        return
+    if current != row["body_json"]:
+        conn.execute("UPDATE draft_review_settings SET body_json = ?", (current,))
 
 
 def editable_controls(conn: sqlite3.Connection) -> tuple[ControlSnapshot, str | None]:

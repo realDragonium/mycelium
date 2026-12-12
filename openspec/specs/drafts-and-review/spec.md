@@ -351,7 +351,7 @@ The system SHALL, in `review-only` mode, publish the assessment without editing 
 - **THEN** the draft remains `submitted` and awaits a curator
 
 ### Requirement: Review state saved under the former applying mode
-The system SHALL read review controls whose mode is the former `review-and-apply` (saved row, backup archive, queued agent task) as `auto-apply` only when `application_enabled` is exactly `true` and as `review-only` otherwise, SHALL keep any other mode, and SHALL store them in the current shape at startup. The settings request SHALL refuse both former names. A review attempt saved under `review-and-apply` SHALL read as `auto-apply` only when its application outcome is not `unapplied`.
+The system SHALL read review controls whose mode is the former `review-and-apply` (saved row, backup archive, queued agent task) as `auto-apply` only when `application_enabled` is exactly `true` and as `review-only` otherwise, SHALL keep any other mode, and SHALL store them in the current shape at startup. The settings request SHALL refuse both former names. A review attempt saved under `review-and-apply` SHALL read as `auto-apply` only when it recorded a review or an outcome.
 
 #### Scenario: Former applying mode saved with the switch off
 - **WHEN** an instance whose saved controls are `review-and-apply` with `application_enabled: false` starts on this version
@@ -475,7 +475,7 @@ The system SHALL offer real writers and admins, over HTTP only, `record_draft_re
 - **THEN** the call is refused saying accepted reviews cannot contain unresolved findings
 
 ### Requirement: Applying a recorded review
-The system SHALL offer real writers and admins, over HTTP only, `apply_reviewed_draft(draft_id, review_id)`, which requires `auto-apply` mode, a `submitted` draft, and an `accepted` or `refined` review without unresolved questions at the draft's current revision whose knowledge preconditions still hold, and which returns an already committed receipt with `recovered: true` instead of applying twice.
+The system SHALL offer real writers and admins, over HTTP only, `apply_reviewed_draft(draft_id, review_id)`, which requires `auto-apply` mode unless it finishes an application already claimed, a `submitted` draft, and an `accepted` or `refined` review without unresolved questions at the draft's current revision whose knowledge preconditions still hold, and which returns an already committed receipt with `recovered: true` instead of applying twice.
 
 #### Scenario: Knowledge changed after the review
 - **WHEN** `apply_reviewed_draft` is called after an entity the review fingerprinted was edited

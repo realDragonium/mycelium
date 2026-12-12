@@ -64,15 +64,16 @@ an applyable review, or finalizes rejection. `auto-apply` (**Review and
 apply** in the form) can record an authoritative review, reject the draft, or
 apply it through `apply_reviewed_draft`. The mode is the only control: no
 automatic operation edits, questions or final decisions occur in another mode,
-and a curator's `apply_reviewed_draft` is refused there too, though
-**Approve** is not.
+and a curator's `apply_reviewed_draft` is refused there too, except to finish
+an application already claimed, though **Approve** is not.
 
 The mode was called `review-and-apply` and needed a separate
 `application_enabled` switch. Saved settings, a backup archive and a review
 already queued for an agent that still carry those load as `auto-apply` only
 when the switch is exactly `true`, and as `review-only` otherwise; the settings
 request accepts neither. A review attempt saved under the former mode that had
-not acted yet completes as advisory.
+not recorded a review or an outcome yet completes as advisory, and its brief
+says `review-only`.
 
 **Reviewer decides alias suggestions** (`alias_decisions`, off by default)
 lets the reviewer decide alias suggestions; see
