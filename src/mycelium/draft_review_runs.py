@@ -23,6 +23,7 @@ from . import (
     ai,
     ai_prompts,
     ai_usage,
+    alias_suggestions,
     auth,
     automation_stops,
     draft_corrections,
@@ -1246,8 +1247,6 @@ def _validate_alias_decisions(
 ) -> None:
     if not settings.alias_decisions:
         return
-    from . import alias_suggestions
-
     operations = {str(op["operation_ref"]): op for op in _ops(inspection)}
     seen: set[str] = set()
     for decision in result.alias_decisions:
@@ -1484,8 +1483,6 @@ def _mutation_authority(
 def _apply_alias_decisions(
     run: ReviewRun, principal: auth.Principal
 ) -> tuple[int, int, int, list[str]]:
-    from . import alias_suggestions
-
     accepted = 0
     rejected = 0
     refreshed = 0
@@ -1540,8 +1537,6 @@ def _finish(
     from .server import draft_application
 
     with store.write_lock():
-        from . import alias_suggestions
-
         draft_ops = drafts_store.list_ops(drafts_store.connection(), run.draft_id)
         contains_aliases = alias_suggestions.contains(draft_ops)
         _validate_snapshot(inspection, reads)
