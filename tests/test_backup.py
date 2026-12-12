@@ -1011,7 +1011,7 @@ def test_round_trip_preserves_prompt_text_history(tmp_path):
     conn = prompt_store.connect(dst / backup.PROMPTS_DB_NAME)
     try:
         # The edit is what the instance reads, not the seed it shipped with.
-        assert prompt_store.latest_text(conn, "doctrine", "ingest") == "sharper edit"
+        assert prompt_store.latest(conn, "doctrine", "ingest")["text"] == "sharper edit"
         # A retired name stays retired: the tombstone rode along.
         assert prompt_store.latest(conn, "guidelines", "tutorial") is None
         assert [
@@ -1227,7 +1227,7 @@ def test_force_restore_replaces_prompt_texts(tmp_path):
 
     conn = prompt_store.connect(dst / backup.PROMPTS_DB_NAME)
     try:
-        assert prompt_store.latest_text(conn, "doctrine", "ingest") == "sharper edit"
+        assert prompt_store.latest(conn, "doctrine", "ingest")["text"] == "sharper edit"
         assert len(prompt_store.history(conn, "doctrine", "ingest")) == 3
     finally:
         conn.close()
@@ -1238,7 +1238,7 @@ def test_force_restore_replaces_prompt_texts(tmp_path):
     backup.import_substrate(snapshot, recovered)
     conn = prompt_store.connect(recovered / backup.PROMPTS_DB_NAME)
     try:
-        assert prompt_store.latest_text(conn, "doctrine", "ingest") == "local drift"
+        assert prompt_store.latest(conn, "doctrine", "ingest")["text"] == "local drift"
     finally:
         conn.close()
 

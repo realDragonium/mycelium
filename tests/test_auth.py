@@ -171,8 +171,8 @@ def test_scope_clamps_against_user_role(tmp_path, monkeypatch):
         conn.execute("UPDATE users SET role = 'reader' WHERE id = ?", (user_id,))
         conn.commit()
 
-        principal = auth.resolve_token(conn, raw)
-        assert principal is not None
+        principal = auth.examine_token(conn, raw)
+        assert isinstance(principal, auth.Principal)
         assert principal.role == "reader"
 
 
@@ -234,13 +234,13 @@ def test_token_lifecycle_via_http(tmp_path, monkeypatch):
         # data dir. We can't easily restart the app here; instead, prove
         # the bearer path resolves the token directly.
         conn = runtime._auth_db()
-        principal = auth.resolve_token(conn, raw)
-        assert principal is not None
+        principal = auth.examine_token(conn, raw)
+        assert isinstance(principal, auth.Principal)
         assert principal.role == "writer"
 
         r = client.delete(f"/api/me/tokens/{token_id}")
         assert r.status_code == 200
-        assert auth.resolve_token(conn, raw) is None
+        assert isinstance(auth.examine_token(conn, raw), auth.TokenRefusal)
 
 
 # --- Phase 4: admin user / invite endpoints -------------------------------
@@ -768,7 +768,7 @@ def test_token_use_is_recorded_at_most_once_a_minute():
             "SELECT last_used_at FROM mcp_tokens WHERE id = ?", (token_id,)
         ).fetchone()[0]
 
-    auth.resolve_token(conn, raw)
+    auth.examine_token(conn, raw)
     assert last_used() is None
 
     auth.record_token_use(conn, raw)

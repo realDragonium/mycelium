@@ -988,7 +988,7 @@ def _refresh(
     `mcp_tokens` row, and a new refresh token in place of the spent one.
 
     The scope stays what the grant was given (RFC 6749 §6 forbids widening
-    it); `resolve_token` still caps it at the user's current role."""
+    it); `examine_token` still caps it at the user's current role."""
     if not (refresh_token and client_id):
         return _oauth_error(
             "invalid_request", "refresh_token and client_id are required"

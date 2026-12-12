@@ -336,17 +336,10 @@ class TokenRefusal:
     client_id: str | None = None
 
 
-def resolve_token(conn: sqlite3.Connection, raw_token: str) -> Principal | None:
-    """Look up a bearer token and return the authenticated principal, or None
-    when it is unknown, revoked, expired, or its owner is suspended/missing.
-    `examine_token` reports which of those it was."""
-    resolved = examine_token(conn, raw_token)
-    return resolved if isinstance(resolved, Principal) else None
-
-
 def examine_token(conn: sqlite3.Connection, raw_token: str) -> Principal | TokenRefusal:
-    """`resolve_token` with the refusal spelled out. Reads only;
-    `record_token_use` notes the use.
+    """Look up a bearer token and return the authenticated principal, or the
+    refusal when it is unknown, revoked, expired, or its owner is
+    suspended/missing. Reads only; `record_token_use` notes the use.
 
     A grant's previous secret stays valid until the expiry it was issued with
     (`prev_hash` / `prev_expires_at`), so a client that holds one connection
@@ -511,7 +504,7 @@ def issue_token(
     is the row id for later management.
 
     Caller is expected to have already validated that `scope` is ≤ the
-    issuing user's role — `resolve_token` re-clamps at lookup time, but
+    issuing user's role — `examine_token` re-clamps at lookup time, but
     accepting a scope > role at issuance would be a UI bug, not a
     security one (the clamp would silently demote it).
     """

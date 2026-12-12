@@ -133,8 +133,8 @@ def test_fresh_instance_from_an_export_serves_the_same_knowledge(
     assert store.get_name_id_by_vector_id(store.substrate_connection(), names[0][0])
 
     with closing(auth_store.connect(restored / "mycelium-auth.db")) as conn:
-        principal = auth.resolve_token(conn, ids["token"])
-    assert principal is not None and principal.role == "writer"
+        principal = auth.examine_token(conn, ids["token"])
+    assert isinstance(principal, auth.Principal) and principal.role == "writer"
 
 
 def _emails(data_dir: Path) -> set[str]:

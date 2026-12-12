@@ -162,7 +162,7 @@ Same table, **Suspend** button. A suspended account:
 
 - Can't log in via OIDC (the callback returns 401 because the user is
   inactive).
-- Loses every token immediately — `resolve_token` checks the user's
+- Loses every token immediately — `examine_token` checks the user's
   status and rejects when not `active`.
 - Stays in the table so you can re-activate later without losing the
   attribution history.
