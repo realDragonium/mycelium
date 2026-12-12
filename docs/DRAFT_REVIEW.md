@@ -240,10 +240,16 @@ by a restart. It runs every minute while review is on and starts a retry 5
 minutes after the failure, doubling the wait each time, and passes the failure
 to the reviewer. The retries are limited by **Retries of a failed draft
 review** (**Settings → Limits → Draft review**, `failure_retries`, default 2):
-with the default a draft is reviewed at most three times in a row. In
-`review-and-apply` with the application gate on, a draft whose last retry
-fails too is rejected, unless that failure came from the model provider. Any
-other draft past the limit stays submitted and is listed under [Stopped
+with the default a draft is reviewed at most three times in a row.
+
+In `review-and-apply` with the application gate on, a draft is rejected when
+a retry fails on the draft itself and the review it retried did too: invalid
+or refused output, or corrections that do not hold. Failures that are not the
+draft's never count toward that: a model provider error, a draft, knowledge
+or settings change during the review, a restart, or a review that could not
+start, such as one with an unusable reviewer account, which nobody could
+reject as. A draft past the limit without being rejected stays submitted and
+is listed under [Stopped
 automations](KNOWLEDGE_HEALTH.md#stopped-automations) with the last failure;
 nothing retries it until the draft changes or an admin's **Retry** there,
 which starts the count over, as a curator's **Run again** or a backlog review

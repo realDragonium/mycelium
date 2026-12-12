@@ -516,9 +516,9 @@ def test_review_settings_keep_the_external_agent_with_no_model_or_reviewer(agent
     assert draft_review_settings.view(auth.LOCAL_ADMIN).ready
 
 
-def test_a_draft_whose_reviews_keep_failing_is_rejected(agent):
+def test_a_draft_whose_reviews_fail_twice_is_rejected(agent):
     draft_id = _draft()
-    for retry in range(3):
+    for retry in range(2):
         if retry:
             failed = draft_review_store.latest(server._drafts_db(), draft_id)
             assert failed is not None and failed.finished_at is not None

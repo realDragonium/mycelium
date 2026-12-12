@@ -470,32 +470,92 @@ def test_a_review_past_its_failure_retries_stops_until_an_admin_retries_it(
     assert client.get("/api/knowledge-health").json()["stopped"] == []
 
 
-def test_a_draft_whose_last_retry_fails_on_the_draft_is_rejected(
-    curated_app, monkeypatch
-):
+def _failing_with(monkeypatch, *errors, before=lambda number: None):
+    """The reviewer fails with each of `errors` in turn; returns its contexts."""
     contexts = []
 
     def model(context):
         contexts.append(json.loads(context))
-        raise ValueError("Fixture draft defect")
+        before(len(contexts))
+        raise errors[len(contexts) - 1]
 
     monkeypatch.setattr(draft_review_runs, "RUNNER", model)
+    return contexts
+
+
+def _retried(draft_id):
+    assert draft_review_runs.sweep(_due(_latest(draft_id))) == [draft_id]
+    return _latest(draft_id)
+
+
+DEFECT = ValueError("Fixture draft defect")
+OUTAGE = ai.ModelError("Fixture provider outage")
+
+
+def test_two_failures_on_the_draft_in_a_row_reject_it(curated_app, monkeypatch):
+    contexts = _failing_with(monkeypatch, DEFECT, DEFECT)
     _automatic()
     draft_id = _draft()
-    assert _latest(draft_id).status == "failed"
     assert server.get_draft(draft_id)["status"] == "submitted"
 
-    last = _retried_to_the_limit(draft_id)
+    assert _retried(draft_id).application == "rejected"
 
-    assert last.application == "rejected"
     assert server.get_draft(draft_id)["status"] == "rejected"
     assert [c.get("previous_attempt_failure") for c in contexts] == [
         None,
         "Fixture draft defect",
-        "Fixture draft defect",
     ]
     [gap] = store.list_knowledge_gaps(server._db())
-    assert "failed 3 times: Fixture draft defect" in gap["text"]
+    assert "failed twice: Fixture draft defect" in gap["text"]
+
+
+def test_a_failure_on_the_draft_after_a_provider_failure_does_not_reject_it(
+    curated_app, monkeypatch
+):
+    _failing_with(monkeypatch, OUTAGE, OUTAGE, DEFECT)
+    _automatic()
+    draft_id = _draft()
+
+    last = _retried_to_the_limit(draft_id)
+
+    assert (last.status, last.application) == ("failed", "unapplied")
+    assert server.get_draft(draft_id)["status"] == "submitted"
+    assert store.list_knowledge_gaps(server._db()) == []
+
+
+def test_a_draft_revised_during_the_retry_is_not_rejected(curated_app, monkeypatch):
+    def revise(number):
+        if number == 2:
+            conn = server._drafts_db()
+            with store.transaction(conn):
+                conn.execute("UPDATE drafts SET revision = revision + 1")
+
+    _failing_with(monkeypatch, DEFECT, DEFECT, before=revise)
+    _automatic()
+    draft_id = _draft()
+
+    assert _retried(draft_id).application == "unapplied"
+    assert server.get_draft(draft_id)["status"] == "submitted"
+
+
+def test_a_failed_review_does_not_reject_over_a_newer_one(curated_app, monkeypatch):
+    _failing_with(monkeypatch, DEFECT)
+    _automatic()
+    draft_id = _draft()
+    failed = _latest(draft_id)
+    _asks_then_approves(monkeypatch)
+    token = auth.current_principal.set(auth.LOCAL_ADMIN)
+    try:
+        server.request_draft_review(draft_id, rerun=True)
+    finally:
+        auth.current_principal.reset(token)
+    asked = _latest(draft_id)
+    assert asked.application == "needs_human"
+
+    draft_review_runs._reject(failed, draft_review_runs._settings())
+
+    assert _latest(draft_id) == asked
+    assert server.get_draft(draft_id)["status"] == "submitted"
 
 
 def test_sweep_recovers_a_review_a_restart_interrupted(curated_app):

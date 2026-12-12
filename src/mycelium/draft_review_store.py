@@ -177,6 +177,11 @@ class ReviewRun(BaseModel):
     #: Reviews in a row started automatically after refreshed alias suggestions.
     refreshes: int = 0
     previous_failure: str | None = None
+    #: The review failed on what the draft or its reviewer's output holds,
+    #: not on the provider, the server or a change made meanwhile. Two such
+    #: failures in a row reject the draft.
+    failed_on_draft: bool = False
+    previous_failed_on_draft: bool = False
     answers: list[Answer] = Field(default_factory=list)
     application: Application = "unapplied"
     detail: str | None = None

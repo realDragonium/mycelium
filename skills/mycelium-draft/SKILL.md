@@ -444,8 +444,10 @@ minute or two; poll sparingly.
   view. Report the corrections to the operator.
 - `review-only`, or `unapplied` under `review-and-apply` (the application gate
   is off) — the draft waits for a curator; report the assessment.
-- `status: failed` — failed attempts are retried by a sweep for about two and
-  a half hours; a curator can start one at once with **Run again**.
+- `status: failed` — a sweep retries a failed attempt after about five
+  minutes and again after about ten (two retries by default), and not at all
+  once the failure is older than about two and a half hours; a curator can
+  start one at once with **Run again**.
 - No assessment — review is off, or on without a model or reviewer account
   configured. The draft waits for a curator; tell the operator which, if you
   can tell.

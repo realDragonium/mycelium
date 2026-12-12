@@ -105,6 +105,10 @@ class NotAdmitted(ValueError):
     """The draft's latest run no longer qualifies for the requested review."""
 
 
+class Conflict(ValueError):
+    """The draft, the knowledge or the review settings changed under a review."""
+
+
 @dataclass(frozen=True)
 class Read:
     name: str
@@ -150,6 +154,7 @@ def start(
     retries: int = 0,
     refreshes: int = 0,
     previous_failure: str | None = None,
+    previous_failed_on_draft: bool = False,
     answer: Answer | None = None,
     admit: Callable[[ReviewRun | None], bool] | None = None,
 ) -> ReviewRun:
@@ -204,6 +209,7 @@ def start(
         run.retries = retries
         run.refreshes = refreshes
         run.previous_failure = previous_failure
+        run.previous_failed_on_draft = previous_failed_on_draft
         run.answers = answers
         draft_review_store.save(conn, run)
     if settings.external_agent:
@@ -335,6 +341,7 @@ def _start_retry(run: ReviewRun, retries: int) -> bool:
             rerun=True,
             retries=retries,
             previous_failure=run.detail,
+            previous_failed_on_draft=run.failed_on_draft,
             admit=admit,
         )
     except NotAdmitted:
@@ -613,9 +620,10 @@ def _save(run: ReviewRun) -> None:
         draft_review_store.save(conn, run)
 
 
-def _failed(run: ReviewRun, detail: str) -> None:
+def _failed(run: ReviewRun, detail: str, *, on_draft: bool = False) -> None:
     run.status = "failed"
     run.detail = detail
+    run.failed_on_draft = on_draft
     from .server import (
         draft_application,  # local import: reconcile the separate substrate receipt
     )
@@ -1143,8 +1151,8 @@ def _execute(
         logger.warning(
             "internal review %s failed: %s: %s", run.run_id, type(exc).__name__, exc
         )
-        _failed(run, str(exc))
-        _follow_up(run, settings, systemic=isinstance(exc, ai.ModelError))
+        _failed(run, str(exc), on_draft=_on_draft(exc))
+        _follow_up(run, settings)
     finally:
         _futures.pop(run.run_id, None)
 
@@ -1424,15 +1432,15 @@ def _validate_snapshot(inspection: DraftReviewInspection, reads: list[Read]) -> 
         raise ValueError("invalid draft identity")
     current = server.inspect_draft_review(draft_id)
     if current["draft"].get("status") != "submitted":
-        raise ValueError("draft is no longer submitted")
+        raise Conflict("draft is no longer submitted")
     if current["draft_revision"] != inspection["draft_revision"]:
-        raise ValueError("draft or supplied evidence changed during review; rerun")
+        raise Conflict("draft or supplied evidence changed during review; rerun")
     if current["knowledge_preconditions"] != inspection["knowledge_preconditions"]:
-        raise ValueError("affected knowledge changed during review; rerun")
+        raise Conflict("affected knowledge changed during review; rerun")
     reader = InProcessSubstrate()
     for read in reads:
         if _read(reader, read.name, read.arguments).result != read.result:
-            raise ValueError("supporting knowledge changed during review; rerun")
+            raise Conflict("supporting knowledge changed during review; rerun")
 
 
 def _mutation_authority(
@@ -1441,9 +1449,9 @@ def _mutation_authority(
     settings: draft_review_settings.Snapshot,
 ) -> auth.Principal:
     if run.mode != "review-and-apply" or mode() != "review-and-apply":
-        raise ValueError("automatic action disabled by review mode")
+        raise Conflict("automatic action disabled by review mode")
     if draft_review_settings.load() != settings:
-        raise ValueError("review configuration changed; rerun before automatic action")
+        raise Conflict("review configuration changed; rerun before automatic action")
     principal = reviewer(run.reviewer_id or "")
     auth.current_principal.set(principal)
     return principal
@@ -1765,21 +1773,22 @@ def newer_knowledge(draft_id: str) -> str | None:
     return _stale(server.inspect_draft_review(draft_id))
 
 
-def _follow_up(
-    run: ReviewRun, settings: draft_review_settings.Snapshot, *, systemic: bool
-) -> None:
+def _on_draft(exc: Exception) -> bool:
+    return not isinstance(exc, ai.ModelError | Conflict)
+
+
+def _follow_up(run: ReviewRun, settings: draft_review_settings.Snapshot) -> None:
     # Nobody approves drafts by hand, so a draft whose automatic review keeps
-    # failing must not stay queued: when its last retry fails too it is
-    # rejected, unless the failure was the model provider's rather than the
-    # draft's, which leaves it to be listed as stopped. A run that already
-    # recorded its review failed while applying, which apply_reviewed_draft
-    # recovers.
+    # failing on the draft itself must not stay queued: the second such
+    # failure in a row rejects it. Any other failure leaves it to the sweep.
+    # A run that already recorded its review failed while applying, which
+    # apply_reviewed_draft recovers.
     from .server import (
         draft_application,
     )  # local import: loading it loads the server package
 
     if (
-        systemic
+        not (run.failed_on_draft and run.previous_failed_on_draft)
         or run.mode != "review-and-apply"
         or mode() != "review-and-apply"
         or run.review_id is not None
@@ -1788,9 +1797,7 @@ def _follow_up(
     ):
         return
     try:
-        retries = product_settings.get(product_settings.ReviewSettings).failure_retries
-        if 0 < retries <= run.retries:
-            _reject(run, settings)
+        _reject(run, settings)
     except Exception:
         logger.exception("could not follow up failed review %s", run.run_id)
 
@@ -1798,8 +1805,11 @@ def _follow_up(
 def _reject(run: ReviewRun, settings: draft_review_settings.Snapshot) -> None:
     from . import server  # local import: server registers the review tools
 
-    reason = f"Automatic review failed {run.retries + 1} times: {run.detail}"
+    reason = f"Automatic review failed twice: {run.detail}"
     with store.write_lock():
+        latest = draft_review_store.latest(drafts_store.connection(), run.draft_id)
+        if latest is None or latest.run_id != run.run_id or latest.stale:
+            return
         inspection = server.inspect_draft_review(run.draft_id)
         if inspection["draft"].get("status") != "submitted":
             return
@@ -2212,7 +2222,7 @@ def _prepare_agent_review(
             try:
                 contextvars.copy_context().run(act)
             except Exception as exc:
-                _fail_agent_run(run, settings, str(exc))
+                _fail_agent_run(run, settings, str(exc), on_draft=_on_draft(exc))
                 agent_tasks.finish(conn, task.id, "failed", error=str(exc))
                 return None
             run.status = "completed"
@@ -2312,12 +2322,16 @@ class _Briefed(BaseModel):
 
 
 def _fail_agent_run(
-    run: ReviewRun, settings: draft_review_settings.Snapshot, detail: str
+    run: ReviewRun,
+    settings: draft_review_settings.Snapshot,
+    detail: str,
+    *,
+    on_draft: bool,
 ) -> None:
     """Fail the run and follow it up as a failed internal run is. The
     follow-up may act as the reviewer; keep that out of this request."""
-    _failed(run, detail)
-    contextvars.copy_context().run(_follow_up, run, settings, systemic=False)
+    _failed(run, detail, on_draft=on_draft)
+    contextvars.copy_context().run(_follow_up, run, settings)
 
 
 def _submit_agent_review(
@@ -2366,10 +2380,13 @@ def _submit_agent_review(
         if left := agent_tasks.retries_left(task):
             return agent_tasks.refused(conn, task, findings, left)
         # The agent stands as reviewer of the failed run, as a model does,
-        # so the failure of its last retry can reject the draft.
+        # so a second failure can reject the draft.
         run.reviewer_id = claimant
         _fail_agent_run(
-            run, settings, f"The agent's review was refused too often: {exc}"
+            run,
+            settings,
+            f"The agent's review was refused too often: {exc}",
+            on_draft=True,
         )
         return agent_tasks.closed(
             conn,
@@ -2391,7 +2408,7 @@ def _submit_agent_review(
         # _finish sets the acting principal; keep that out of this request.
         review_again = contextvars.copy_context().run(act)
     except Exception as exc:
-        _fail_agent_run(run, settings, str(exc))
+        _fail_agent_run(run, settings, str(exc), on_draft=_on_draft(exc))
         return agent_tasks.closed(
             conn,
             task,
@@ -2436,6 +2453,7 @@ def _give_up_agent_review(task: agent_tasks.Task, reason: str) -> None:
         run,
         _task_settings.validate_json(str(task.state["settings"])),
         f"No agent finished the review: {reason}",
+        on_draft=True,
     )
 
 

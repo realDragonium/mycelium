@@ -133,7 +133,7 @@ function AssessmentPanel({ assessment }: { assessment: Assessment }) {
         <h3 className="section-label">Contradictions with existing knowledge</h3>
         <ul>{assessment.contradictions.map((c, i) => <li key={i}><Ref id={c.statement_id} />: {c.resolution}</li>)}</ul>
       </>}
-      {!!assessment.previous_failure && <p className="hint">Retry {assessment.retries}; the previous review failed: {assessment.previous_failure}</p>}
+      {!!assessment.previous_failure && <p className="hint">{assessment.retries ? `Retry ${assessment.retries}; the` : 'The'} previous review failed: {assessment.previous_failure}</p>}
       {assessment.corrections.length > 0 && <>
         <h3 className="section-label">Suggested corrections</h3>
         <ul>{assessment.corrections.map((c, i) => (

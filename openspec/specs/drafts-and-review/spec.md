@@ -529,15 +529,23 @@ The system SHALL treat the review mode as `off` while the instance is quarantine
 - **WHEN** a draft is submitted while the instance is quarantined and review is saved as `review-and-apply`
 - **THEN** no review attempt starts
 
-### Requirement: Rejection after the last retry fails
-The system SHALL, in `review-and-apply` mode with the gate on, reject a draft with an authoritative `rejected` review and a knowledge gap when the last retry `failure_retries` allows fails without recording a review, unless that failure came from the model provider, which SHALL leave the draft `submitted`. A draft SHALL NOT be rejected for a failure while `failure_retries` is 0.
+### Requirement: Rejection after two failures on the draft
+The system SHALL, in `review-and-apply` mode with the gate on, reject a draft with an authoritative `rejected` review and a knowledge gap when a sweep retry fails on the draft itself and the attempt it retried did too, and only while the failed retry is the draft's latest attempt at the revision it reviewed. A model provider error, a change during the review, an interruption and an attempt that could not start SHALL NOT count as failing on the draft.
 
-#### Scenario: Invalid correction on every retry
-- **WHEN** a draft's first attempt and both default retries fail because a correction leaves a phrasing finding
-- **THEN** the draft is rejected with a rationale saying automatic review failed 3 times
+#### Scenario: Invalid correction twice
+- **WHEN** an attempt and its retry both fail because a correction leaves a phrasing finding
+- **THEN** the draft is rejected with a rationale saying automatic review failed twice
 
 #### Scenario: Provider outage
 - **WHEN** the first attempt and every retry fail with a model provider error
+- **THEN** the draft remains `submitted`
+
+#### Scenario: Provider outage before a failure on the draft
+- **WHEN** two attempts fail with a model provider error and the last retry fails on an invalid correction
+- **THEN** the draft remains `submitted` and its review is listed as stopped
+
+#### Scenario: Draft revised during the retry
+- **WHEN** the draft is revised while the retry of a failed attempt runs
 - **THEN** the draft remains `submitted`
 
 ### Requirement: Part-wise review outcome
@@ -758,7 +766,7 @@ The system SHALL start another review after refreshed alias suggestions at most 
 - **THEN** no further review starts and the run notes why
 
 ### Requirement: Review failure limit
-The system SHALL retry a failed review only through the sweep, at most `failure_retries` times in a row (draft review limits, default 2). Past the limit the draft's review SHALL, unless the draft was rejected for it, be listed as a stopped automation, and nothing retries it until the draft changes or an admin retries it, which starts the count over.
+The system SHALL retry a failed review only through the sweep, at most `failure_retries` times in a row (draft review limits, default 2). Past the limit the draft's review SHALL be listed as a stopped automation, and nothing retries it until the draft changes or an admin retries it, which starts the count over.
 
 #### Scenario: Past the limit
 - **WHEN** the provider keeps failing and a draft's review has been retried `failure_retries` times
