@@ -56,6 +56,10 @@ REWRITES: dict[tuple[str, str], str] = {
         "startup moves media bytes to the byte store, and an archive's bytes "
         "are restored there"
     ),
+    ("mycelium-prompts.db", "draft_review_settings"): (
+        "startup and restore save the review controls without the former "
+        "`application_enabled` switch"
+    ),
 }
 
 

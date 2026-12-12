@@ -625,14 +625,14 @@ def _archive_review_settings(conn: sqlite3.Connection, out_path: Path) -> bool:
 
 
 def _archived_review_settings(staging: Path, required: bool) -> ControlSnapshot | None:
-    from .draft_review_settings import ControlSnapshot
+    from .draft_review_settings import ControlSnapshot, read_stored
 
     path = staging / "draft-review-settings.json"
     if not path.exists():
         if required:
             raise ValueError("Archive is missing its saved draft review settings")
         return None
-    snapshot = ControlSnapshot.model_validate_json(path.read_text(encoding="utf-8"))
+    snapshot = read_stored(ControlSnapshot, path.read_text(encoding="utf-8"))
     if snapshot.source != "saved" or snapshot.revision < 1:
         raise ValueError("Archive contains invalid saved draft review settings")
     return snapshot

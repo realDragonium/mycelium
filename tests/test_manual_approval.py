@@ -75,7 +75,6 @@ def test_manual_approval_recovers_claim_after_restart(
     def automated_check(*args, **kwargs):
         raise AssertionError("Manual approval must not run automated review checks")
 
-    monkeypatch.setattr(draft_application, "_reviewed_apply_enabled", automated_check)
     monkeypatch.setattr(
         draft_application, "_review_knowledge_preconditions", automated_check
     )

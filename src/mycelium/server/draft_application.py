@@ -442,12 +442,6 @@ def _attach_media(
         logger.exception("attaching a draft's media evidence failed")
 
 
-def _reviewed_apply_enabled() -> bool:
-    from .. import draft_review_settings
-
-    return draft_review_settings.load_controls(prompts_db()).application_enabled
-
-
 def substrate_application_result(
     application_id: str,
 ) -> DraftReplay | None:
@@ -535,14 +529,14 @@ def approve_draft(
 @tool(role="writer", real_role=True)
 def apply_reviewed_draft(draft_id: str, review_id: str) -> ReviewedApplicationReceipt:
     """Apply an accepted exact-version review with durable replay recovery."""
-    from .. import drafts_store
+    from .. import draft_review_settings, drafts_store
 
     principal = _identified_principal()
     conn = drafts_db()
     embed_draft_ahead(draft_id)
     with store.write_lock():
-        if not _reviewed_apply_enabled():
-            raise ValueError("reviewed draft application is disabled")
+        if draft_review_settings.load_controls(prompts_db()).mode != "auto-apply":
+            raise ValueError("reviewed draft application needs auto-apply mode")
         stale_knowledge = False
         with store.transaction(conn):
             draft = drafts_store.get_draft(conn, draft_id)

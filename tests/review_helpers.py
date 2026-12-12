@@ -38,7 +38,7 @@ def correction(action: str, **fields: object) -> Correction:
 
 
 @contextmanager
-def _app(tmp_path, monkeypatch, *, application_enabled=False):
+def _app(tmp_path, monkeypatch, *, auto_apply=False):
     monkeypatch.setenv("MYCELIUM_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("MYCELIUM_AUTH", "off")
     store.reset_substrate()
@@ -52,8 +52,8 @@ def _app(tmp_path, monkeypatch, *, application_enabled=False):
     app = create_app()
 
     with TestClient(app) as client:
-        if application_enabled:
-            _set_review_controls(application_enabled=True)
+        if auto_apply:
+            _set_review_controls(mode="auto-apply")
         yield client
 
 
@@ -93,7 +93,6 @@ def _set_review_model(model):
 @pytest.fixture
 def running_app(tmp_path, monkeypatch):
     monkeypatch.setenv("MYCELIUM_DRAFT_REVIEW_MODE", "off")
-    monkeypatch.delenv("MYCELIUM_REVIEWED_APPLY", raising=False)
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
     monkeypatch.setattr(draft_review_runs, "RUNNER", lambda context: _assessment())
     with _app(tmp_path, monkeypatch) as client:
@@ -155,5 +154,4 @@ def _supporting_statement():
 
 
 def _automatic():
-    _set_review_controls(mode="review-and-apply")
-    _set_review_controls(application_enabled=True)
+    _set_review_controls(mode="auto-apply")

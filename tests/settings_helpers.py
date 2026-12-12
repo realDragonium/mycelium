@@ -64,7 +64,6 @@ def set_review_controls(
     *,
     mode: Mode | None = None,
     reviewer_id: str | None = None,
-    application_enabled: bool | None = None,
     alias_decisions: bool | None = None,
     answer_questions: bool | None = None,
     reject_refused: bool | None = None,
@@ -75,9 +74,6 @@ def set_review_controls(
     controls = draft_review_settings.Controls(
         mode=current.mode if mode is None else mode,
         reviewer_id=current.reviewer_id if reviewer_id is None else reviewer_id,
-        application_enabled=current.application_enabled
-        if application_enabled is None
-        else application_enabled,
         alias_decisions=current.alias_decisions
         if alias_decisions is None
         else alias_decisions,

@@ -1011,9 +1011,6 @@ def test_export_without_a_prompts_db_carries_no_prompts_section(tmp_path):
 
     settings_conn = prompt_store.connect(dst / backup.PROMPTS_DB_NAME)
     try:
-        assert not draft_review_settings.load_controls(
-            settings_conn
-        ).application_enabled
         assert draft_review_settings.load_controls(settings_conn).mode == "off"
     finally:
         settings_conn.close()

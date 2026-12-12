@@ -45,8 +45,7 @@ def answer_server(tmp_path, monkeypatch):
             runtime.auth_db(), name="Reviewer", role="writer", type="service"
         )
     set_review_controls(
-        mode="review-and-apply",
-        application_enabled=True,
+        mode="auto-apply",
         answer_questions=True,
         reviewer_id=reviewer,
         auto_apply="with_corrections",
@@ -321,7 +320,7 @@ def test_external_runs_and_model_answer_limit_skip_the_attempt(provider, model_a
         run_id="drv_answer",
         draft_id="drf_123456789abc",
         status="completed",
-        mode="review-and-apply",
+        mode="auto-apply",
         draft_revision=1,
         provider=provider,
         model=None if provider == "agent" else "gpt-fixture",
@@ -338,7 +337,7 @@ def test_external_runs_and_model_answer_limit_skip_the_attempt(provider, model_a
         ],
     )
     settings = draft_review_settings.Snapshot(
-        mode="review-and-apply", answer_questions=True, model="gpt-fixture"
+        mode="auto-apply", answer_questions=True, model="gpt-fixture"
     )
     called = False
 
