@@ -38,7 +38,7 @@ class NeedsClarification(BaseModel):
     #: the clarifying question to hand back to the caller.
     question: str
     #: each: a candidate interpretation + the topics/entities it would pull.
-    candidates: list[dict[str, object]] = Field(default_factory=list)
+    candidates: list[dict[str, str]] = Field(default_factory=list)
     #: what recon established, so the caller has context.
     known_so_far: str
     trace: dict[str, object] = Field(default_factory=dict)
