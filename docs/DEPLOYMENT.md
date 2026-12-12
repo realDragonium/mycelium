@@ -448,8 +448,9 @@ build.
 The startup page and `/api/server-info` show the same message and
 `mycelium-http` exits with status 1. Every `mycelium` command that opens the
 instance (`serve`, `export`, `snapshot-indexes`, `docs-site`, `users`) prints
-it and exits with status 1. The check only reads the databases. A `mycelium.db`
-at `user_version` 0 that already holds tables is from before versions were
+it and exits with status 1. The check only reads the databases: the database
+files stay as they were, though SQLite can create or rewrite their `-wal` and
+`-shm` sidecar files while reading. A `mycelium.db` at `user_version` 0 that already holds tables is from before versions were
 recorded and is refused the same way.
 
 Each database commits its own upgrade, so `mycelium.db` can be at schema
@@ -457,7 +458,8 @@ version 32 beside a `mycelium-auth.db` or `mycelium-drafts.db` that v0.8.4
 never finished upgrading: its start was interrupted, or the file was restored
 from an older backup. The same check refuses that instance too, naming the
 file, when a table in it lacks a column v0.8.4 leaves or still has one v0.8.4
-drops. Start it once on v0.8.4 until it is ready.
+drops. Start it once on v0.8.4 until it is ready. Tables Mycelium does not
+create are ignored.
 
 A data directory that holds other databases but no `mycelium.db`, or one
 without tables, is refused as well: that is a restore that lost its

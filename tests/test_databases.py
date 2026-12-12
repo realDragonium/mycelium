@@ -198,7 +198,7 @@ def test_a_shipped_instance_is_admitted(tmp_path):
 @pytest.mark.parametrize(
     "name,change",
     [
-        ("mycelium-auth.db", "ALTER TABLE mcp_tokens DROP COLUMN prev_expires_at"),
+        ("mycelium-auth.db", "ALTER TABLE oauth_codes DROP COLUMN resource"),
         ("mycelium-auth.db", "ALTER TABLE users ADD COLUMN audience_id TEXT"),
         ("mycelium-drafts.db", "ALTER TABLE draft_ops DROP COLUMN evidence_json"),
         ("mycelium-drafts.db", "ALTER TABLE agent_tasks DROP COLUMN releases"),
@@ -217,3 +217,19 @@ def test_a_database_the_floor_release_did_not_finish_is_refused_untouched(
         databases.require_openable(data_dir)
 
     assert {path.name: path.read_bytes() for path in data_dir.iterdir()} == before
+
+
+@pytest.mark.parametrize(
+    "foreign",
+    [
+        "CREATE VIRTUAL TABLE local_search USING fts5(title, body)",
+        'CREATE TABLE "local-audit" (id INTEGER)',
+    ],
+)
+def test_tables_the_build_does_not_own_are_ignored(tmp_path, foreign):
+    data_dir = tmp_path / "data"
+    _load(_FIXTURES[0], data_dir)
+    with closing(sqlite3.connect(data_dir / "mycelium-drafts.db")) as conn:
+        conn.execute(foreign)
+
+    databases.require_openable(data_dir)

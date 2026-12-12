@@ -94,20 +94,18 @@ def _require_upgraded_tables(data_dir: Path) -> None:
     for name, migrate in upgrades.items():
         if not _present(data_dir / name):
             continue
+        expected = _columns_after(migrate, [])
+        assert expected is not None
+        # Only this build's tables: what else the file holds is not its to judge.
         with closing(read_only(data_dir / name)) as conn:
             found = [
                 sql
-                for (sql,) in conn.execute(
-                    "SELECT sql FROM sqlite_master WHERE sql IS NOT NULL "
-                    "AND name NOT LIKE 'sqlite_%' ORDER BY rowid"
+                for table, sql in conn.execute(
+                    "SELECT name, sql FROM sqlite_master WHERE type = 'table'"
                 )
+                if table in expected
             ]
-        expected = _columns_after(migrate, [])
-        assert expected is not None
-        upgraded = _columns_after(migrate, found)
-        if upgraded is None or any(
-            upgraded[table] != columns for table, columns in expected.items()
-        ):
+        if _columns_after(migrate, found) != expected:
             raise migrations.BelowUpgradeFloor(
                 f"{name} in {data_dir} does not have the tables "
                 f"{migrations.FLOOR_RELEASE} leaves, so its upgrade there did "
@@ -132,16 +130,13 @@ def _columns_after(
             migrate(conn)
         except sqlite3.Error:
             return None
-        tables = [
-            name
-            for (name,) in conn.execute(
-                "SELECT name FROM sqlite_master WHERE type = 'table'"
-            )
-        ]
-        return {
-            table: {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
-            for table in tables
-        }
+        columns: dict[str, set[str]] = {}
+        for table, column in conn.execute(
+            "SELECT m.name, c.name FROM sqlite_master m, pragma_table_info(m.name) c "
+            "WHERE m.type = 'table'"
+        ):
+            columns.setdefault(table, set()).add(column)
+        return columns
 
 
 def read_only(path: Path) -> sqlite3.Connection:

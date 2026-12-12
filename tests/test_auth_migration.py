@@ -195,3 +195,14 @@ def test_failed_copy_rolls_back_rebuild_and_can_be_retried(table):
         assert auth_store._drop_role_check(conn) is False
     finally:
         conn.close()
+
+
+def test_migrate_adds_the_previous_expiry_a_stopped_start_left_out():
+    conn = auth_store.connect(":memory:")
+    auth_store.migrate(conn)
+    conn.execute("ALTER TABLE mcp_tokens DROP COLUMN prev_expires_at")
+
+    auth_store.migrate(conn)
+
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(mcp_tokens)")}
+    assert {"prev_hash", "prev_expires_at"} <= columns

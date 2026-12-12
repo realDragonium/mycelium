@@ -218,6 +218,9 @@ def reset() -> None:
 
 
 def migrate(conn: sqlite3.Connection) -> None:
+    # Before the schema script, whose `mcp_tokens_prev_hash` index needs the
+    # column.
+    _add_token_overlap_columns(conn)
     conn.executescript(AUTH_SCHEMA)
     if _drop_role_check(conn):
         # The rebuild dropped the tables' indexes with them.
@@ -225,6 +228,16 @@ def migrate(conn: sqlite3.Connection) -> None:
     _retire_asker_role(conn)
     _expire_legacy_oauth_tokens(conn)
     conn.commit()
+
+
+def _add_token_overlap_columns(conn: sqlite3.Connection) -> None:
+    """Add `mcp_tokens.prev_hash` and `prev_expires_at` where either is
+    missing. v0.8.4 added the second only together with the first, so a start
+    stopped between the two left a table no later start of it completes."""
+    columns = {r["name"] for r in conn.execute("PRAGMA table_info(mcp_tokens)")}
+    for column in ("prev_hash", "prev_expires_at"):
+        if columns and column not in columns:
+            conn.execute(f"ALTER TABLE mcp_tokens ADD COLUMN {column} TEXT")
 
 
 # Long enough that a client in daily use is not cut off by the upgrade itself.
