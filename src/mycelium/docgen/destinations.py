@@ -4,8 +4,8 @@ A destination is a reviewable place a generated document can be submitted to.
 Administrators configure repositories, branches, and path templates in saved
 settings.
 
-The generic configuration carries destination-specific settings without
-interpreting them. Each implementation validates and uses its own settings.
+GitHub is the only backend; `github_destination.GitHubConfig` is the validated
+configuration.
 """
 
 from __future__ import annotations
@@ -16,9 +16,13 @@ import string
 import threading
 from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from .. import quarantine
 from .schema import PullRequestState
+
+if TYPE_CHECKING:
+    from .github_destination import GitHubConfig
 
 
 class DestinationError(RuntimeError):
@@ -26,14 +30,6 @@ class DestinationError(RuntimeError):
 
 
 _ALLOWED_FIELDS = frozenset({"slug", "guideline_set", "document_type"})
-
-
-@dataclass(frozen=True)
-class DestinationConfig:
-    name: str
-    type: str
-    path_template: str
-    settings: object
 
 
 @dataclass(frozen=True)
@@ -78,14 +74,14 @@ class Delivery:
         }
 
 
-def load_destinations() -> dict[str, DestinationConfig]:
+def load_destinations() -> dict[str, GitHubConfig]:
     from .. import product_settings
 
     settings = product_settings.get(product_settings.DocumentationSettings)
     return {item.name: item.destination() for item in settings.destinations}
 
 
-def render_path(config: DestinationConfig, document: DeliveryDocument) -> str:
+def render_path(config: GitHubConfig, document: DeliveryDocument) -> str:
     try:
         path = config.path_template.format(
             slug=document.slug,
@@ -101,7 +97,7 @@ def render_path(config: DestinationConfig, document: DeliveryDocument) -> str:
 
 
 def deliver_document(
-    config: DestinationConfig,
+    config: GitHubConfig,
     document: DeliveryDocument,
     env: Mapping[str, str] | None = None,
 ) -> Delivery:
@@ -112,37 +108,15 @@ def deliver_document(
         )
     from . import github_destination  # local import: it imports this module
 
-    _require_github(config)
     return github_destination.deliver(config, document, env)
 
 
-def destination_coordinates(config: DestinationConfig) -> dict[str, str]:
-    from . import github_destination  # local import: it imports this module
-
-    _require_github(config)
-    return github_destination.coordinates(config)
-
-
 def pull_request_state(
-    config: DestinationConfig, number: int, env: Mapping[str, str] | None = None
+    config: GitHubConfig, number: int, env: Mapping[str, str] | None = None
 ) -> PullRequestState:
     from . import github_destination  # local import: it imports this module
 
-    _require_github(config)
     return github_destination.pull_request_state(config, number, env)
-
-
-def _require_github(config: DestinationConfig) -> None:
-    if config.type != "github":
-        raise DestinationError(f"destination {config.name!r} has an unsupported type")
-
-
-def _validate_github(config: DestinationConfig) -> None:
-    """Refuse a destination whose GitHub settings do not parse."""
-    from . import github_destination  # local import: it imports this module
-
-    _require_github(config)
-    github_destination.parse_config(config)
 
 
 def _validate_path_template(name: str, template: str) -> None:
@@ -181,15 +155,6 @@ def _validate_rendered_path(name: str, path: str) -> None:
         )
 
 
-def _required_string(name: str, entry: dict[str, object], field: str) -> str:
-    value = entry.get(field)
-    if not isinstance(value, str) or not value.strip():
-        raise DestinationError(
-            f"destination {name!r} is missing required field {field!r}"
-        )
-    return value
-
-
 def _scrub(text: str, secrets: list[str]) -> str:
     out = text
     for secret in secrets:
@@ -198,11 +163,11 @@ def _scrub(text: str, secrets: list[str]) -> str:
     return out
 
 
-def target_identity(config: DestinationConfig) -> str:
-    return json.dumps(destination_coordinates(config), sort_keys=True)
+def target_identity(config: GitHubConfig) -> str:
+    return json.dumps(config.coordinates(), sort_keys=True)
 
 
-def require_recorded_target(config: DestinationConfig, recorded: str | None) -> None:
+def require_recorded_target(config: GitHubConfig, recorded: str | None) -> None:
     if recorded != target_identity(config):
         raise DestinationError(
             "The document destination has changed. Use a new destination name to deliver to a different repository or branch."
@@ -243,13 +208,12 @@ def publication_lock(document_id: str) -> threading.Lock:
         return _publication_locks[document_id]
 
 
-def publishing_destination(
-    row: sqlite3.Row, name: str
-) -> tuple[DestinationConfig, str]:
+def publishing_destination(row: sqlite3.Row, name: str) -> tuple[GitHubConfig, str]:
     """Resolve a new target or reuse its recorded coordinates and approved binding."""
     from pydantic import BaseModel, ConfigDict, ValidationError
 
     from .. import github_credentials, product_settings
+    from .github_destination import GitHubConfig  # local import: it imports this module
 
     class Coordinates(BaseModel):
         model_config = ConfigDict(extra="forbid", strict=True)
@@ -269,20 +233,23 @@ def publishing_destination(
             coordinates = Coordinates.model_validate_json(
                 row["delivery_target"] or "{}"
             )
-            binding = github_credentials.documentation_settings(
+            credential = github_credentials.documentation_credential(
                 str(binding_name), coordinates.owner, coordinates.repo
             )
-            if binding["host"] != coordinates.host:
+            if credential.host != coordinates.host:
                 raise DestinationError(
                     "The recorded publishing credential is no longer authorized for this host."
                 )
-            config = DestinationConfig(
+            config = GitHubConfig(
                 name=str(recorded_name),
-                type="github",
                 path_template=str(row["delivery_path"]),
-                settings={**coordinates.model_dump(), **binding},
+                owner=coordinates.owner,
+                repo=coordinates.repo,
+                base_branch=coordinates.base_branch,
+                host=coordinates.host,
+                token_env=credential.token_env,
+                connection=credential.connection,
             )
-            _validate_github(config)
             return config, str(binding_name)
         except (ValidationError, ValueError):
             raise DestinationError(

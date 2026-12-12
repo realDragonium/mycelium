@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mycelium import draft_review_runs, quarantine, request_timing, tracing
-from mycelium.docgen import destinations
+from mycelium.docgen import destinations, github_destination
 from mycelium.http import create_app, main
 from mycelium.server import startup
 from settings_helpers import set_review_controls
@@ -143,7 +143,15 @@ def test_quarantine_turns_review_and_delivery_off_without_saving(tmp_path, monke
         assert draft_review_runs.mode() == "off"
         assert client.get("/api/draft-review/settings").json()["mode"] == "review-only"
         assert client.get("/api/server-info").json()["quarantine"] is True
-        config = destinations.DestinationConfig("docs", "github", "docs/{slug}.md", {})
+        config = github_destination.GitHubConfig(
+            name="docs",
+            path_template="docs/{slug}.md",
+            owner="acme",
+            repo="handbook",
+            base_branch="main",
+            host="github.com",
+            token_env="DOCS_GITHUB_TOKEN",
+        )
         with pytest.raises(destinations.DestinationError, match="quarantine"):
             destinations.deliver_document(config, None)
 
