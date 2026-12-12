@@ -7,6 +7,7 @@ import pytest
 from mycelium import auth, drafts_store, runtime, server, store
 from mycelium.server import authoring, draft_application
 from review_helpers import _accepted_review, _app, _principal
+from settings_helpers import set_review_controls
 
 
 def _submitted_entity_draft():
@@ -367,6 +368,37 @@ def test_commit_before_finalization_recovers_without_replay(tmp_path, monkeypatc
             .fetchone()
         )
         assert "finalization failed" in attempt["failure"]
+
+
+def test_a_claimed_application_finishes_in_any_mode_but_none_starts(
+    tmp_path, monkeypatch
+):
+    with _app(tmp_path, monkeypatch, auto_apply=True):
+        claimed_id = _submitted_entity_draft()
+        waiting_id = _submitted_entity_draft()
+        token = _principal()
+        claimed = _accepted_review(claimed_id)
+        waiting = _accepted_review(waiting_id)
+        original = draft_application._apply_claimed_draft
+
+        def interrupt_once(*args, **kwargs):
+            monkeypatch.setattr(draft_application, "_apply_claimed_draft", original)
+            raise RuntimeError("Application interrupted")
+
+        monkeypatch.setattr(draft_application, "_apply_claimed_draft", interrupt_once)
+        try:
+            with pytest.raises(RuntimeError, match="interrupted"):
+                server.apply_reviewed_draft(claimed_id, claimed["review_id"])
+            set_review_controls(mode="review-only")
+            with pytest.raises(ValueError, match="needs auto-apply mode"):
+                server.apply_reviewed_draft(waiting_id, waiting["review_id"])
+            resumed = server.apply_reviewed_draft(claimed_id, claimed["review_id"])
+        finally:
+            auth.current_principal.reset(token)
+
+        assert resumed["applied"] == 1
+        assert server.get_draft(claimed_id)["status"] == "approved"
+        assert server.get_draft(waiting_id)["status"] == "submitted"
 
 
 def test_interrupted_claim_with_stale_knowledge_is_failed(tmp_path, monkeypatch):

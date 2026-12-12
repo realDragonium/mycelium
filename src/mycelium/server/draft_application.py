@@ -535,8 +535,6 @@ def apply_reviewed_draft(draft_id: str, review_id: str) -> ReviewedApplicationRe
     conn = drafts_db()
     embed_draft_ahead(draft_id)
     with store.write_lock():
-        if draft_review_settings.load_controls(prompts_db()).mode != "auto-apply":
-            raise ValueError("reviewed draft application needs auto-apply mode")
         stale_knowledge = False
         with store.transaction(conn):
             draft = drafts_store.get_draft(conn, draft_id)
@@ -547,6 +545,15 @@ def apply_reviewed_draft(draft_id: str, review_id: str) -> ReviewedApplicationRe
             if existing is not None and existing["status"] == "committed":
                 stored: DraftReplay = _json.loads(existing["result_json"])
                 return {"application_id": existing["id"], **stored, "recovered": True}
+            # An application already claimed is finished in any mode; a
+            # draft with one cannot be approved by hand either.
+            resuming = existing is not None and existing["status"] == "claimed"
+            if (
+                not resuming
+                and draft_review_settings.load_controls(prompts_db()).mode
+                != "auto-apply"
+            ):
+                raise ValueError("reviewed draft application needs auto-apply mode")
             if drafts_store.status_for(draft) != "submitted":
                 raise ValueError("only submitted drafts can be applied")
             if review["outcome"] not in ("accepted", "refined"):
