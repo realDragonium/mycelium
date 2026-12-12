@@ -478,17 +478,18 @@ def test_first_publication_requests_share_one_lock(
     assert locks[0] is locks[1]
 
 
-def test_legacy_delivery_refresh_preserves_proven_revision_and_updates_receipt(
+def test_redelivering_a_revision_updates_its_receipt(
     db: sqlite3.Connection,
 ) -> None:
     document_id = document(db)
-    coordinates = {
-        "host": "github.com",
-        "owner": "team",
-        "repo": "handbook",
-        "base_branch": "main",
-    }
-    target = json.dumps(coordinates)
+    target = json.dumps(
+        {
+            "host": "github.com",
+            "owner": "team",
+            "repo": "handbook",
+            "base_branch": "main",
+        }
+    )
     docs_store.record_delivery(
         db,
         document_id,
@@ -510,7 +511,9 @@ def test_legacy_delivery_refresh_preserves_proven_revision_and_updates_receipt(
         path="docs/policy.md",
         reference="replacement-pr",
         content_revision="known-sha",
-        target=json.dumps(coordinates, sort_keys=True),
+        target=target,
+        revision=1,
+        binding="rotated",
     )
 
     current = docs_store.get_document(db, document_id)
@@ -522,95 +525,12 @@ def test_legacy_delivery_refresh_preserves_proven_revision_and_updates_receipt(
     assert (
         docs_store.serialize_document(current)["delivery_status"] == "changes_pending"
     )
-    assert current["delivery_binding"] == "approved"
     assert receipt["reference"] == current["delivery_reference"] == "replacement-pr"
-    assert receipt["binding"] == "approved"
-    assert (
-        json.loads(receipt["target"])
-        == json.loads(current["delivery_target"])
-        == coordinates
-    )
-
-    # An explicit binding change updates both views of the same publication.
-    docs_store.record_delivery(
-        db,
-        document_id,
-        destination="docs",
-        path="docs/policy.md",
-        reference="replacement-pr",
-        content_revision="known-sha",
-        target=target,
-        revision=1,
-        binding="rotated",
-    )
-    assert docs_store.get_document(db, document_id)["delivery_binding"] == "rotated"
-    assert (
-        db.execute(
-            "SELECT binding FROM generated_document_deliveries WHERE document_id=? AND revision=1",
-            (document_id,),
-        ).fetchone()["binding"]
-        == "rotated"
-    )
+    assert receipt["binding"] == current["delivery_binding"] == "rotated"
+    assert receipt["target"] == current["delivery_target"] == target
 
 
-@pytest.mark.parametrize("change", ["content", "target"])
-def test_legacy_delivery_cannot_attribute_changed_content_or_borrow_new_target_binding(
-    db: sqlite3.Connection,
-    change: str,
-) -> None:
-    document_id = document(db)
-    coordinates = {
-        "host": "github.com",
-        "owner": "team",
-        "repo": "handbook",
-        "base_branch": "main",
-    }
-    target = json.dumps(coordinates)
-    docs_store.record_delivery(
-        db,
-        document_id,
-        destination="docs",
-        path="docs/policy.md",
-        reference="known-pr",
-        content_revision="known-sha",
-        target=target,
-        revision=1,
-        binding="approved",
-    )
-    original_receipt = dict(
-        db.execute(
-            "SELECT * FROM generated_document_deliveries WHERE document_id=?",
-            (document_id,),
-        ).fetchone()
-    )
-
-    docs_store.record_delivery(
-        db,
-        document_id,
-        destination="docs",
-        path="docs/policy.md",
-        reference="new-pr",
-        content_revision="changed-sha" if change == "content" else "known-sha",
-        target=target
-        if change == "content"
-        else json.dumps({**coordinates, "repo": "different"}),
-    )
-
-    current = docs_store.get_document(db, document_id)
-    assert current["published_revision"] is None
-    assert current["delivery_binding"] == ("approved" if change == "content" else None)
-    assert (
-        dict(
-            db.execute(
-                "SELECT * FROM generated_document_deliveries WHERE document_id=?",
-                (document_id,),
-            ).fetchone()
-        )
-        == original_receipt
-    )
-
-
-def test_explicit_receipt_without_coordinates_keeps_unknown_target_consistent(
+def test_legacy_receipt_with_unknown_target_survives_an_archive_round_trip(
     db: sqlite3.Connection,
     tmp_path: Path,
 ) -> None:
@@ -618,22 +538,20 @@ def test_explicit_receipt_without_coordinates_keeps_unknown_target_consistent(
     from mycelium.docgen import destinations
 
     document_id = document(db)
-    docs_store.record_delivery(
-        db,
-        document_id,
-        destination="legacy",
-        path="docs/policy.md",
-        reference="legacy-pr",
-        content_revision="known-sha",
-        revision=1,
-    )
-    current = docs_store.get_document(db, document_id)
-    receipt = db.execute(
-        "SELECT * FROM generated_document_deliveries WHERE document_id=?",
-        (document_id,),
-    ).fetchone()
-    assert current["delivery_target"] == receipt["target"] == "{}"
-    assert current["delivery_binding"] is receipt["binding"] is None
+    with db:
+        db.execute(
+            "UPDATE generated_documents SET delivery_destination = 'legacy', "
+            "delivery_path = 'docs/policy.md', delivery_reference = 'legacy-pr', "
+            "delivery_content_revision = 'known-sha', delivery_target = '{}', "
+            "published_revision = 1 WHERE id = ?",
+            (document_id,),
+        )
+        db.execute(
+            "INSERT INTO generated_document_deliveries "
+            "(document_id, revision, destination, target, path, reference, content_revision) "
+            "VALUES (?, 1, 'legacy', '{}', 'docs/policy.md', 'legacy-pr', 'known-sha')",
+            (document_id,),
+        )
     documentation_archive._validate_history(db)
 
     destinations.bind_legacy_deliveries(db)
@@ -667,14 +585,13 @@ def test_legacy_startup_attributes_receipt_after_target_binding(
     git_revision = hashlib.sha1(
         f"blob {len(body)}\0".encode() + body, usedforsecurity=False
     ).hexdigest()
-    docs_store.record_delivery(
-        db,
-        document_id,
-        destination="docs",
-        path="docs/policy.md",
-        reference="legacy-pr",
-        content_revision=git_revision,
-    )
+    with db:
+        db.execute(
+            "UPDATE generated_documents SET delivery_destination = 'docs', "
+            "delivery_path = 'docs/policy.md', delivery_reference = 'legacy-pr', "
+            "delivery_content_revision = ? WHERE id = ?",
+            (git_revision, document_id),
+        )
 
     docs_store.migrate(db)
     assert docs_store.get_document(db, document_id)["published_revision"] is None

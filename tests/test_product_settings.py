@@ -237,15 +237,12 @@ def test_document_destination_change_refuses_old_delivery_coordinates(db, monkey
     document_id = docs_store.upsert_document(
         conn, slug="page", title="Page", body="Old"
     )
-    docs_store.record_delivery(
-        conn,
-        document_id,
-        destination="docs",
-        path="docs/page.md",
-        reference="https://github.com/acme/original/pull/1",
-        content_revision="a" * 40,
-        target=destinations.target_identity(admitted["docs"]),
-    )
+    with conn:
+        conn.execute(
+            "UPDATE generated_documents SET delivery_destination = 'docs', "
+            "delivery_target = ? WHERE id = ?",
+            (destinations.target_identity(admitted["docs"]), document_id),
+        )
     row = docs_store.get_document(conn, document_id)
     recorded, _ = destinations.publishing_destination(row, "docs")
     assert recorded.repo == "original"

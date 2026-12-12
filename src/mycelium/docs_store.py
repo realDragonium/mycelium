@@ -1188,17 +1188,13 @@ def record_delivery(
     path: str,
     reference: str,
     content_revision: str,
-    expected_body_digest: str | None = None,
-    target: str | None = None,
-    revision: int | None = None,
-    binding: str | None = None,
+    target: str,
+    revision: int,
+    binding: str,
     pull_request_number: int | None = None,
 ) -> None:
-    """Record a completed delivery without accepting or rewriting content.
-
-    Legacy omissions retain a known revision only for the same delivered content
-    and location. A credential binding may carry forward only at the same target;
-    missing metadata never authorizes a changed publication destination.
+    """Record a completed delivery of one revision without accepting or
+    rewriting content.
 
     A delivery always leaves its pull request open. A caller that does not report the number keeps the known one
     for the same review URL; for a new URL the number is unknown, not stale.
@@ -1208,32 +1204,10 @@ def record_delivery(
         current = get_document(conn, document_id)
         if current is None:
             raise ValueError(f"generated document not found: {document_id}")
-        if expected_body_digest is not None and revision is None:
-            if body_digest(str(current["body"])) != expected_body_digest:
-                raise ValueError(
-                    "document changed while delivery was in progress; retry delivery"
-                )
-        same_target = (
-            destination == current["delivery_destination"]
-            and target is not None
-            and current["delivery_target"] is not None
-            and json.loads(target) == json.loads(current["delivery_target"])
-        )
-        if binding is None and same_target:
-            binding = current["delivery_binding"]
         if pull_request_number is None and reference == current["delivery_reference"]:
             pull_request_number = current["pull_request_number"]
-        if (
-            revision is None
-            and same_target
-            and path == current["delivery_path"]
-            and content_revision == current["delivery_content_revision"]
-        ):
-            revision = current["published_revision"]
-        if revision is not None:
-            if get_revision(conn, document_id, revision) is None:
-                raise ValueError("generated document revision not found")
-            target = target if target is not None else "{}"
+        if get_revision(conn, document_id, revision) is None:
+            raise ValueError("generated document revision not found")
         cursor = conn.execute(
             "UPDATE generated_documents SET delivery_destination = ?, "
             "delivery_path = ?, delivery_reference = ?, "
@@ -1257,27 +1231,26 @@ def record_delivery(
         )
         if cursor.rowcount != 1:
             raise ValueError(f"generated document not found: {document_id}")
-        if revision is not None:
-            conn.execute(
-                "INSERT INTO generated_document_deliveries "
-                "(document_id, revision, destination, binding, target, path, reference, content_revision, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
-                "ON CONFLICT(document_id, revision) DO UPDATE SET "
-                "destination = excluded.destination, binding = excluded.binding, "
-                "target = excluded.target, path = excluded.path, "
-                "reference = excluded.reference, content_revision = excluded.content_revision, created_at = excluded.created_at",
-                (
-                    document_id,
-                    revision,
-                    destination,
-                    binding,
-                    target or "{}",
-                    path,
-                    reference,
-                    content_revision,
-                    _now(),
-                ),
-            )
+        conn.execute(
+            "INSERT INTO generated_document_deliveries "
+            "(document_id, revision, destination, binding, target, path, reference, content_revision, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(document_id, revision) DO UPDATE SET "
+            "destination = excluded.destination, binding = excluded.binding, "
+            "target = excluded.target, path = excluded.path, "
+            "reference = excluded.reference, content_revision = excluded.content_revision, created_at = excluded.created_at",
+            (
+                document_id,
+                revision,
+                destination,
+                binding,
+                target,
+                path,
+                reference,
+                content_revision,
+                _now(),
+            ),
+        )
         conn.commit()
     except Exception:
         conn.rollback()
