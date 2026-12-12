@@ -31,7 +31,7 @@ def client(tmp_path, monkeypatch):
     assume_configured_models(monkeypatch)
     prompts: list[str] = []
 
-    def runner(prompt, *, guideline_set, document_type):
+    def runner(prompt, *, guideline_set, document_type, **_):
         prompts.append(prompt)
         return {
             "outcome": "document_written",
@@ -41,7 +41,7 @@ def client(tmp_path, monkeypatch):
             "statement_ids": [],
         }
 
-    doc_runs.RUNNER = runner
+    monkeypatch.setattr(doc_runs, "_default_runner", runner)
     try:
         with _app(tmp_path, monkeypatch) as client:
             client.run_prompts = prompts
@@ -49,7 +49,6 @@ def client(tmp_path, monkeypatch):
     finally:
         documentation_planning.runs.wait_all()
         doc_runs.runs.wait_all()
-        doc_runs.RUNNER = None
 
 
 def _profile(**slots: str) -> None:

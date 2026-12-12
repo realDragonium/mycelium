@@ -12,15 +12,9 @@ in its original order. A running run starts from scratch, which is safe because
 its only lasting effect is its final document write; a run that had already
 written its document is finished as written.
 
-The runner hands back the DOCUMENT — slug, title, body — and this module
-persists it. That is what lets the whole executor be
-proven against a stub returning a canned document, and it puts the write where
-the run id and the connection already are, so `last_run_id` needs no extra
-plumbing to be correct.
-
-`RUNNER` is that seam's override. Left None — which is the normal case — a
-run drives `docgen.run_docgen`; tests set it to a stub, and an explicit
-`runner=` argument beats both.
+The generation loop hands back the DOCUMENT — slug, title, body — and this
+module persists it. That puts the write where the run id and the connection
+already are, so `last_run_id` needs no extra plumbing to be correct.
 
 Which document a run writes is decided here, before the run starts, and never
 by the model. A revision names its document; a request naming an anchor entity
@@ -67,7 +61,6 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
-RUNNER: Callable[..., Any] | None = None
 QUARANTINE_RESTART_ERROR = (
     "Interrupted by a server restart; this server runs in quarantine, so it was "
     "not started again. Retry starts it again."
@@ -86,7 +79,6 @@ def start_run(
     created_by: str | None,
     conn: sqlite3.Connection,
     provider: Provider | Literal["agent"] | None = None,
-    runner: Callable[..., Any] | None = None,
     target_document_id: str | None = None,
     expected_revision: int | None = None,
     anchor_entity_id: str | None = None,
@@ -106,9 +98,6 @@ def start_run(
     agent, queues the run for an outside agent (`docgen.external`) instead
     of starting a worker.
     """
-    # Explicit argument wins; the module-level RUNNER hook only fills in when
-    # no runner is passed (tests monkeypatch RUNNER, HTTP callers pass none).
-    selected_runner = runner or RUNNER or _default_runner
     selection = model_settings.get("docgen")
     agent = provider == "agent" or (provider is None and selection.external_agent)
     review = selection.agent_review if agent else "server"
@@ -190,7 +179,6 @@ def start_run(
                 prompt,
                 guideline_set,
                 document_type,
-                selected_runner,
                 config,
                 target,
                 profiles,
@@ -400,7 +388,6 @@ def _launch(
     prompt: str,
     guideline_set: str | None,
     document_type: str | None,
-    runner: Callable[..., Any],
     config: DocgenConfig,
     target: RevisionTarget | None,
     profiles: CatalogueSnapshot | None,
@@ -430,7 +417,7 @@ def _launch(
             guideline_set,
             document_type,
             db_path,
-            runner,
+            _default_runner,
             config,
             target,
             profiles,
@@ -771,9 +758,8 @@ def _execute_run(
                 cited_statements=payload.get("cited_statements"),
                 concept_links=payload.get("concept_links") or (),
                 flows=payload.get("flows") or (),
-                # The loop and DocumentWritten enforce that review ran. This
-                # overridable runner seam accepts older canned runners instead
-                # of making their missing record fatal; the store writes `{}`.
+                # The loop and DocumentWritten enforce that review ran; a
+                # result without the record is stored with `{}`.
                 review=payload.get("review"),
                 run_id=run_id,
                 updates=revision_target.document.id

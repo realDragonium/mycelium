@@ -273,20 +273,23 @@ def test_unknown_duplicate_and_dismissed_proposals_are_dropped():
 def client(tmp_path, monkeypatch):
     from test_prompt_texts import _app
 
-    doc_runs.RUNNER = lambda prompt, *, guideline_set, document_type: {
-        "outcome": "document_written",
-        "slug": "export-invoices",
-        "title": "Export invoices",
-        "body": "# Export invoices\n",
-        "statement_ids": ["stm_x"],
-    }
+    monkeypatch.setattr(
+        doc_runs,
+        "_default_runner",
+        lambda prompt, *, guideline_set, document_type, **_: {
+            "outcome": "document_written",
+            "slug": "export-invoices",
+            "title": "Export invoices",
+            "body": "# Export invoices\n",
+            "statement_ids": ["stm_x"],
+        },
+    )
     try:
         with _app(tmp_path, monkeypatch) as client:
             yield client
     finally:
         documentation_planning.runs.wait_all()
         doc_runs.runs.wait_all()
-        doc_runs.RUNNER = None
 
 
 def _profile() -> None:
@@ -389,13 +392,13 @@ def test_a_batch_beyond_the_run_limit_queues_in_order(client, monkeypatch):
     set_product(product_settings.ConcurrencySettings(documentation_runs=1))
     set_product(product_settings.DocumentationPlanningSettings(approve_batch=3))
     release = threading.Event()
-    written = doc_runs.RUNNER
+    written = doc_runs._default_runner
 
-    def runner(prompt, *, guideline_set, document_type):
+    def runner(prompt, *, guideline_set, document_type, **_):
         release.wait()
         return written(prompt, guideline_set=guideline_set, document_type=document_type)
 
-    doc_runs.RUNNER = runner
+    doc_runs._default_runner = runner
     conn = server._db()
     with store.transaction(conn):
         statement = store.create_statement(conn, "capability", "invoices export")
@@ -447,7 +450,9 @@ def test_an_approved_item_that_wrote_nothing_is_retried_from_the_plan(
             "passed": False,
         },
     }
-    doc_runs.RUNNER = lambda prompt, *, guideline_set, document_type: refusal
+    doc_runs._default_runner = lambda prompt, *, guideline_set, document_type, **_: (
+        refusal
+    )
     conn = server._db()
     with store.transaction(conn):
         statement = store.create_statement(conn, "capability", "invoices have limits")
@@ -966,12 +971,14 @@ def test_an_item_whose_run_gave_up_is_not_proposed_again_until_a_person_retries(
     [statement] = _statements(1)
     call, _prompts = _answer(_item(statement_ids=[statement]))
     monkeypatch.setattr(documentation_planning, "_call", call)
-    written = doc_runs.RUNNER
+    written = doc_runs._default_runner
     refusal = {
         "outcome": "nothing_written",
         "reason": "the document did not include export steps",
     }
-    doc_runs.RUNNER = lambda prompt, *, guideline_set, document_type: refusal
+    doc_runs._default_runner = lambda prompt, *, guideline_set, document_type, **_: (
+        refusal
+    )
     _sweep_plans()
     _sweep_plans()
     document_maintenance.sweep()
@@ -989,7 +996,7 @@ def test_an_item_whose_run_gave_up_is_not_proposed_again_until_a_person_retries(
         "given_up"
     ]
 
-    doc_runs.RUNNER = written
+    doc_runs._default_runner = written
     retried = client.post(
         f"/api/documentation/plan-items/{failed['id']}/retry", json={}
     )
