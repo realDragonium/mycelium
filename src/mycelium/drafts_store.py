@@ -30,7 +30,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Self, TypedDict
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 from . import errors, request_timing, timestamps
 from .connections import ConnectionProvider
@@ -293,7 +293,7 @@ def withdraw_empty_server_drafts(conn: sqlite3.Connection) -> int:
     return withdrawn
 
 
-def status_for(row: sqlite3.Row | dict) -> str:
+def status_for(row: sqlite3.Row) -> str:
     """Derive a draft's status from its terminal timestamps + decision."""
     if row["decided_at"]:
         return row["decision"] or "withdrawn"
@@ -388,7 +388,7 @@ def list_draft_summaries(
     *,
     label: str | None = None,
     application: str | None = None,
-) -> list[dict]:
+) -> list[dict[str, JsonValue]]:
     """`list_drafts`, serialized as `serialize_draft` would but without review
     evidence and with only a summary of each review assessment, optionally
     only those whose latest assessment has `label` or `application`."""
@@ -546,9 +546,9 @@ def add_op(
     *,
     draft_id: str,
     kind: str,
-    payload: dict,
+    payload: dict[str, JsonValue],
     created_by: str | None,
-    provenance: dict | None = None,
+    provenance: dict[str, JsonValue] | None = None,
 ) -> int:
     """Append an op to a draft; returns the new seq number. Caller must
     have already verified the draft is open — this function does not
@@ -608,7 +608,7 @@ def update_op_payload(
     conn: sqlite3.Connection,
     draft_id: str,
     operation_ref: str,
-    payload: dict,
+    payload: dict[str, JsonValue],
     *,
     expected_revision: int | None = None,
 ) -> int | None:
@@ -787,7 +787,9 @@ def record_decision(
     )
 
 
-def list_decisions(conn: sqlite3.Connection, draft_id: str) -> list[dict]:
+def list_decisions(
+    conn: sqlite3.Connection, draft_id: str
+) -> list[dict[str, JsonValue]]:
     rows = conn.execute(
         "SELECT * FROM draft_decisions WHERE draft_id = ? ORDER BY decided_at, rowid",
         (draft_id,),
@@ -941,7 +943,7 @@ def note_application_failure(
     )
 
 
-def serialize_application(row: sqlite3.Row) -> dict:
+def serialize_application(row: sqlite3.Row) -> dict[str, JsonValue]:
     return {
         "application_id": row["id"],
         "draft_id": row["draft_id"],
@@ -973,8 +975,8 @@ def serialize_draft(
     row: sqlite3.Row,
     *,
     ops: list[sqlite3.Row] | None = None,
-    decisions: list[dict] | None = None,
-) -> dict:
+    decisions: list[dict[str, JsonValue]] | None = None,
+) -> dict[str, JsonValue]:
     from . import draft_review_store
 
     out = {
@@ -991,7 +993,7 @@ def serialize_draft(
     return out
 
 
-def _draft_fields(row: sqlite3.Row) -> dict:
+def _draft_fields(row: sqlite3.Row) -> dict[str, JsonValue]:
     return {
         "id": row["id"],
         "title": row["title"],
@@ -1018,7 +1020,7 @@ def _draft_fields(row: sqlite3.Row) -> dict:
     }
 
 
-def serialize_op(row: sqlite3.Row) -> dict:
+def serialize_op(row: sqlite3.Row) -> dict[str, JsonValue]:
     return {
         "id": row["id"],
         "operation_ref": row["id"],

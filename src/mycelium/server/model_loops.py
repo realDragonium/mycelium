@@ -243,8 +243,12 @@ def connected(result: IngestResult, targets: Sequence[Target]) -> dict[str, Any]
             and not knowledge_health.has_open_gap(db(), item.statement_id)
         ]
     response = result.model_dump()
-    used = result.trace.get("tokens") or {}
-    response["tokens"] = sum(n for kind, n in used.items() if kind != "total")
+    used = result.trace.get("tokens")
+    response["tokens"] = (
+        sum(n for kind, n in used.items() if kind != "total")
+        if isinstance(used, dict)
+        else 0
+    )
     response["gaps_filed"] = gaps
     if result.outcome == "draft_created":
         response["submitted_for_review"] = _auto_submit(result.draft_id)

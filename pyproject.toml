@@ -77,19 +77,6 @@ untyped_calls_exclude = [
     "authlib.integrations.starlette_client.apps.StarletteOAuth2App.authorize_access_token",
 ]
 
-# Not yet strict: modules that still pass JSON payloads as bare `dict`. Each
-# entry relaxes only the flags its modules fail. Give the dicts a value type
-# and delete the entry; never add a module to this list.
-[[tool.mypy.overrides]]
-module = [
-    "mycelium.ask.schema",
-    "mycelium.ask.substrate",
-    "mycelium.docgen.schema",
-    "mycelium.drafts_store",
-    "mycelium.ingest.schema",
-]
-disallow_any_generics = false
-
 [tool.ruff]
 line-length = 88
 src = ["src", "tests"]
