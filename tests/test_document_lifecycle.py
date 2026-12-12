@@ -70,6 +70,7 @@ def _deliver(
         reference=f"https://github.com/acme/handbook/pull/{number or 1}",
         content_revision="a" * 40,
         revision=int(docs_store.get_document(conn, document_id)["current_revision"]),
+        binding="approved",
         pull_request_number=number,
     )
 
@@ -207,6 +208,7 @@ def test_a_delivery_that_does_not_report_its_number_keeps_the_same_pull_request(
         reference="https://github.com/acme/handbook/pull/17",
         content_revision="b" * 40,
         revision=1,
+        binding="approved",
     )
 
     pull_request = _serialized(conn, document_id)["pull_request"]
