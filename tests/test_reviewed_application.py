@@ -10,11 +10,11 @@ from review_helpers import _accepted_review, _app, _principal
 from settings_helpers import set_review_controls
 
 
-def _submitted_entity_draft():
+def _submitted_entity_draft(name="Reviewed"):
     token = _principal("drafter")
     session = auth.current_session_id.set("review-test")
     try:
-        queued = server.upsert_entity(name="Reviewed", description="ready")
+        queued = server.upsert_entity(name=name, description="ready")
         server.submit_draft(queued["draft_id"])
         return queued["draft_id"]
     finally:
@@ -374,8 +374,8 @@ def test_outside_auto_apply_only_a_landed_application_is_finalized(
     tmp_path, monkeypatch
 ):
     with _app(tmp_path, monkeypatch, auto_apply=True):
-        landed_id = _submitted_entity_draft()
-        claimed_id = _submitted_entity_draft()
+        landed_id = _submitted_entity_draft("Landed")
+        claimed_id = _submitted_entity_draft("Claimed")
         token = _principal()
         landed = _accepted_review(landed_id)
         claimed = _accepted_review(claimed_id)
