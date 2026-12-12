@@ -55,10 +55,8 @@ Every module is checked with `--strict` (`strict = true` in
 `truthy-bool` and `deprecated` error codes. A new module is strict without
 being listed anywhere.
 
-The exception is the **not-yet-strict list** in `pyproject.toml`:
-modules that still pass JSON payloads as bare `dict`, with only
-`disallow_any_generics` switched off. Fix a module and take it off the
-list. Never add a module, a wildcard or a module-wide `ignore_errors`.
+No module is exempt. Never add a per-module override, a wildcard or a
+module-wide `ignore_errors`.
 
 One library limit is also configured there: `untyped_calls_exclude` names
 the single Authlib method whose stub is unannotated
