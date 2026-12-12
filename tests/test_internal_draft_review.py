@@ -170,8 +170,7 @@ def test_running_review_cannot_retain_mutation_privilege(
         return _assessment("reject")
 
     monkeypatch.setattr(draft_review_runs, "RUNNER", model)
-    _set_review_controls(mode="review-and-apply")
-    _set_review_controls(application_enabled=True)
+    _set_review_controls(mode="auto-apply")
     _request(draft_id)
     result = _result(draft_id)
     assert result["application"] == "unapplied"
@@ -183,12 +182,11 @@ def test_review_only_cannot_upgrade_inflight(running_app, monkeypatch):
     draft_id = _draft()
 
     def model(context):
-        _set_review_controls(mode="review-and-apply")
+        _set_review_controls(mode="auto-apply")
         return _assessment("reject")
 
     monkeypatch.setattr(draft_review_runs, "RUNNER", model)
     _set_review_controls(mode="review-only")
-    _set_review_controls(application_enabled=True)
     _request(draft_id)
     assert _result(draft_id)["application"] == "unapplied"
     assert server.get_draft(draft_id)["status"] == "submitted"
@@ -196,8 +194,7 @@ def test_review_only_cannot_upgrade_inflight(running_app, monkeypatch):
 
 @pytest.mark.parametrize("label", ["good", "reject"])
 def test_automatic_outcomes(running_app, monkeypatch, label):
-    _set_review_controls(mode="review-and-apply")
-    _set_review_controls(application_enabled=True)
+    _set_review_controls(mode="auto-apply")
     monkeypatch.setattr(draft_review_runs, "RUNNER", lambda context: _assessment(label))
     draft_id = _draft()
     result = _result(draft_id)
@@ -222,8 +219,7 @@ def test_corrections_apply_as_exact_reviewed_revision(running_app, monkeypatch):
         "RUNNER",
         lambda context: _assessment("changes_suggested", [fix]),
     )
-    _set_review_controls(mode="review-and-apply")
-    _set_review_controls(application_enabled=True)
+    _set_review_controls(mode="auto-apply")
     _request(draft_id)
     result = _result(draft_id)
     assert result["status"] == "completed", result
@@ -248,8 +244,7 @@ def test_edit_naming_its_own_operation_tool_still_applies(running_app, monkeypat
         "RUNNER",
         lambda context: _assessment("changes_suggested", [fix]),
     )
-    _set_review_controls(mode="review-and-apply")
-    _set_review_controls(application_enabled=True)
+    _set_review_controls(mode="auto-apply")
     _request(draft_id)
     assert _result(draft_id)["application"] == "applied"
     assert server.list_entities()["entities"][0]["description"] == "Corrected fact"
@@ -274,8 +269,7 @@ def test_correction_leaving_a_phrasing_finding_fails_naming_it(
         "RUNNER",
         lambda context: _assessment("changes_suggested", [fix]),
     )
-    _set_review_controls(mode="review-and-apply")
-    _set_review_controls(application_enabled=True)
+    _set_review_controls(mode="auto-apply")
     _request(draft_id)
     result = _result(draft_id)
     assert result["status"] == "failed"
@@ -283,13 +277,9 @@ def test_correction_leaving_a_phrasing_finding_fails_naming_it(
     assert "because" in result["previous_failure"]
 
 
-def test_default_application_gate_and_bad_reviewer(running_app, monkeypatch):
-    _set_review_controls(mode="review-and-apply")
+def test_bad_reviewer_fails_the_attempt(running_app, monkeypatch):
+    _set_review_controls(mode="auto-apply", reviewer_id="local-admin")
     draft_id = _draft()
-    assert "gate is disabled" in _result(draft_id)["detail"]
-    assert drafts_store.list_reviews(runtime.drafts_db(), draft_id) == []
-    _set_review_controls(reviewer_id="local-admin")
-    _request(draft_id, rerun=True)
     result = _result(draft_id)
     assert result["status"] == "failed"
     assert "active real writer" in result["detail"]
@@ -396,8 +386,7 @@ def test_supporting_knowledge_change_blocks_automatic_action(running_app, monkey
         return _assessment()
 
     monkeypatch.setattr(draft_review_runs, "RUNNER", model)
-    _set_review_controls(mode="review-and-apply")
-    _set_review_controls(application_enabled=True)
+    _set_review_controls(mode="auto-apply")
     _request(draft_id)
     result = _result(draft_id)
     assert result["status"] == "failed", result
@@ -411,6 +400,7 @@ def test_authoritative_support_preconditions_survive_later_apply(
 ):
     statement_id = _supporting_statement()
     draft_id = _draft()
+    _set_review_controls(mode="auto-apply")
     token = _principal()
     try:
         inspection = server.inspect_draft_review(draft_id)
@@ -439,7 +429,6 @@ def test_authoritative_support_preconditions_survive_later_apply(
                 inspection["draft_revision"],
                 conditions,
             )
-        _set_review_controls(application_enabled=True)
         with pytest.raises(ValueError, match="knowledge changed"):
             server.apply_reviewed_draft(draft_id, review["review_id"])
         assert server.get_draft(draft_id)["status"] == "submitted"
@@ -470,8 +459,7 @@ def test_failed_correction_batch_rolls_back_all_edits(running_app, monkeypatch):
         "RUNNER",
         lambda context: _assessment("changes_suggested", corrections),
     )
-    _set_review_controls(mode="review-and-apply")
-    _set_review_controls(application_enabled=True)
+    _set_review_controls(mode="auto-apply")
     _request(draft_id)
     result = _result(draft_id)
     assert result["status"] == "failed", result
@@ -583,12 +571,11 @@ def test_http_rerun_uses_current_mode_and_fresh_model(running_app, monkeypatch):
     _set_review_controls(mode="review-only")
     first = client.post(f"/api/drafts/{draft_id}/review").json()["review"]
     assert _result(draft_id)["application"] == "unapplied"
-    _set_review_controls(mode="review-and-apply")
-    _set_review_controls(application_enabled=True)
+    _set_review_controls(mode="auto-apply")
     second = client.post(f"/api/drafts/{draft_id}/review").json()["review"]
     assert second["run_id"] != first["run_id"]
     result = _result(draft_id)
-    assert result["mode"] == "review-and-apply"
+    assert result["mode"] == "auto-apply"
     assert result["application"] == "applied", result
     assert len(calls) == 2
 
@@ -623,8 +610,7 @@ def test_interrupted_final_status_recovers_committed_outcome(
     running_app, monkeypatch, label
 ):
     monkeypatch.setattr(draft_review_runs, "RUNNER", lambda context: _assessment(label))
-    _set_review_controls(mode="review-and-apply")
-    _set_review_controls(application_enabled=True)
+    _set_review_controls(mode="auto-apply")
     draft_id = _draft()
     result = _result(draft_id)
     assert result["status"] == "completed", result
@@ -769,8 +755,7 @@ def test_configuration_downgrade_during_corrections_rolls_back(
         return result
 
     monkeypatch.setattr(server, "revise_draft_operation", downgrade)
-    _set_review_controls(mode="review-and-apply")
-    _set_review_controls(application_enabled=True)
+    _set_review_controls(mode="auto-apply")
     _request(draft_id)
     result = _result(draft_id)
     assert result["status"] == "failed"
@@ -792,8 +777,7 @@ def test_committed_substrate_receipt_survives_failed_finalization(
         return original(conn, application_id, status=status, **kwargs)
 
     monkeypatch.setattr(drafts_store, "finish_application", fail_finalization)
-    _set_review_controls(mode="review-and-apply")
-    _set_review_controls(application_enabled=True)
+    _set_review_controls(mode="auto-apply")
     draft_id = _draft()
     result = _result(draft_id)
     assert result["status"] == "completed", result
@@ -867,8 +851,7 @@ def test_struck_entity_remains_an_authoritative_support_precondition(
         raise RuntimeError("Fixture interruption before application")
 
     monkeypatch.setattr(server, "apply_reviewed_draft", interrupt)
-    _set_review_controls(mode="review-and-apply")
-    _set_review_controls(application_enabled=True)
+    _set_review_controls(mode="auto-apply")
     _request(draft_id)
     result = _result(draft_id)
     assert result["status"] == "failed", result
@@ -920,8 +903,7 @@ def test_uninspected_glossary_cannot_be_automatically_overwritten(
             )
         finally:
             auth.current_principal.reset(token)
-    _set_review_controls(mode="review-and-apply")
-    _set_review_controls(application_enabled=True)
+    _set_review_controls(mode="auto-apply")
     token = _principal("drafter")
     try:
         server.submit_draft(draft_id)
@@ -1027,7 +1009,7 @@ def test_provider_failure_is_retried_once_and_never_rejects(running_app, monkeyp
 def test_upgrade_fails_a_review_an_earlier_budget_paused(review_server):
     draft_id = _draft()
     conn = runtime.drafts_db()
-    run = draft_review_store.new(draft_id, "review-and-apply", 1)
+    run = draft_review_store.new(draft_id, "auto-apply", 1)
     run.finished_at = run.started_at
     body = run.model_dump_json().replace('"status":"running"', '"status":"paused"')
     with store.transaction(conn):

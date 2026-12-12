@@ -459,7 +459,7 @@ def _in_backlog(run: ReviewRun | None, current: Mode, external: bool = False) ->
         return False
     if run.status == "failed":
         return True
-    return run.stale or run.mode != current or current == "review-and-apply"
+    return run.stale or run.mode != current or current == "auto-apply"
 
 
 _backlog_lock = threading.Lock()
@@ -1312,7 +1312,7 @@ def _mutation_authority(
     inspection: DraftReviewInspection,
     settings: draft_review_settings.Snapshot,
 ) -> auth.Principal:
-    if run.mode != "review-and-apply" or mode() != "review-and-apply":
+    if run.mode != "auto-apply" or mode() != "auto-apply":
         raise ValueError("automatic action disabled by review mode")
     if draft_review_settings.load() != settings:
         raise ValueError("review configuration changed; rerun before automatic action")
@@ -1384,13 +1384,10 @@ def _finish(
                 "Advisory assessment only; alias suggestions require human review."
             )
             return False
-        if run.mode != "review-and-apply" or draft_review_settings.load() != settings:
+        if run.mode != "auto-apply" or draft_review_settings.load() != settings:
             run.detail = "Advisory assessment only; automatic action disabled by mode or changed settings."
             return False
         principal = _mutation_authority(run, inspection, settings)
-        if not draft_application._reviewed_apply_enabled():
-            run.detail = "Reviewed application gate is disabled; no automatic changes."
-            return False
         if run.label == "needs_context":
             _ask_person(run, inspection, reads)
             return False
@@ -1632,11 +1629,10 @@ def _follow_up(
     # already recorded its review failed while applying, which
     # apply_reviewed_draft recovers.
     if (
-        run.mode != "review-and-apply"
-        or mode() != "review-and-apply"
+        run.mode != "auto-apply"
+        or mode() != "auto-apply"
         or run.review_id is not None
         or run.application != "unapplied"
-        or not draft_application._reviewed_apply_enabled()
     ):
         return
     try:
@@ -1938,7 +1934,8 @@ class AgentReview(BaseModel):
     parts: list[Assessment] = Field(min_length=1)
 
 
-_task_settings = TypeAdapter(draft_review_settings.Snapshot)
+def _task_settings(body_json: str) -> draft_review_settings.Snapshot:
+    return draft_review_settings.read_stored(draft_review_settings.Snapshot, body_json)
 
 
 def _queue_agent_review(
@@ -2027,7 +2024,7 @@ def _prepare_agent_review(
             raise ValueError("draft is no longer submitted")
         if inspection["draft_revision"] != run.draft_revision:
             raise ValueError("draft changed while waiting for an agent; rerun")
-        settings = _task_settings.validate_json(str(task.state["settings"]))
+        settings = _task_settings(str(task.state["settings"]))
         instructions = ai_prompts.resolve("draft_review")
         reason = _unsupported(inspection, settings) or _stale(inspection)
         contexts: list[PartContext] = []
@@ -2044,8 +2041,8 @@ def _prepare_agent_review(
         refusal_reason = reason
         if (
             settings.reject_refused
-            and run.mode == "review-and-apply"
-            and draft_application._reviewed_apply_enabled()
+            and run.mode == "auto-apply"
+            and mode() == "auto-apply"
         ):
             run.reviewer_id = claimant
 
@@ -2108,7 +2105,7 @@ def _prepare_agent_review(
         {
             "draft_id": run.draft_id,
             "parts": count,
-            "mode": settings.mode,
+            "mode": run.mode,
             "auto_apply": settings.auto_apply,
             "alias_decisions": settings.alias_decisions,
             "earlier_review": _earlier_review(task),
@@ -2181,7 +2178,7 @@ def _submit_agent_review(
         )
     briefed = _Briefed.model_validate(task.state)
     inspection = TypeAdapter(DraftReviewInspection).validate_python(briefed.inspection)
-    settings = _task_settings.validate_json(briefed.settings)
+    settings = _task_settings(briefed.settings)
     ops = {
         str(op["operation_ref"]): op for op in draft_review_parts.draft_ops(inspection)
     }
@@ -2282,7 +2279,7 @@ def _give_up_agent_review(task: agent_tasks.Task, reason: str) -> None:
         return
     _fail_agent_run(
         run,
-        _task_settings.validate_json(str(task.state["settings"])),
+        _task_settings(str(task.state["settings"])),
         f"No agent finished the review: {reason}",
     )
 

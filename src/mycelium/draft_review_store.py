@@ -7,7 +7,7 @@ import uuid
 from collections.abc import Callable, Sequence, Set
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 from typing_extensions import TypedDict
 
 from . import ai_prompts, timestamps
@@ -21,7 +21,7 @@ class Precondition(TypedDict):
     fingerprint: str
 
 
-Mode = Literal["off", "review-only", "review-and-apply"]
+Mode = Literal["off", "review-only", "auto-apply"]
 AutoApply = Literal["clean", "with_corrections"]
 Label = Literal["good", "changes_suggested", "reject", "needs_context"]
 Application = Literal["unapplied", "applied", "rejected", "needs_human", "held"]
@@ -146,6 +146,22 @@ def automatic_answers(answers: Sequence[Answer]) -> int:
 
 class ReviewRun(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _retired_mode(cls, body: object) -> object:
+        """A run saved under `review-and-apply` applied only while a separate
+        switch was on. The run does not record the switch, so it counts as
+        applying only when it shows that it acted: it recorded an
+        authoritative review or an outcome."""
+        if isinstance(body, dict) and body.get("mode") == "review-and-apply":
+            acted = (
+                body.get("review_id") is not None
+                or body.get("application", "unapplied") != "unapplied"
+            )
+            return {**body, "mode": "auto-apply" if acted else "review-only"}
+        return body
+
     run_id: str
     draft_id: str
     status: Literal["running", "completed", "failed"] = "running"

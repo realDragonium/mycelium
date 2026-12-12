@@ -34,7 +34,7 @@ PROVIDER_NAMES: dict[Provider, str] = {"claude": "Claude", "openai": "OpenAI"}
 MODES: dict[str, str] = {
     "off": "Off",
     "review-only": "Review only",
-    "review-and-apply": "Review and apply",
+    "auto-apply": "Review and apply",
 }
 
 

@@ -795,6 +795,13 @@ upgrade themselves on start and an older build does not refuse them, so
 read the release notes for changes to them, and restore the snapshot when
 in doubt.
 
+One such change: a build from before the `auto-apply` draft-review mode
+does not read that mode. On data where it is saved, the older build disables
+draft review when the saved review settings carry it, does not start while
+any review attempt in that mode is still marked running (one waiting for an
+external agent, or one a restart interrupted), and lists a draft that such a
+review completed but fails to open it. Restore the snapshot to go back.
+
 **If a migration ran**, the previous build will not start on the migrated
 data: it stops with `database schema version N is newer than this build's
 latest known version M`. That refusal is deliberate — there is no schema

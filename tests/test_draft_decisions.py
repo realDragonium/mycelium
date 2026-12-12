@@ -217,7 +217,7 @@ def test_list_drafts_finds_the_drafts_the_reviewer_rejected():
         (rejected, "reject", "rejected"),
         (held, "changes_suggested", "held"),
     ):
-        run = draft_review_store.new(draft_id, "review-and-apply", 1)
+        run = draft_review_store.new(draft_id, "auto-apply", 1)
         run.status, run.label, run.application = "completed", label, application
         with store.transaction(conn):
             draft_review_store.save(conn, run)

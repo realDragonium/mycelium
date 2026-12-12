@@ -18,7 +18,7 @@ const PHASES = ['Reading source', 'Extracting entities & statements', 'Resolving
 
 // What happens to an extracted draft, in the words of the current review mode.
 export function draftFate(mode: ReviewMode | null, noun: string): ReactNode {
-  if (mode === 'review-and-apply') return <>The {noun} goes <b>straight to the AI reviewer</b>, so you cannot edit it first, and a draft the reviewer accepts is <b>applied without a person approving it</b>.</>;
+  if (mode === 'auto-apply') return <>The {noun} goes <b>straight to the AI reviewer</b>, so you cannot edit it first, and a draft the reviewer accepts is <b>applied without a person approving it</b>.</>;
   if (mode === 'review-only') return <>The {noun} goes <b>straight to the AI reviewer</b>, so you cannot edit it first. The review is advisory: a curator still approves or rejects it.</>;
   if (mode === 'off') return <>You get a <b>draft to review</b> and edit; nothing reaches the knowledge base until a curator approves it.</>;
   return <>It becomes a <b>draft</b> that is reviewed before it reaches the knowledge base.</>;
@@ -137,7 +137,7 @@ export function IngestSurface() {
     <main className="page"><div className="ingest-stage">
       <PageHeader eyebrow="Add knowledge" title={<>Drop in raw text. The <em className="write">librarian</em> structures it.</>}
         blurb={<>Paste a brain-dump, a doc or a transcript. A server-side agent decides the entities, statements, kinds, links and mentions. {draftFate(reviewMode, 'draft')} Alias suggestions go to a separate draft.</>} />
-      {reviewMode === 'review-and-apply' && <Notice tone="warn">Automatic review applies accepted drafts. Text you extract here can reach the knowledge base without a person reading it. <Link to={{ view: 'settings', section: 'review' }}>Draft review settings</Link></Notice>}
+      {reviewMode === 'auto-apply' && <Notice tone="warn">Automatic review applies accepted drafts. Text you extract here can reach the knowledge base without a person reading it. <Link to={{ view: 'settings', section: 'review' }}>Draft review settings</Link></Notice>}
       <div className="src-type-row" role="group" aria-label="Source type">
         <span className="ll">source</span>
         {SOURCE_TYPES.map(st => (

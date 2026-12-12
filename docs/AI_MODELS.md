@@ -126,7 +126,6 @@ of known models.
 A fresh instance starts every action on Claude, and Draft review on OpenAI,
 with no model chosen and an empty catalog. Each action’s provider and both model IDs come
 entirely from saved settings; no environment variable selects or overrides them.
-The administrator controls **Allow applying accepted reviews** in **Settings → Draft review**. This separate permission covers manual curator application and automatic application.
 
 ## Persistence and API
 

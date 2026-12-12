@@ -345,7 +345,7 @@ The system MUST refuse to apply, reject or withdraw a draft while it holds a pen
 - **THEN** the application is refused
 
 #### Scenario: Reviewer decides the last suggestion
-- **WHEN** `alias_decisions` is on and the reviewer in `review-and-apply` accepts the only suggestion in a suggestion-only draft
+- **WHEN** `alias_decisions` is on and the reviewer in `auto-apply` accepts the only suggestion in a suggestion-only draft
 - **THEN** the draft is closed as approved
 
 ### Requirement: Statement duplicate audit

@@ -33,21 +33,19 @@ from Drafts. It configures this action independently of
 Ask, Ingest, and Documentation. Choose the mode, where it runs (**Claude**,
 **OpenAI** or **External agent**), model (from the
 [model catalog](AI_MODELS.md#model-catalog)), reasoning
-effort (empty uses the model's default), reviewer account, and
-whether **Allow applying accepted reviews** (`application_enabled`) is on, then
+effort (empty uses the model's default) and reviewer account, then
 save. Changes take effect for new submissions and explicit reruns
 without restarting the server. The form can create a stored writer service
 account if none exists. Saving settings does not start any reviews.
 
-Credentials remain in the server environment. The form reports missing setup and
-the separate application gate; it does not test model access or expose API keys.
+Credentials remain in the server environment. The form reports missing setup; it does not test model access or expose API keys.
 Saving `off` is possible with an empty model or reviewer and no credentials.
 Enabled modes require those prerequisites. Model IDs must support the selected
 provider's structured outputs; account access is established only by a real run.
 
-Fresh instances start with reviews and reviewed application off. The mode
-(`off`, `review-only` or `review-and-apply`), provider, model, reasoning effort,
-reviewer account and application gate all come from saved settings; no environment variable changes them.
+Fresh instances start with reviews off. The mode
+(`off`, `review-only` or `auto-apply`), provider, model, reasoning effort
+and reviewer account all come from saved settings; no environment variable changes them.
 The shared model settings remember a separate Claude and OpenAI model ID; see
 [AI model configuration](AI_MODELS.md).
 
@@ -62,12 +60,21 @@ submitting user's identity or session. Existing role checks still govern every
 correction and application, including operations that require admin privileges.
 
 `review-only` persists an advisory assessment. It never edits operations, creates
-an applyable review, or finalizes rejection. `review-and-apply` can record an
-authoritative review, reject the draft, or apply it through
-`apply_reviewed_draft`. The separate application gate, **Allow applying
-accepted reviews** (`application_enabled`), must be enabled before any automatic
-operation edits, questions or final decisions occur; it also governs a curator's
-`apply_reviewed_draft`, but not **Approve**.
+an applyable review, or finalizes rejection. `auto-apply` (**Review and
+apply** in the form) can record an authoritative review, reject the draft, or
+apply it through `apply_reviewed_draft`. The mode is the only control: no
+automatic operation edits, questions or final decisions occur in another mode,
+and a curator's `apply_reviewed_draft` is refused there too, except to
+finalize an application whose knowledge write already landed, though
+**Approve** is not.
+
+The mode was called `review-and-apply` and needed a separate
+`application_enabled` switch. Saved settings, a backup archive and a review
+already queued for an agent that still carry those load as `auto-apply` only
+when the switch is exactly `true`, and as `review-only` otherwise; the settings
+request accepts neither. A review attempt saved under the former mode that had
+not recorded a review or an outcome yet completes as advisory, and its brief
+says `review-only`.
 
 **Reviewer decides alias suggestions** (`alias_decisions`, off by default)
 lets the reviewer decide alias suggestions; see
@@ -80,7 +87,7 @@ its own questions; see [Questions for a person](#evidence-and-scope).
 default) makes such refusals final under an
 [external agent](#external-agent).
 
-**Apply automatically** decides what `review-and-apply` lands unattended.
+**Apply automatically** decides what `auto-apply` lands unattended.
 **Only clean approvals** (`clean`, the default) applies a draft only when the
 reviewer labels it `good`, which never carries corrections. A draft the
 reviewer wants to correct (`changes_suggested`) waits for a curator with its
@@ -119,7 +126,7 @@ pending suggestion needs exactly one decision unless the label is
 source text does not contain, fails the model's attempt or refuses the
 agent's submission with findings.
 
-In `review-and-apply`, with the application gate on, the decisions are made
+In `auto-apply` the decisions are made
 through the suggestion's own accept and reject path, as the reviewer account
 (or agent), and recorded with the quote and
 reason. A suggestion whose source text changed since is rejected as the
@@ -224,7 +231,7 @@ records the existing inspection contract fingerprints. Drafts containing other
 operations, including glossary or link-alias edits, are rejected without a model
 call. The model cannot append or change those uninspected mutation families.
 
-In `review-and-apply` a draft waits for a person only when the reviewer asks
+In `auto-apply` a draft waits for a person only when the reviewer asks
 one, or, under **Only clean approvals**, suggests corrections. Of a new statement and a live one that contradict each other, the newer
 wins: the draft, unless the live statement changed after the draft was
 created. The reviewer corrects the live statement and lists the
@@ -232,10 +239,10 @@ contradiction, or, when the live one is newer, drops, edits or strikes the
 draft's conflicting part. Failed knowledge reads, oversized
 context, API errors, refusals, and incomplete or invalid model output are
 explicit failed attempts and never authorize application. In
-`review-and-apply` with the application gate on, a failed attempt that recorded
+`auto-apply` a failed attempt that recorded
 no review is run once more; if that fails too, the draft is rejected, unless
 the failure came from the model provider, which leaves the draft submitted. In
-`review-only` or with the gate off, a failed attempt is not rerun; only the
+`review-only` a failed attempt is not rerun; only the
 sweep below retries it.
 
 A sweep retries submitted drafts whose latest attempt failed without recording a
@@ -257,8 +264,8 @@ does not review, and possibly apply, them unasked.
 
 When the supplied knowledge cannot settle how the draft fits and a person's
 answer would, such as whether a new concept is the same as a live one, the
-reviewer answers `needs_context` with specific questions. With the application
-gate enabled, the run records an authoritative `needs_context` review carrying
+reviewer answers `needs_context` with specific questions. In
+`auto-apply` the run records an authoritative `needs_context` review carrying
 the questions, ends with outcome `needs_human`, files a knowledge gap naming the
 draft and the questions, and leaves the draft submitted. A curator answers with
 `POST /api/drafts/{id}/review/answer` and the draft is reviewed again with the
@@ -317,7 +324,7 @@ operation) stay readable but are no longer made or applied.
 
 ## Held corrections
 
-Under **Only clean approvals**, with the application gate on, a
+Under **Only clean approvals** in `auto-apply`, a
 `changes_suggested` review ends with outcome `held` and changes nothing: no corrections, no authoritative review, no gap.
 The draft stays submitted, sorts first under Drafts with the questions, and
 its page shows each correction with a checkbox and, for edits, its new text,
@@ -422,7 +429,7 @@ corrections, `mode` and `auto_apply` say what the verdict will do, and
 `alias_decisions` whether it decides the draft's alias suggestions. A draft
 the server refuses before any review (unsupported operations, newer
 knowledge, too large) gets no brief. With **Reject drafts the server refuses
-before review** on, in `review-and-apply` with the application gate on, the
+before review** on, in `auto-apply`, the
 agent that claimed the task rejects it with the refusal as the rationale, which
 files a rejection gap as any rejection does (a curation agent or the
 [AI curation pass](KNOWLEDGE_HEALTH.md#ai-curation-pass) can then propose a
@@ -437,7 +444,7 @@ corrections or references fail the internal reviewer's checks is refused with
 findings, at most twice before the attempt fails. A valid one is acted on
 exactly as the internal reviewer's assessment, with the agent's principal as
 the reviewer: the same exact-state checks, **Apply automatically** policy,
-application gate, review records and knowledge gaps. In `review-only` it is
+review records and knowledge gaps. In `review-only` it is
 advisory and a person decides. A failed attempt is followed up, swept and
 retried as a model's is, each time as a new task.
 
@@ -461,7 +468,7 @@ Both browser draft detail views provide **Run review** and **Run again** for
 submitted drafts. The control shows when review is off or already running and
 requires a real writer/admin role. Each click starts a fresh review with the
 current server configuration. After changing from `review-only` to
-`review-and-apply`, **Run again** can review and apply the draft; the old advisory
+`auto-apply`, **Run again** can review and apply the draft; the old advisory
 result does not itself authorize application.
 
 `get_draft` and both browser
@@ -489,7 +496,7 @@ Submission from `POST /api/drafts/{id}/submit` also starts review.
 The browser bridge uses authenticated `GET /api/draft-review/settings` for
 effective configuration, readiness, and caller permissions. Admin-only
 `PATCH /api/draft-review/settings` accepts `mode`, `auto_apply`,
-`application_enabled`, `alias_decisions`, `provider`, `model`, an optional `reasoning_effort`
+`alias_decisions`, `provider`, `model`, an optional `reasoning_effort`
 (omitted keeps the effort saved for that provider), `reviewer_id`, the current
 control `revision`, and `model_revision`; a conflicting revision returns 409. The selected model and review controls save atomically.
 `POST /api/drafts/{id}/review` with no body starts an
@@ -510,8 +517,7 @@ Admin-only `GET /api/draft-review/backlog` returns `{draft_ids: [...],
 external_agent}`: submitted drafts the current configuration has not
 reached, and whether an external agent reviews them. That is a draft with no
 attempt, a failed attempt that recorded no review, an advisory assessment
-made under another mode, any unapplied assessment in `review-and-apply` (for
-example one held by the application gate), or a question or held corrections
+made under another mode, any unapplied assessment in `auto-apply`, or a question or held corrections
 whose draft has changed since. Drafts containing only alias suggestions are excluded unless the reviewer
 decides alias suggestions.
 It also returns `job`: the backlog review this process last started, or

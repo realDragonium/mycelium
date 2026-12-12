@@ -3,9 +3,17 @@
 from __future__ import annotations
 
 import sqlite3
-from typing import Literal
+from typing import Literal, TypeVar
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    TypeAdapter,
+    ValidationError,
+    model_validator,
+)
 
 from . import auth, model_settings, prompt_store, store
 from .ai import Provider
@@ -32,7 +40,6 @@ class Controls(BaseModel):
     )
     mode: Mode = "off"
     reviewer_id: str = Field(default="", max_length=200)
-    application_enabled: bool = False
     alias_decisions: bool = False
     #: After the internal reviewer asks a person, the draft-review model
     #: tries to answer from the knowledge base and the draft's evidence.
@@ -40,7 +47,7 @@ class Controls(BaseModel):
     #: Under an external agent, a draft the server refuses before review is
     #: rejected with the reason, as under a server model.
     reject_refused: bool = False
-    #: What review-and-apply applies unattended: only drafts the reviewer
+    #: What auto-apply applies unattended: only drafts the reviewer
     #: approves without corrections, or also those it corrects.
     auto_apply: AutoApply = "clean"
 
@@ -87,7 +94,6 @@ class SettingsView(Snapshot):
     model_warning: str | None = None
     can_review: bool
     can_configure: bool
-    application_enabled: bool
     ready: bool
     issues: list[str]
     providers: list[ProviderAvailability]
@@ -99,6 +105,26 @@ class SettingsView(Snapshot):
     catalog: list[model_settings.CatalogModel]
 
 
+_Stored = TypeVar("_Stored", bound=Controls)
+_stored_body = TypeAdapter(dict[str, JsonValue])
+
+
+def read_stored(model: type[_Stored], body_json: str) -> _Stored:
+    """Validate a body this or an earlier version saved: the controls row, an
+    archive's copy of it, or the settings kept with a queued agent task.
+
+    Unattended application used to take mode `review-and-apply` and a separate
+    `application_enabled` switch. That mode means applying only beside a switch
+    that is exactly true; the switch never changes another mode. A request is
+    never read this way, so it cannot carry either."""
+    body = _stored_body.validate_json(body_json)
+    if body.get("mode") != "auto-apply":
+        switch = body.pop("application_enabled", None)
+        if body.get("mode") == "review-and-apply":
+            body["mode"] = "auto-apply" if switch is True else "review-only"
+    return model.model_validate(body)
+
+
 def load_controls(conn: sqlite3.Connection) -> ControlSnapshot:
     try:
         row = conn.execute(
@@ -106,7 +132,7 @@ def load_controls(conn: sqlite3.Connection) -> ControlSnapshot:
         ).fetchone()
         if row is None:
             return ControlSnapshot()
-        controls = Controls.model_validate_json(row["body_json"])
+        controls = read_stored(Controls, row["body_json"])
         return ControlSnapshot(
             **controls.model_dump(), revision=row["revision"], source="saved"
         )
@@ -114,6 +140,19 @@ def load_controls(conn: sqlite3.Connection) -> ControlSnapshot:
         raise Unavailable(
             "Saved draft review settings cannot be read; review is disabled."
         ) from None
+
+
+def store_current_shape(conn: sqlite3.Connection) -> None:
+    """Rewrite saved controls an earlier version wrote as this one writes them."""
+    row = conn.execute("SELECT body_json FROM draft_review_settings").fetchone()
+    if row is None:
+        return
+    try:
+        current = read_stored(Controls, row["body_json"]).model_dump_json()
+    except ValidationError:
+        return
+    if current != row["body_json"]:
+        conn.execute("UPDATE draft_review_settings SET body_json = ?", (current,))
 
 
 def editable_controls(conn: sqlite3.Connection) -> tuple[ControlSnapshot, str | None]:
@@ -228,7 +267,6 @@ def save(request: SaveSettings, principal: auth.Principal) -> Snapshot:
     desired = Controls(
         mode=request.mode,
         reviewer_id=request.reviewer_id,
-        application_enabled=request.application_enabled,
         alias_decisions=request.alias_decisions,
         answer_questions=request.answer_questions,
         reject_refused=request.reject_refused,

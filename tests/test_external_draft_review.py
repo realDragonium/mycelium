@@ -14,6 +14,7 @@ from mycelium import (
     embed,
     model_settings,
     product_settings,
+    prompt_store,
     runtime,
     server,
     store,
@@ -43,9 +44,7 @@ def agent(tmp_path, monkeypatch):
         ),
         auth.LOCAL_ADMIN,
     )
-    set_review_controls(
-        mode="review-and-apply", application_enabled=True, auto_apply="with_corrections"
-    )
+    set_review_controls(mode="auto-apply", auto_apply="with_corrections")
     with store.transaction(runtime.auth_db()):
         agent_id = auth.create_user(
             runtime.auth_db(), name="Agent", role="writer", type="service"
@@ -500,7 +499,7 @@ def test_review_settings_keep_the_external_agent_with_no_model_or_reviewer(agent
     current = draft_review_settings.load()
     saved = draft_review_settings.save(
         draft_review_settings.SaveSettings(
-            mode="review-and-apply",
+            mode="auto-apply",
             provider="openai",
             model="",
             reviewer_id="",
@@ -510,7 +509,7 @@ def test_review_settings_keep_the_external_agent_with_no_model_or_reviewer(agent
         auth.LOCAL_ADMIN,
     )
 
-    assert (saved.external_agent, saved.mode) == (True, "review-and-apply")
+    assert (saved.external_agent, saved.mode) == (True, "auto-apply")
     assert draft_review_settings.view(auth.LOCAL_ADMIN).ready
 
 
@@ -543,3 +542,50 @@ def test_the_backlog_offer_says_when_an_external_agent_reviews(tmp_path, monkeyp
 
         offer = client.get("/api/draft-review/backlog").json()
         assert offer["external_agent"] is True
+
+
+@pytest.mark.parametrize("switch", [False, True])
+def test_a_review_queued_before_the_mode_was_renamed_completes_as_advisory(
+    agent, switch
+):
+    """The controls, the task and its run as a version with the
+    `application_enabled` switch saved them, so the task's settings still equal
+    the saved ones. The run does not record the switch, so it never applies."""
+    draft_id = _draft()
+    conn = runtime.drafts_db()
+    former = {"mode": "review-and-apply", "application_enabled": switch}
+    with store.transaction(conn):
+        task_id, state = conn.execute("SELECT id, state FROM agent_tasks").fetchone()
+        state = json.loads(state)
+        state["settings"] = json.dumps({**json.loads(state["settings"]), **former})
+        conn.execute(
+            "UPDATE agent_tasks SET state = ? WHERE id = ?",
+            (json.dumps(state), task_id),
+        )
+        conn.execute(
+            "UPDATE draft_review_runs SET body_json = "
+            "json_set(body_json, '$.mode', 'review-and-apply')"
+        )
+        conn.execute(
+            "UPDATE drafts SET review_assessment_json = "
+            "json_set(review_assessment_json, '$.mode', 'review-and-apply')"
+        )
+    settings_db = prompt_store.connection()
+    with store.write_lock(), prompt_store._writing(settings_db):
+        settings_db.execute(
+            "UPDATE draft_review_settings SET body_json = json_set(body_json, "
+            "'$.mode', 'review-and-apply', '$.application_enabled', json(?))",
+            (json.dumps(switch),),
+        )
+    assert draft_review_runs.mode() == ("auto-apply" if switch else "review-only")
+
+    [task] = _claim(agent).tasks
+    assert task.brief is not None
+    assert task.brief["mode"] == "review-only"
+    assert _submit(agent, task.id, "good").status == "accepted"
+
+    result = server.get_draft(draft_id)
+    assert result["status"] == "submitted"
+    assert result["review_assessment"]["status"] == "completed"
+    assert result["review_assessment"]["application"] == "unapplied"
+    assert drafts_store.list_reviews(runtime.drafts_db(), draft_id) == []

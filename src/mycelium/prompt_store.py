@@ -133,10 +133,12 @@ def migrate(conn: sqlite3.Connection) -> None:
 
 def initialize_settings(conn: sqlite3.Connection) -> None:
     """Once per instance, save the default of every setting nothing is saved
-    for. A restore runs it after the archive's rows, which it keeps."""
+    for. A restore runs it after the archive's rows, which it keeps. Every
+    start also saves the review controls in the shape this version writes."""
     from . import draft_review_settings, model_settings, product_settings
 
     with _writing(conn):
+        draft_review_settings.store_current_shape(conn)
         if conn.execute(
             "SELECT 1 FROM instance_settings_migrations WHERE name = ?",
             (_DEFAULTS_SAVED,),

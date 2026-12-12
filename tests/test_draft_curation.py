@@ -65,7 +65,7 @@ def curated_app(tmp_path, monkeypatch):
 
 
 def _automatic():
-    set_review_controls(mode="review-and-apply", application_enabled=True)
+    set_review_controls(mode="auto-apply")
 
 
 def _stub_ingest_model(monkeypatch, entity_id):
@@ -467,7 +467,7 @@ def test_sweep_recovers_restarts_and_configuration_failures(curated_app):
     conn = runtime.drafts_db()
     with store.transaction(conn):
         run = draft_review_store.new(
-            interrupted, "review-and-apply", server.get_draft(interrupted)["revision"]
+            interrupted, "auto-apply", server.get_draft(interrupted)["revision"]
         )
         draft_review_store.save(conn, run)
     draft_review_store.mark_orphaned(conn)

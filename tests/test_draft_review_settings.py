@@ -73,7 +73,6 @@ def _body(client, **changes):
         **{
             key: current[key]
             for key in (
-                "application_enabled",
                 "alias_decisions",
                 "auto_apply",
                 "mode",
@@ -91,7 +90,7 @@ def _body(client, **changes):
 def test_alias_decisions_default_off_for_saved_json_without_field():
     assert (
         settings.Controls.model_validate_json(
-            '{"mode":"off","reviewer_id":"","application_enabled":false,"auto_apply":"clean"}'
+            '{"mode":"off","reviewer_id":"","auto_apply":"clean"}'
         ).alias_decisions
         is False
     )
@@ -129,13 +128,12 @@ def test_save_persists_and_environment_cannot_override(configured_app, monkeypat
     assert initial["revision"] == 2
     assert initial["reviewer_id"] == reviewer
     assert initial["ready"] is True
-    assert initial["application_enabled"] is False
     body = _body(client, mode="review-only", provider="claude", model="claude-fixture")
     response = client.patch("/api/draft-review/settings", json=body)
     assert response.status_code == 200, response.text
     assert response.json()["revision"] == 3
     assert response.json()["source"] == "saved"
-    monkeypatch.setenv("MYCELIUM_DRAFT_REVIEW_MODE", "review-and-apply")
+    monkeypatch.setenv("MYCELIUM_DRAFT_REVIEW_MODE", "auto-apply")
     monkeypatch.setenv("MYCELIUM_DRAFT_REVIEW_MODEL", "changed-environment")
     path = prompt_store.connection().execute("PRAGMA database_list").fetchone()[2]
     conn = prompt_store.connect(path)
@@ -209,7 +207,7 @@ def test_corruption_fails_closed_and_is_not_environment_fallback(
     prompt_store.connection().execute(
         "UPDATE draft_review_settings SET body_json = '{bad'"
     )
-    monkeypatch.setenv("MYCELIUM_DRAFT_REVIEW_MODE", "review-and-apply")
+    monkeypatch.setenv("MYCELIUM_DRAFT_REVIEW_MODE", "auto-apply")
     view = client.get("/api/draft-review/settings")
     assert view.status_code == 200
     assert view.json()["configuration_error"]
@@ -221,17 +219,16 @@ def test_corruption_fails_closed_and_is_not_environment_fallback(
 
 
 @pytest.mark.parametrize(
-    "change", ["off-on", "gate-off-on", "model", "provider", "reviewer", "review-only"]
+    "change", ["off-on", "model", "provider", "reviewer", "review-only"]
 )
 def test_any_settings_generation_change_prevents_old_automatic_action(
     configured_app, monkeypatch, change
 ):
     client, _ = configured_app
     draft_id = _draft()
-    _set_review_controls(application_enabled=True)
     assert (
         client.patch(
-            "/api/draft-review/settings", json=_body(client, mode="review-and-apply")
+            "/api/draft-review/settings", json=_body(client, mode="auto-apply")
         ).status_code
         == 200
     )
@@ -246,18 +243,7 @@ def test_any_settings_generation_change_prevents_old_automatic_action(
                 ),
                 auth.LOCAL_ADMIN,
             )
-            changes = {"mode": "review-and-apply"}
-        elif change == "gate-off-on":
-            settings.save(
-                settings.SaveSettings(
-                    **{
-                        **current.model_dump(exclude={"source"}),
-                        "application_enabled": False,
-                    }
-                ),
-                auth.LOCAL_ADMIN,
-            )
-            changes = {"application_enabled": True}
+            changes = {"mode": "auto-apply"}
         elif change == "model":
             changes = {"model": "gpt-new"}
         elif change == "provider":
@@ -281,7 +267,7 @@ def test_any_settings_generation_change_prevents_old_automatic_action(
     result = _result(draft_id)
     assert result["status"] == "completed", result
     assert result["application"] == "unapplied"
-    assert result["settings_revision"] == 4
+    assert result["settings_revision"] == 3
     assert drafts_store.list_reviews(runtime.drafts_db(), draft_id) == []
     assert server.get_draft(draft_id)["status"] == "submitted"
 
@@ -315,11 +301,10 @@ def test_queued_runs_keep_admitted_provider_model_and_reviewer(
     assert (
         client.patch(
             "/api/draft-review/settings",
-            json=_body(client, mode="review-and-apply", reasoning_effort="high"),
+            json=_body(client, mode="auto-apply", reasoning_effort="high"),
         ).status_code
         == 200
     )
-    _set_review_controls(application_enabled=True)
     try:
         first = _draft()
         assert entered.wait(5)
@@ -378,12 +363,11 @@ def test_fresh_rerun_uses_current_settings(configured_app, monkeypatch):
         client.patch(
             "/api/draft-review/settings",
             json=_body(
-                client, mode="review-and-apply", provider="claude", model="claude-new"
+                client, mode="auto-apply", provider="claude", model="claude-new"
             ),
         ).status_code
         == 200
     )
-    _set_review_controls(application_enabled=True)
     _request(draft_id, rerun=True)
     after = _result(draft_id)
     assert before["application"] == "unapplied"
@@ -514,9 +498,7 @@ def test_settings_backup_restore_and_an_archive_without_settings(tmp_path):
     _seed_substrate(src)
     conn = prompt_store.connect(src / backup.PROMPTS_DB_NAME)
     prompt_store.migrate(conn)
-    saved = settings.Controls(
-        mode="review-only", reviewer_id="reviewer", application_enabled=True
-    )
+    saved = settings.Controls(mode="review-only", reviewer_id="reviewer")
     conn.execute(
         "INSERT INTO draft_review_settings VALUES (1, 8, ?)", (saved.model_dump_json(),)
     )
@@ -541,7 +523,6 @@ def test_settings_backup_restore_and_an_archive_without_settings(tmp_path):
     restored = prompt_store.connect(tmp_path / "old-restored" / backup.PROMPTS_DB_NAME)
     try:
         assert settings.load_controls(restored).mode == "off"
-        assert not settings.load_controls(restored).application_enabled
         assert (
             model_settings.get("ask", conn=restored).model
             == model_settings.defaults("ask").claude_model
@@ -750,11 +731,10 @@ def test_model_setting_change_alone_invalidates_automatic_review(
     draft_id = _draft()
     assert (
         client.patch(
-            "/api/draft-review/settings", json=_body(client, mode="review-and-apply")
+            "/api/draft-review/settings", json=_body(client, mode="auto-apply")
         ).status_code
         == 200
     )
-    _set_review_controls(application_enabled=True)
 
     def model(context):
         current = model_settings.get("draft_review")
@@ -775,7 +755,7 @@ def test_model_setting_change_alone_invalidates_automatic_review(
     result = _result(draft_id)
     assert result["status"] == "completed"
     assert result["application"] == "unapplied"
-    assert result["settings_revision"] == 4
+    assert result["settings_revision"] == 3
     assert result["model_settings_revision"] == 2
     assert server.get_draft(draft_id)["status"] == "submitted"
 
@@ -829,7 +809,7 @@ def test_corrupt_model_row_fails_closed(configured_app, monkeypatch, tmp_path):
     prompt_store.connection().execute(
         "UPDATE model_settings SET body_json = '{bad' WHERE action = 'draft_review'"
     )
-    monkeypatch.setenv("MYCELIUM_DRAFT_REVIEW_MODE", "review-and-apply")
+    monkeypatch.setenv("MYCELIUM_DRAFT_REVIEW_MODE", "auto-apply")
     rows = client.get("/api/model-settings").json()["actions"]
     assert next(row for row in rows if row["action"] == "draft_review")[
         "configuration_error"
@@ -914,7 +894,7 @@ def test_backup_controls_and_models_share_one_snapshot(tmp_path, monkeypatch):
             with prompt_store._writing(writer):
                 writer.execute(
                     "UPDATE draft_review_settings SET revision = 2, body_json = ?",
-                    (settings.Controls(mode="review-and-apply").model_dump_json(),),
+                    (settings.Controls(mode="auto-apply").model_dump_json(),),
                 )
                 writer.execute(
                     "UPDATE model_settings SET revision = 2, body_json = ?",
@@ -998,7 +978,7 @@ def test_off_save_repairs_review_setup_without_credentials(
     client, _ = configured_app
     assert (
         client.patch(
-            "/api/draft-review/settings", json=_body(client, mode="review-and-apply")
+            "/api/draft-review/settings", json=_body(client, mode="auto-apply")
         ).status_code
         == 200
     )
@@ -1025,32 +1005,6 @@ def test_off_save_repairs_review_setup_without_credentials(
     assert settings.load().mode == "off"
 
 
-def test_manual_application_permission_is_independent_of_automatic_review_setup(
-    configured_app,
-):
-    client, _ = configured_app
-    draft_id = _draft()
-    assert (
-        client.patch(
-            "/api/draft-review/settings",
-            json=_body(
-                client, mode="off", application_enabled=True, model="", reviewer_id=""
-            ),
-        ).status_code
-        == 200
-    )
-    prompt_store.connection().execute(
-        "UPDATE model_settings SET body_json = '{bad' WHERE action = 'draft_review'"
-    )
-    token = _principal()
-    try:
-        review = _accepted_review(draft_id)
-        result = server.apply_reviewed_draft(draft_id, review["review_id"])
-    finally:
-        auth.current_principal.reset(token)
-    assert result["applied"] == 1
-
-
 def test_manual_application_checks_permission_after_waiting_for_write_lock(
     configured_app, monkeypatch
 ):
@@ -1058,7 +1012,7 @@ def test_manual_application_checks_permission_after_waiting_for_write_lock(
     draft_id = _draft()
     assert (
         client.patch(
-            "/api/draft-review/settings", json=_body(client, application_enabled=True)
+            "/api/draft-review/settings", json=_body(client, mode="auto-apply")
         ).status_code
         == 200
     )
@@ -1092,12 +1046,12 @@ def test_manual_application_checks_permission_after_waiting_for_write_lock(
                 settings.SaveSettings(
                     **{
                         **current.model_dump(exclude={"source"}),
-                        "application_enabled": False,
+                        "mode": "review-only",
                     }
                 ),
                 auth.LOCAL_ADMIN,
             )
-        with pytest.raises(ValueError, match="disabled"):
+        with pytest.raises(ValueError, match="needs auto-apply mode"):
             result.result(timeout=5)
     assert server.get_draft(draft_id)["status"] == "submitted"
 
@@ -1173,3 +1127,107 @@ def test_invalid_native_effort_is_rejected(configured_app, field, value):
     )
     assert response.status_code == 422
     assert model_settings.get("ask") == before
+
+
+_ABSENT = object()
+
+
+def _old_body(mode, switch):
+    body = {"mode": mode, "reviewer_id": "saved"}
+    if switch is not _ABSENT:
+        body["application_enabled"] = switch
+    return json.dumps(body)
+
+
+@pytest.mark.parametrize(
+    ("mode", "switch", "expected"),
+    [
+        ("review-and-apply", True, "auto-apply"),
+        ("review-and-apply", False, "review-only"),
+        ("review-and-apply", None, "review-only"),
+        ("review-and-apply", "true", "review-only"),
+        ("review-and-apply", 1, "review-only"),
+        ("review-and-apply", _ABSENT, "review-only"),
+        ("review-only", True, "review-only"),
+        ("review-only", _ABSENT, "review-only"),
+        ("off", True, "off"),
+        ("auto-apply", _ABSENT, "auto-apply"),
+    ],
+)
+def test_stored_controls_load_in_the_current_shape(mode, switch, expected):
+    conn = prompt_store.connect(":memory:")
+    prompt_store.migrate(conn)
+    conn.execute(
+        "INSERT INTO draft_review_settings VALUES (1, 4, ?)", (_old_body(mode, switch),)
+    )
+    assert settings.load_controls(conn).mode == expected
+
+    prompt_store.initialize_settings(conn)
+
+    stored = json.loads(
+        conn.execute("SELECT body_json FROM draft_review_settings").fetchone()[0]
+    )
+    assert stored["mode"] == expected
+    assert "application_enabled" not in stored
+    assert settings.load_controls(conn).revision == 4
+
+
+def test_the_former_switch_beside_the_applying_mode_is_unreadable():
+    with pytest.raises(ValueError):
+        settings.read_stored(settings.Controls, _old_body("auto-apply", True))
+
+
+@pytest.mark.parametrize(
+    ("switch", "expected"),
+    [(True, "auto-apply"), (False, "review-only"), (_ABSENT, "review-only")],
+)
+def test_archived_controls_are_read_in_the_current_shape(tmp_path, switch, expected):
+    body = json.loads(_old_body("review-and-apply", switch))
+    (tmp_path / "draft-review-settings.json").write_text(
+        json.dumps({**body, "revision": 4, "source": "saved"}), encoding="utf-8"
+    )
+    archived = backup._archived_review_settings(tmp_path, required=True)
+    assert archived is not None
+    assert archived.mode == expected
+
+
+@pytest.mark.parametrize(
+    ("application", "expected"),
+    [("unapplied", "review-only"), ("applied", "auto-apply"), ("held", "auto-apply")],
+)
+@pytest.mark.parametrize("review_id", [None, "rev_1"])
+def test_a_run_saved_under_the_former_mode_applies_only_if_it_acted(
+    application, review_id, expected
+):
+    body = draft_review_store.new("drf_1", "review-only", 1).model_dump(mode="json")
+    saved = json.dumps(
+        {
+            **body,
+            "mode": "review-and-apply",
+            "application": application,
+            "review_id": review_id,
+        }
+    )
+    if review_id is not None:
+        expected = "auto-apply"
+    assert draft_review_store.ReviewRun.model_validate_json(saved).mode == expected
+
+
+@pytest.mark.parametrize(
+    "stale",
+    [
+        {"mode": "review-and-apply"},
+        {"mode": "review-and-apply", "application_enabled": True},
+        {"mode": "auto-apply", "application_enabled": True},
+        {"application_enabled": False},
+    ],
+)
+def test_a_request_in_the_former_shape_is_refused(configured_app, stale):
+    client, _ = configured_app
+    _set_review_controls(mode="review-only")
+    before = settings.load()
+
+    response = client.patch("/api/draft-review/settings", json=_body(client, **stale))
+
+    assert response.status_code == 422
+    assert settings.load() == before
