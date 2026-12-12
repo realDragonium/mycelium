@@ -8,6 +8,7 @@ import json
 
 import pytest
 
+from app_helpers import _app
 from mycelium import (
     ai,
     doc_plans,
@@ -26,8 +27,6 @@ from settings_helpers import assume_configured_models
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    from test_prompt_texts import _app
-
     monkeypatch.setenv("ANTHROPIC_API_KEY", "fixture-key")
     assume_configured_models(monkeypatch)
     prompts: list[str] = []

@@ -8,18 +8,18 @@ import dataclasses
 
 import pytest
 
+from docgen_corpus import (
+    EXTERNAL,
+    INTERNAL,
+    _context,
+    _corpus,
+    db,  # noqa: F401 — fixture
+)
 from mycelium import docs_store, store
 from mycelium.ask.substrate import SubstrateError
 from mycelium.docgen import flows, loop, prompts, schema
 from mycelium.docgen.schema import FlowDefinition, StoredFlow
 from mycelium.docgen.tools import parse_emit_flows
-from test_docgen_reads import (  # noqa: F401 — `db` is a fixture
-    EXTERNAL,
-    INTERNAL,
-    _context,
-    _corpus,
-    db,
-)
 
 NAME = "request-to-download"
 BODY = f"A member asks for the file.\n\n```flow\n{NAME}\n```\n"

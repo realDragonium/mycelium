@@ -17,6 +17,13 @@ import pytest
 from fastapi.testclient import TestClient
 
 import media_samples
+from docgen_corpus import (
+    EXTERNAL,
+    INTERNAL,
+    Corpus,
+    _corpus,
+    db,  # noqa: F401 — fixture
+)
 from mycelium import (
     audiences,
     auth,
@@ -32,13 +39,6 @@ from mycelium.docgen import autolink, flows, reads, render, site, site_search
 from mycelium.docgen.schema import StoredFlow
 from mycelium.http import create_app
 from mycelium.http.authentication import AuthMiddleware
-from test_docgen_reads import (  # noqa: F401 — `db` is a fixture
-    EXTERNAL,
-    INTERNAL,
-    Corpus,
-    _corpus,
-    db,
-)
 
 PROFILE = "developer-reference"
 PAGE = "Entity page"

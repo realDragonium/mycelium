@@ -3,6 +3,16 @@ from contextlib import contextmanager
 
 import pytest
 
+from ingest_helpers import (
+    _DEFAULT_KINDS,
+    FakeEmitter,
+    FakeSubstrate,
+    _emit_input,
+    _ledger_row,
+    _op,
+    _reconcile_then_adjacency,
+)
+from model_fakes import FakeAnthropic, _message, _tool_use
 from mycelium import (
     ai,
     auth,
@@ -17,8 +27,8 @@ from mycelium import (
 from mycelium import alias_suggestions as aliases
 from mycelium.ingest.draft import InProcessDraftEmitter
 from mycelium.product_settings import IngestSettings
+from review_helpers import _app
 from settings_helpers import assume_configured_models, offer_models
-from test_reviewed_application import _app
 
 
 @pytest.fixture(autouse=True)
@@ -353,18 +363,6 @@ def test_ingest_validates_alias_quote_against_actual_input(quote, queued):
     from mycelium.ingest.config import IngestConfig
     from mycelium.ingest.loop import run_ingest
     from mycelium.ingest.tools import EMIT_TOOL
-    from test_ingest import (
-        _DEFAULT_KINDS,
-        FakeAnthropic,
-        FakeEmitter,
-        FakeSubstrate,
-        _emit_input,
-        _ledger_row,
-        _message,
-        _op,
-        _reconcile_then_adjacency,
-        _tool_use,
-    )
 
     payload = (
         proposal("ent_existing")
@@ -409,18 +407,6 @@ def test_ingest_puts_alias_suggestions_in_their_own_submitted_draft(with_knowled
     from mycelium.ingest.config import IngestConfig
     from mycelium.ingest.loop import run_ingest
     from mycelium.ingest.tools import EMIT_TOOL
-    from test_ingest import (
-        _DEFAULT_KINDS,
-        FakeAnthropic,
-        FakeEmitter,
-        FakeSubstrate,
-        _emit_input,
-        _ledger_row,
-        _message,
-        _op,
-        _reconcile_then_adjacency,
-        _tool_use,
-    )
 
     alias = _op(
         "alias_suggestion", proposal("ent_existing").model_dump(exclude_none=True)
@@ -471,18 +457,6 @@ def test_split_renumbers_references_to_the_knowledge_draft():
     from mycelium.ingest.config import IngestConfig
     from mycelium.ingest.loop import run_ingest
     from mycelium.ingest.tools import EMIT_TOOL
-    from test_ingest import (
-        _DEFAULT_KINDS,
-        FakeAnthropic,
-        FakeEmitter,
-        FakeSubstrate,
-        _emit_input,
-        _ledger_row,
-        _message,
-        _op,
-        _reconcile_then_adjacency,
-        _tool_use,
-    )
 
     statements = {
         "statements": [

@@ -8,31 +8,10 @@ underpin both.
 from datetime import datetime
 
 import pytest
-from fastapi.testclient import TestClient
 
+from app_helpers import _app
 from mycelium import auth, auth_store, runtime, store
 from mycelium.server import registry
-
-
-def _reset_server() -> None:
-    store.reset_substrate()
-    auth_store.reset()
-    runtime.ctx = None
-
-
-def _app(tmp_path, monkeypatch, *, auth_mode: str = "off"):
-    """Build a fresh TestClient with a fresh data dir and toggle state."""
-    monkeypatch.setenv("MYCELIUM_DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("MYCELIUM_AUTH", auth_mode)
-    monkeypatch.setenv("MYCELIUM_SESSION_SECRET", "auth-test-secret")
-    _reset_server()
-    # Stub the embedder so server.init doesn't reach for Ollama.
-    from mycelium import embed
-
-    monkeypatch.setattr(embed, "embed", lambda t: [0.0] * 768)
-    from mycelium.http import create_app
-
-    return TestClient(create_app())
 
 
 def test_auth_off_grants_local_admin(tmp_path, monkeypatch):

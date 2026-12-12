@@ -8,11 +8,11 @@ from collections.abc import Iterator
 import httpx
 import pytest
 
+from ask_helpers import FakeSubstrate, _clarify_input, _submit_input
 from mycelium import ai
 from mycelium.ask import AskConfig, run_ask
 from mycelium.ask.events import AnswerDeltas, AskCancelled, AskEvent, AskStream
 from mycelium.product_settings import AskSettings
-from test_ask import FakeSubstrate, _submit_input
 
 
 def provider_events(provider, arguments, *, incomplete=False):
@@ -308,8 +308,6 @@ def test_incomplete_model_output_resets_and_degrades_explicitly(monkeypatch):
 
 
 def test_clarification_has_no_answer_deltas(monkeypatch):
-    from test_ask import _clarify_input
-
     result, events, _ = execute(
         monkeypatch, [[call("request_clarification", _clarify_input())]], standard=True
     )
@@ -525,8 +523,6 @@ def test_cancelled_trace_has_first_text_but_no_completion(monkeypatch, tmp_path)
 
 
 def test_malformed_clarification_retries_without_committing(monkeypatch):
-    from test_ask import _clarify_input
-
     result, events, requests = execute(
         monkeypatch,
         [

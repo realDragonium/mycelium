@@ -5,10 +5,11 @@ from dataclasses import replace
 import pytest
 from pydantic import ValidationError
 
+from backup_helpers import _seed_substrate
 from mycelium import admission, auth, backup, github_credentials, prompt_store
 from mycelium import product_settings as settings
 from mycelium.model_capacity import Capacity
-from test_internal_draft_review import running_app as running_app
+from review_helpers import running_app as running_app
 
 
 @pytest.fixture
@@ -301,8 +302,6 @@ def test_http_concurrency_save_updates_existing_request_limiter(running_app):
 
 
 def test_backup_keeps_a_section_disabled_by_an_invalid_environment_import(tmp_path):
-    from test_backup import _seed_substrate
-
     source = tmp_path / "source"
     source.mkdir()
     _seed_substrate(source)

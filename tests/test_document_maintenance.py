@@ -8,6 +8,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from app_helpers import _app
+from docgen_helpers import _profile
 from mycelium import (
     doc_runs,
     docs_store,
@@ -32,8 +34,6 @@ T0 = datetime.now(UTC)
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    from test_prompt_texts import _app
-
     monkeypatch.setenv("ANTHROPIC_API_KEY", "fixture-key")
 
     def runner(prompt, *, guideline_set, document_type, **_):
@@ -57,23 +57,6 @@ def client(tmp_path, monkeypatch):
 
 
 _cited: list[str] = []
-
-
-def _profile(maintenance: str | None, audience: str | None = None) -> None:
-    from mycelium import guidelines, prompt_store
-
-    slots = {"guidance": "Plain words.", "how-to": "Numbered steps."}
-    if maintenance is not None:
-        slots["maintenance"] = maintenance
-    if audience is not None:
-        slots["audience"] = audience
-    for slot, text in slots.items():
-        prompt_store.save(
-            prompt_store.connection(),
-            type=guidelines.TYPE,
-            name=f"public/{slot}",
-            text=text,
-        )
 
 
 def _document(text: str = "Admins can export invoices as CSV.") -> tuple[str, str]:

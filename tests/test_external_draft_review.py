@@ -19,9 +19,8 @@ from mycelium import (
     store,
 )
 from product_settings_helpers import set_product
-from review_helpers import correction
+from review_helpers import _app, _principal, correction
 from settings_helpers import set_review_controls
-from test_reviewed_application import _app, _principal
 
 
 @pytest.fixture

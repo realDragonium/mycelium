@@ -18,10 +18,22 @@ import types
 
 import pytest
 
+from docgen_helpers import (
+    _STATEMENT,
+    FakeGapReporter,
+    FakeSubstrate,
+    _config,
+    _emit,
+    _review_ok,
+    _run,
+    _save_set,
+    _substrate,
+)
+from model_fakes import _MIN_SCHEMA, FakeAnthropic, _message, _text, _tool_use
 from mycelium import audiences, guidelines, media, prompt_store
-from mycelium.ask.substrate import InProcessSubstrate, SubstrateError, ToolSpec
-from mycelium.docgen import DocgenConfig, DocumentWritten, NothingWritten
-from mycelium.docgen.loop import _slug, run_docgen
+from mycelium.ask.substrate import InProcessSubstrate, ToolSpec
+from mycelium.docgen import DocumentWritten, NothingWritten
+from mycelium.docgen.loop import _slug
 from mycelium.docgen.schema import CurrentDocument, ExistingDocument, RevisionTarget
 from mycelium.docgen.tools import (
     EMIT_TOOL,
@@ -30,7 +42,6 @@ from mycelium.docgen.tools import (
     REVIEW_TOOL,
     build_tools,
 )
-from mycelium.product_settings import DocgenSettings
 from mycelium.server import draft_queue
 
 # --------------------------------------------------------------------------- #
@@ -38,32 +49,11 @@ from mycelium.server import draft_queue
 # --------------------------------------------------------------------------- #
 
 
-def _usage(i: int = 10, o: int = 5):
-    return types.SimpleNamespace(
-        input_tokens=i,
-        output_tokens=o,
-        cache_read_input_tokens=0,
-        cache_creation_input_tokens=0,
-    )
-
-
-def _text(t: str):
-    return types.SimpleNamespace(type="text", text=t)
-
-
 def _content_text(content) -> str:
     """Cached turns carry their text as blocks; the assertions only need the text."""
     if isinstance(content, str):
         return content
     return "".join(b["text"] if isinstance(b, dict) else b.text for b in content)
-
-
-def _tool_use(name: str, inp: dict, id: str = "tu"):
-    return types.SimpleNamespace(type="tool_use", id=id, name=name, input=inp)
-
-
-def _message(blocks, stop="tool_use"):
-    return types.SimpleNamespace(content=list(blocks), stop_reason=stop, usage=_usage())
 
 
 def _resolve(set_name="kb-authoring", document_type="how-to"):
@@ -76,31 +66,6 @@ def _resolve(set_name="kb-authoring", document_type="how-to"):
                     "document_type": document_type,
                     "reason": "the request asks how to do something",
                 },
-            )
-        ]
-    )
-
-
-def _emit(**overrides):
-    payload = {
-        "title": "Configuring single sign-on",
-        "body": "# Configuring single sign-on\n\nDo the thing.\n",
-        "statement_ids": ["stm_1"],
-        "gaps": [],
-    }
-    payload.update(overrides)
-    return _message([_tool_use(EMIT_TOOL, payload)])
-
-
-def _review_ok(*, check_exposure: bool = True):
-    payload = {"conformance": {"status": "pass", "findings": []}}
-    if check_exposure:
-        payload["exposure"] = {"status": "pass", "findings": []}
-    return _message(
-        [
-            _tool_use(
-                REVIEW_TOOL,
-                payload,
             )
         ]
     )
@@ -127,118 +92,6 @@ def _review_fail(
     return _message([_tool_use(REVIEW_TOOL, payload)])
 
 
-class FakeAnthropic:
-    """Scripts a sequence of model responses; records each request's kwargs."""
-
-    def __init__(self, responses):
-        self._responses = list(responses)
-        self.calls: list[dict] = []
-        self.messages = self
-
-    def with_options(self, **_kw):
-        return self
-
-    def create(self, **kwargs):
-        messages = kwargs.get("messages") or []
-        for index, message in enumerate(messages):
-            if message.get("role") != "assistant":
-                continue
-            blocks = message.get("content")
-            if not isinstance(blocks, list):
-                continue
-            for block in blocks:
-                block_type = (
-                    block.get("type")
-                    if isinstance(block, dict)
-                    else getattr(block, "type", None)
-                )
-                if block_type != "tool_use":
-                    continue
-                tool_use_id = (
-                    block.get("id")
-                    if isinstance(block, dict)
-                    else getattr(block, "id", None)
-                )
-                following = messages[index + 1] if index + 1 < len(messages) else {}
-                results = following.get("content", [])
-                answered = following.get("role") == "user" and any(
-                    isinstance(result, dict)
-                    and result.get("type") == "tool_result"
-                    and result.get("tool_use_id") == tool_use_id
-                    for result in results
-                )
-                assert answered, f"unanswered tool_use id: {tool_use_id}"
-        # `messages` is one list the loop mutates in place, so the snapshot has
-        # to be taken here or every recorded call would show the final state.
-        self.calls.append({**kwargs, "messages": list(kwargs.get("messages") or [])})
-        if not self._responses:
-            raise AssertionError("FakeAnthropic ran out of scripted responses")
-        response = self._responses.pop(0)
-        if isinstance(response, Exception):
-            raise response
-        return response
-
-
-_MIN_SCHEMA = {"type": "object", "properties": {"query": {"type": "string"}}}
-
-_READ_NAMES = (
-    "search_statements",
-    "search_statements",
-    "grep_statements",
-    "get_statements",
-    "get_entity",
-    "discover_facts",
-    "list_statement_kinds",
-)
-
-
-class FakeSubstrate:
-    """Canned read-primitive results; records calls."""
-
-    def __init__(self, results: dict | None = None):
-        self._results = results or {}
-        self.calls: list[tuple[str, dict]] = []
-        self._specs = [ToolSpec(n, n, _MIN_SCHEMA) for n in _READ_NAMES]
-
-    def tool_specs(self):
-        return list(self._specs)
-
-    def has(self, name):
-        return name in {s.name for s in self._specs}
-
-    def call(self, name, arguments):
-        self.calls.append((name, dict(arguments)))
-        key = "recon" if arguments.get("decompose") else name
-        value = self._results.get(key, [])
-        if isinstance(value, Exception):
-            raise SubstrateError(str(value))
-        if callable(value):
-            return value(arguments)
-        return value
-
-
-class FakeGapReporter:
-    def __init__(self, fail: bool = False):
-        self.filed: list[str] = []
-        self._fail = fail
-
-    def __call__(self, text: str):
-        if self._fail:
-            raise RuntimeError("gap store is down")
-        self.filed.append(text)
-        return {"gap_id": f"gap_{len(self.filed)}"}
-
-
-#: A statement the fake substrate hands back, so a run has something to cite.
-_STATEMENT = {"id": "stm_1", "kind": "capability", "text": "a tenant can enable sso"}
-
-
-def _substrate(**overrides):
-    results = {"recon": [_STATEMENT], "get_statements": [_STATEMENT]}
-    results.update(overrides)
-    return FakeSubstrate(results)
-
-
 # --------------------------------------------------------------------------- #
 # The prompt store: guideline rows + doctrine, as a booted instance would have
 # --------------------------------------------------------------------------- #
@@ -257,13 +110,6 @@ def prompts_db():
         conn.close()
 
 
-def _save_set(conn, set_name: str, slots: dict[str, str]) -> None:
-    for slot, text in slots.items():
-        prompt_store.save(
-            conn, type=guidelines.TYPE, name=f"{set_name}/{slot}", text=text
-        )
-
-
 @pytest.fixture
 def kb_set(prompts_db):
     _save_set(
@@ -279,32 +125,8 @@ def kb_set(prompts_db):
     return prompts_db
 
 
-def _config(**overrides) -> DocgenConfig:
-    limits = {
-        key: overrides.pop(key)
-        for key in tuple(overrides)
-        if key in DocgenSettings.model_fields
-    }
-    return DocgenConfig(
-        trace_log_path=None,
-        limits=DocgenSettings(**{"thinking": False, **limits}),
-        **{"model": "claude-sonnet-4-6", **overrides},
-    )
-
-
 def _everything_visible(substrate, audience):
     return substrate, frozenset({"stm_1", "stm_2", "stm_9", "stm_12"})
-
-
-def _run(client, substrate=None, report_gap=None, config=None, **kwargs):
-    return run_docgen(
-        kwargs.pop("prompt", "how do I configure single sign-on"),
-        client=client,
-        substrate=substrate if substrate is not None else _substrate(),
-        report_gap=report_gap if report_gap is not None else FakeGapReporter(),
-        config=config or _config(),
-        **kwargs,
-    )
 
 
 def _execute_with(*, load_texts, client, guideline_set, document_type, catalogue=None):

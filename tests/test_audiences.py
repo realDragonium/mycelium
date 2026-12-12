@@ -10,6 +10,7 @@ from functools import partial
 
 import pytest
 
+from app_helpers import _app
 from mycelium import (
     admission,
     agent_tasks,
@@ -632,8 +633,6 @@ def test_a_statement_written_during_a_backfill_is_labelled_before_its_backlog(db
 
 
 def test_curators_override_labels_and_the_filter_finds_them(tmp_path, monkeypatch):
-    from test_prompt_texts import _app
-
     client = _app(tmp_path, monkeypatch)
     with client:
         conn = runtime.db()

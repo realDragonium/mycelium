@@ -6,20 +6,12 @@ Runs the real loop with the fakes from `test_ingest`: no server, DB or model.
 
 from __future__ import annotations
 
+from ingest_helpers import FakeEmitter, FakeSubstrate, _emit_input, _ledger_row, _op
+from model_fakes import FakeAnthropic, _message, _tool_use
 from mycelium import ai
 from mycelium.ingest import DraftCreated, IngestConfig, NothingToIngest
 from mycelium.ingest.connect import Looked, Target, looked_at, run_connect
 from mycelium.product_settings import IngestSettings
-from test_ingest import (
-    FakeAnthropic,
-    FakeEmitter,
-    FakeSubstrate,
-    _emit_input,
-    _ledger_row,
-    _message,
-    _op,
-    _tool_use,
-)
 
 EXPORT = Target("stm_export", "event", "an invoice export is started")
 QUEUED = Target("stm_queued", "state", "the export job is queued")

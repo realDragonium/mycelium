@@ -1,41 +1,12 @@
 import json
 import sqlite3
 import threading
-from contextlib import contextmanager
 
 import pytest
-from fastapi.testclient import TestClient
 
-from mycelium import auth, auth_store, drafts_store, runtime, server, store
+from mycelium import auth, drafts_store, runtime, server, store
 from mycelium.server import authoring, draft_application
-
-
-@contextmanager
-def _app(tmp_path, monkeypatch, *, application_enabled=False):
-    monkeypatch.setenv("MYCELIUM_DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("MYCELIUM_AUTH", "off")
-    store.reset_substrate()
-    auth_store.reset()
-    drafts_store.reset()
-    runtime.ctx = None
-    from mycelium import embed
-
-    monkeypatch.setattr(embed, "embed", lambda text: [0.0] * 768)
-    from mycelium.http import create_app
-
-    app = create_app()
-
-    with TestClient(app) as client:
-        from settings_helpers import set_review_controls
-
-        if application_enabled:
-            set_review_controls(application_enabled=True)
-        yield client
-
-
-def _principal(role="writer"):
-    principal = auth.Principal(id=f"{role}-1", name=role, role=role, type="human")
-    return auth.current_principal.set(principal)
+from review_helpers import _accepted_review, _app, _principal
 
 
 def _submitted_entity_draft():
@@ -48,17 +19,6 @@ def _submitted_entity_draft():
     finally:
         auth.current_session_id.reset(session)
         auth.current_principal.reset(token)
-
-
-def _accepted_review(draft_id):
-    evidence = server.inspect_draft_review(draft_id)
-    return server.record_draft_review(
-        draft_id=draft_id,
-        outcome="accepted",
-        rationale="The operation matches the merged change.",
-        draft_revision=evidence["draft_revision"],
-        knowledge_preconditions=evidence["knowledge_preconditions"],
-    )
 
 
 def test_review_contract_refines_records_and_applies_when_enabled(

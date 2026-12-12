@@ -6,11 +6,13 @@ import json
 
 import pytest
 
+from app_helpers import _client, _entity, _stmt
+from ask_helpers import _submit_input
+from model_fakes import FakeAnthropic, _message, _tool_use
 from mycelium.ask.evidence import Evidence, bound_payload
 from mycelium.ask.prompts import format_recon
 from mycelium.ask.retrieval import retrieve_context
 from mycelium.ask.tools import AnswerInput
-from test_ask import _submit_input
 
 WHEN = {
     "op": "and",
@@ -276,7 +278,6 @@ def test_bounded_payload_remains_valid_json():
 def test_combined_retrieval_reduces_model_round_trips_for_the_same_evidence():
     from mycelium.ask import AskConfig, run_ask
     from mycelium.ask.substrate import ToolSpec
-    from test_ask import FakeAnthropic, _message, _tool_use
 
     class Substrate:
         def __init__(self):
@@ -360,8 +361,6 @@ def test_combined_retrieval_reduces_model_round_trips_for_the_same_evidence():
 def test_registered_combined_tool_reads_real_aliases_and_conditions(
     tmp_path, monkeypatch
 ):
-    from test_entity_statement_links import _client, _entity, _stmt
-
     with _client(tmp_path, monkeypatch) as client:
         entity = _entity(client, "RetryWorker")
         client.post(

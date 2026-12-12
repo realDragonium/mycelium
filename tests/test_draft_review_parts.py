@@ -18,17 +18,17 @@ from mycelium import (
     store,
 )
 from product_settings_helpers import set_product
-from review_helpers import correction
-from settings_helpers import save_model
-from settings_helpers import set_review_controls as _set_review_controls
-from test_internal_draft_review import (
+from review_helpers import (
     _assessment,
     _automatic,
+    _principal,
     _result,
     _supporting_statement,
-    running_app,  # noqa: F401  (fixture)
+    correction,
+    running_app,  # noqa: F401 — fixture
 )
-from test_reviewed_application import _principal
+from settings_helpers import save_model
+from settings_helpers import set_review_controls as _set_review_controls
 
 pytestmark = pytest.mark.usefixtures("running_app")
 
