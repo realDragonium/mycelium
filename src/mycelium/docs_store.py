@@ -560,7 +560,6 @@ def finish_run(
     draft_concept_links: Sequence[Mapping[str, object]] | None = None,
     draft_flows: Sequence[Mapping[str, object]] | None = None,
     matched_document_id: str | None = None,
-    result_revision: int | None = None,
     summary: Mapping[str, object] | None = None,
 ) -> None:
     """Close a run, keeping the text of a draft the review gate turned down.
@@ -585,7 +584,7 @@ def finish_run(
         "ELSE COALESCE(?, draft_concept_links) END, "
         "draft_flows = CASE WHEN ?6 IS NULL THEN NULL "
         "ELSE COALESCE(?, draft_flows) END, "
-        "matched_document_id = ?, result_revision = COALESCE(?, result_revision), "
+        "matched_document_id = ?, "
         "summary = COALESCE(?, json_set(summary, '$.activity', NULL)) "
         "WHERE id = ? AND finished_at IS NULL",
         (
@@ -598,7 +597,6 @@ def finish_run(
             _json_list(draft_concept_links),
             _json_list(draft_flows),
             matched_document_id,
-            result_revision,
             None if summary is None else json.dumps(summary),
             run_id,
         ),
