@@ -119,6 +119,7 @@ def _init_copy(base: Path, target: Path) -> None:
     from mycelium.server import startup
 
     startup.init(target)
+    ingest_eval._embed_pending()
     # Evaluate the instructions shipped in this checkout, not a saved copy.
     prompt_store.connection().execute(
         "UPDATE prompt_texts SET deleted = 1 WHERE type = 'doctrine' AND name = 'ask'"
