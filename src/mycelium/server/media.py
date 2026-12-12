@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter
 from .. import auth, media, store
 from ..media_store import TargetKind
 from .registry import tool
-from .runtime import _caller, _db
+from .runtime import caller, db
 
 
 @tool(role="reader")
@@ -40,11 +40,11 @@ def list_media(
     if statement_id is None and entity_id is None:
         return media.library(show)
     if statement_id is not None:
-        if store.get_statement(_db(), statement_id) is None:
+        if store.get_statement(db(), statement_id) is None:
             raise ValueError(f"Statement {statement_id} does not exist.")
         return media.for_target("statement", statement_id)
     assert entity_id is not None
-    if store.get_entity_by_id(_db(), entity_id) is None:
+    if store.get_entity_by_id(db(), entity_id) is None:
         raise ValueError(f"Concept {entity_id} does not exist.")
     return media.for_target("entity", entity_id)
 
@@ -168,11 +168,11 @@ def edit_media(request: MediaEdit) -> dict[str, JsonValue]:
 
 def _edit(request: MediaEdit) -> BaseModel:
     if isinstance(request, Delete):
-        if not auth.principal_has_real_role(_caller(), "admin"):
+        if not auth.principal_has_real_role(caller(), "admin"):
             raise auth.RoleRequired("deleting media requires the admin role")
         media.delete(request.media_id)
         return Deleted()
-    actor = _caller().id
+    actor = caller().id
     if isinstance(request, EditDetails):
         return update_details(
             request.media_id,

@@ -18,7 +18,7 @@ def client(tmp_path, monkeypatch) -> Iterator[TestClient]:
     store.reset_substrate()
     auth_store.reset()
     drafts_store.reset()
-    runtime._ctx = None
+    runtime.ctx = None
     from mycelium import embed
 
     monkeypatch.setattr(embed, "embed", lambda text: [1.0] + [0.0] * 767)
@@ -97,4 +97,4 @@ def test_each_caller_opens_their_own_draft_and_cannot_stage_on_anothers(client):
         server.upsert_entity(name="Workspace", description="", draft_id=theirs)
 
     assert own != theirs
-    assert drafts_store.list_ops(server._drafts_db(), theirs) == []
+    assert drafts_store.list_ops(runtime.drafts_db(), theirs) == []

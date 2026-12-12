@@ -648,7 +648,7 @@ def test_a_waiting_run_survives_a_restart(client, monkeypatch):  # noqa: F811
     _external_documentation(client, admin, monkeypatch)
     run = _request(client, _bearer("writer"))
 
-    assert doc_runs.resume_after_restart(runtime._drafts_db()) == (0, 0)
+    assert doc_runs.resume_after_restart(runtime.drafts_db()) == (0, 0)
     current = _call(client, admin, "get_documentation_run", run_id=run["id"])
     assert current["status"] == "waiting_for_agent"
 
@@ -744,7 +744,7 @@ def test_an_agent_labels_statements_only_with_audiences_that_exist(client):  # n
         result=labels("internal-non-technical"),
     )
     assert applied["status"] == "accepted"
-    label = store.audience_labels.get_label(runtime._db(), hidden)
+    label = store.audience_labels.get_label(runtime.db(), hidden)
     assert label is not None and "internal-non-technical" in label["audiences"]
     status = client.get("/api/audiences/labelling", headers=admin).json()
     assert status["external_agent"] is True
@@ -922,7 +922,7 @@ def test_an_agent_connect_pass_records_what_it_looked_at(client):  # noqa: F811
         },
     )
     assert done["status"] == "accepted", done
-    looked = runtime._db().execute(
+    looked = runtime.db().execute(
         "SELECT neighbours FROM curation_attempts WHERE item_id = ?", (lone,)
     )
     assert [row[0] for row in looked] == [f'["{hidden}"]']

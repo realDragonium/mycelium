@@ -50,9 +50,9 @@ def curated_app(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
     monkeypatch.setattr(draft_review_runs, "RUNNER", lambda context: _assessment())
     with _app(tmp_path, monkeypatch) as client:
-        with store.transaction(runtime._auth_db()):
+        with store.transaction(runtime.auth_db()):
             reviewer = auth.create_user(
-                runtime._auth_db(), name="Reviewer", role="writer", type="service"
+                runtime.auth_db(), name="Reviewer", role="writer", type="service"
             )
         set_review_controls(reviewer_id=reviewer)
         save_model("draft_review", openai_model="gpt-fixture")
@@ -143,7 +143,7 @@ def test_ingested_prose_is_applied_without_a_person(curated_app, monkeypatch):
     assert aliases["review_assessment"] is None
     [pending] = alias_suggestions.list_entries()
     assert pending.draft_id == result["alias_draft_id"]
-    assert store.get_name_by_text(server._db(), "SSO") is None
+    assert store.get_name_by_text(runtime.db(), "SSO") is None
 
 
 def test_ingest_leaves_the_draft_open_while_review_is_off(curated_app, monkeypatch):
@@ -211,10 +211,10 @@ def test_reviewer_question_waits_for_a_person(curated_app, monkeypatch):
     assert assessment["label"] == "needs_context"
     assert assessment["application"] == "needs_human"
     assert assessment["questions"] == [QUESTION]
-    [review] = drafts_store.list_reviews(server._drafts_db(), draft_id)
+    [review] = drafts_store.list_reviews(runtime.drafts_db(), draft_id)
     assert review["outcome"] == "needs_context"
     assert QUESTION in json.loads(review["unresolved_json"])
-    [gap] = [row["text"] for row in store.list_knowledge_gaps(server._db())]
+    [gap] = [row["text"] for row in store.list_knowledge_gaps(runtime.db())]
     assert draft_id in gap and QUESTION in gap
     assert "Admin console" not in _entity_names()
 
@@ -244,9 +244,9 @@ def test_answer_reviews_the_draft_again_with_it(curated_app, monkeypatch):
 
 
 def _agent(role):
-    with store.transaction(runtime._auth_db()):
+    with store.transaction(runtime.auth_db()):
         agent = auth.create_user(
-            runtime._auth_db(), name="Code agent", role=role, type="service"
+            runtime.auth_db(), name="Code agent", role=role, type="service"
         )
     return auth.Principal(id=agent, name="Code agent", role=role, type="service")
 
@@ -296,8 +296,8 @@ def test_the_drafts_creator_may_answer_its_reviewer(curated_app, monkeypatch):
     _asks_then_approves(monkeypatch)
     draft_id = _ingested_draft(client, monkeypatch, entity_id)
     creator = _agent("drafter")
-    with store.transaction(server._drafts_db()):
-        server._drafts_db().execute(
+    with store.transaction(runtime.drafts_db()):
+        runtime.drafts_db().execute(
             "UPDATE drafts SET created_by = ? WHERE id = ?", (creator.id, draft_id)
         )
 
@@ -321,15 +321,15 @@ def test_applying_the_answered_draft_resolves_its_question_gap(
     _automatic()
     _asks_then_approves(monkeypatch)
     draft_id = _ingested_draft(client, monkeypatch, entity_id)
-    with store.transaction(server._db()):
-        unrelated = store.create_knowledge_gap(server._db(), "Unrelated question.")
+    with store.transaction(runtime.db()):
+        unrelated = store.create_knowledge_gap(runtime.db(), "Unrelated question.")
 
     assert (
         _answer(client, draft_id, "No, they are separate screens.").status_code == 200
     )
     draft_review_runs.wait_all()
 
-    gaps = {row["id"]: row for row in store.list_knowledge_gaps(server._db())}
+    gaps = {row["id"]: row for row in store.list_knowledge_gaps(runtime.db())}
     [asked] = [row for row in gaps.values() if row["draft_id"] == draft_id]
     assert asked["resolved_at"] is not None
     assert asked["resolved_by"] == draft_review_settings.load().reviewer_id
@@ -346,8 +346,8 @@ def test_answer_requires_a_current_waiting_question(curated_app, monkeypatch):
     assert other.status_code == 400
     assert "asked again" in other.json()["detail"]
     assert _answer(client, draft_id, "").status_code == 400
-    with store.transaction(server._drafts_db()):
-        server._drafts_db().execute(
+    with store.transaction(runtime.drafts_db()):
+        runtime.drafts_db().execute(
             "UPDATE drafts SET revision = revision + 1 WHERE id = ?", (draft_id,)
         )
     stale = _answer(client, draft_id, "No.")
@@ -368,7 +368,7 @@ def test_advisory_questions_do_not_wait_for_an_answer(curated_app, monkeypatch):
 
     assert response.status_code == 400
     assert "not waiting" in response.json()["detail"]
-    assert store.list_knowledge_gaps(server._db()) == []
+    assert store.list_knowledge_gaps(runtime.db()) == []
 
 
 def _failing_provider(monkeypatch):
@@ -380,7 +380,7 @@ def _failing_provider(monkeypatch):
 
 def _latest(draft_id):
     draft_review_runs.wait_all()
-    return draft_review_store.latest(server._drafts_db(), draft_id)
+    return draft_review_store.latest(runtime.drafts_db(), draft_id)
 
 
 def _finished(run):
@@ -467,7 +467,7 @@ def test_a_review_past_its_failure_retries_stops_until_an_admin_retries_it(
 
 def test_sweep_recovers_restarts_and_configuration_failures(curated_app):
     interrupted = _draft()
-    conn = server._drafts_db()
+    conn = runtime.drafts_db()
     with store.transaction(conn):
         run = draft_review_store.new(
             interrupted, "review-and-apply", server.get_draft(interrupted)["revision"]
@@ -644,7 +644,7 @@ def test_question_survives_a_restart_after_it_was_recorded(curated_app, monkeypa
     _automatic()
     _asks_then_approves(monkeypatch)
     draft_id = _ingested_draft(client, monkeypatch, entity_id)
-    conn = server._drafts_db()
+    conn = runtime.drafts_db()
     in_flight = _latest(draft_id).model_copy(update={"status": "running"})
     with store.transaction(conn):
         draft_review_store.save(conn, in_flight)

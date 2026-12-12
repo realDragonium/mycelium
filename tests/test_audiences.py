@@ -25,6 +25,7 @@ from mycelium import (
 )
 from mycelium.ai import usage
 from mycelium.audiences import Audience
+from mycelium.server import runtime
 from product_settings_helpers import connection as product_connection
 from product_settings_helpers import set_product
 from settings_helpers import assume_configured_models
@@ -630,12 +631,11 @@ def test_a_statement_written_during_a_backfill_is_labelled_before_its_backlog(db
 
 
 def test_curators_override_labels_and_the_filter_finds_them(tmp_path, monkeypatch):
-    from mycelium import server
     from test_prompt_texts import _app
 
     client = _app(tmp_path, monkeypatch)
     with client:
-        conn = server._db()
+        conn = runtime.db()
         with store.transaction(conn):
             public = store.create_statement(conn, "state", "invoices can be exported")
             store.create_statement(conn, "state", "the billing queue drains hourly")

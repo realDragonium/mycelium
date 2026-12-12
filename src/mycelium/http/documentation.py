@@ -30,6 +30,7 @@ from ..docgen.render import LinkTarget, render_markdown
 from ..docgen.schema import STORED_FLOWS, STORED_LINKS
 from ..request_timing import TimedRoute
 from ..server import documentation_work as work
+from ..server import runtime
 from .access import _enforce_role, _require_principal
 
 router = APIRouter(route_class=TimedRoute)
@@ -125,7 +126,7 @@ def _link_targets(document: dict[str, object]) -> dict[str, LinkTarget]:
     links = STORED_LINKS.validate_python(document.get("concept_links") or [])
     if not links or not document.get("guideline_set"):
         return {}
-    conn = server._drafts_db()
+    conn = runtime.drafts_db()
     row = docs_store.get_document(
         conn, str(document.get("document_id") or document.get("id"))
     )
@@ -199,7 +200,7 @@ def document_revision_diff_http(
 def document_maintenance_http(request: Request) -> document_maintenance.Feed:
     """Documents kept up to date by their profile's maintenance policy."""
     _require_principal(request)
-    return document_maintenance.feed(server._drafts_db())
+    return document_maintenance.feed(runtime.drafts_db())
 
 
 @router.post("/api/documentation/documents/{document_id}/revisions")
@@ -215,7 +216,7 @@ def deliver_document_http(
     document_id: str, body: DocumentDeliveryBody, request: Request
 ) -> dict[str, object]:
     _enforce_role(request, "writer", real_role=True)
-    return publication.publish(server._drafts_db(), document_id, **body.model_dump())
+    return publication.publish(runtime.drafts_db(), document_id, **body.model_dump())
 
 
 # --- documentation planning ------------------------------------------------------

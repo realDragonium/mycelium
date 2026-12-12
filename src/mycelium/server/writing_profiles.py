@@ -14,7 +14,7 @@ from typing import Any
 from .. import documentation_profiles
 from .prompt_texts import _prompt_principal
 from .registry import tool
-from .runtime import _prompts_db
+from .runtime import prompts_db
 
 
 @tool(role="reader")
@@ -50,7 +50,7 @@ def get_writing_profile(name: str) -> dict[str, Any]:
     Returns {"profile": {...}, "audience": {id, name, scope, description}}.
     `audience` is the audience runs of the profile write for, after the
     default applies; null when it was retired."""
-    db = _prompts_db()
+    db = prompts_db()
     profile = documentation_profiles.read(name, db)
     if not profile.revision:
         raise ValueError(f"No writing profile is named '{name}'.")

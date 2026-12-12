@@ -23,7 +23,7 @@ from .. import (
     store,
 )
 from .registry import tool
-from .runtime import _auth_db, _db, _drafts_db
+from .runtime import auth_db, db, drafts_db
 
 
 class ConnectLimits(BaseModel):
@@ -71,11 +71,11 @@ class HealthView(BaseModel):
 def _curation() -> list[CurationView]:
     names: dict[str, str | None] = {}
     views = []
-    for summary in curation.summaries(_db(), _drafts_db(), datetime.now(UTC)):
+    for summary in curation.summaries(db(), drafts_db(), datetime.now(UTC)):
         holders = []
         for holder in summary.claims:
             if holder.claimed_by not in names:
-                user = _auth.get_user(_auth_db(), holder.claimed_by)
+                user = _auth.get_user(auth_db(), holder.claimed_by)
                 names[holder.claimed_by] = None if user is None else str(user["name"])
             holders.append(Holder(**holder.model_dump(), name=names[holder.claimed_by]))
         views.append(
@@ -111,17 +111,15 @@ def _connect() -> tuple[ConnectLimits | None, str | None]:
 
 def health_view() -> HealthView:
     connect, connect_error = _connect()
-    systems = knowledge_health.systems(_db())
+    systems = knowledge_health.systems(db())
     return HealthView(
-        counts=knowledge_health.counts(_db(), _drafts_db(), store.substrate_connection),
-        substrate=store.substrate_counts(_db()),
+        counts=knowledge_health.counts(db(), drafts_db(), store.substrate_connection),
+        substrate=store.substrate_counts(db()),
         connect=connect,
         connect_error=connect_error,
         curation=_curation(),
-        uncovered_by_profile=documentation_planning.uncovered_counts(
-            _drafts_db(), _db()
-        ),
-        stopped=automation_stops.stops(_db()),
+        uncovered_by_profile=documentation_planning.uncovered_counts(drafts_db(), db()),
+        stopped=automation_stops.stops(db()),
         systems=systems.systems,
         main_statements=systems.main_statements,
     )
@@ -139,11 +137,11 @@ def health_list(
     if which == "undescribed" or which == "unused":
         if to_connect:
             raise ValueError("to_connect applies to statement lists only")
-        return knowledge_health.entities(_db(), which, after=after, limit=limit)
+        return knowledge_health.entities(db(), which, after=after, limit=limit)
     if to_connect:
-        return knowledge_health.to_connect(_db(), _drafts_db(), which, limit=limit)
+        return knowledge_health.to_connect(db(), drafts_db(), which, limit=limit)
     return knowledge_health.statements(
-        _db(), _drafts_db(), which, after=after, limit=limit
+        db(), drafts_db(), which, after=after, limit=limit
     )
 
 
@@ -204,13 +202,13 @@ class Unblocked(BaseModel):
 
 
 def free_claims(kind: curation.Kind, claimed_by: str) -> int:
-    with store.transaction(_db()):
-        return curation.free(_db(), kind, claimed_by)
+    with store.transaction(db()):
+        return curation.free(db(), kind, claimed_by)
 
 
 def retry_stopped(kind: automation_stops.Kind, item_id: str) -> bool:
-    with store.transaction(_db()):
-        return automation_stops.retry(_db(), kind, item_id)
+    with store.transaction(db()):
+        return automation_stops.retry(db(), kind, item_id)
 
 
 @tool(role="admin", real_role=True)

@@ -120,7 +120,7 @@ from .prompt_texts import (
     retire_prompt_text,
 )
 from .registry import _ORIG_SIGNATURES, MCP_TOOLS, TOOLS, mcp, publish, tool
-from .runtime import _db, _drafts_db
+from .runtime import db, drafts_db
 from .search import (
     SNIPPET_CHARS,
     discover_facts,
@@ -316,8 +316,8 @@ __all__ = [
     # accepts every parameter when `_ORIG_SIGNATURES` is missing. Exported so
     # they stay here even when nothing in this module uses them.
     "_ORIG_SIGNATURES",
-    "_db",
-    "_drafts_db",
+    "db",
+    "drafts_db",
 ]
 
 

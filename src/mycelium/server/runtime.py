@@ -1,7 +1,7 @@
 """The server's live runtime state and the accessors every tool reads it through.
 
-`init` builds the `AppContext` and stores it in `_ctx`; nothing else
-assigns it. The connection accessors don't read `_ctx` at all: each store keeps
+`init` builds the `AppContext` and stores it in `ctx`; nothing else
+assigns it. The connection accessors don't read `ctx` at all: each store keeps
 its own per-thread connection, and these are the one name each tool calls to get
 this thread's.
 """
@@ -17,18 +17,18 @@ from ..layout_baker import LayoutBaker
 
 #: The live application context — vector indexes, data dir, layout baker.
 #: Built whole by `init`; every accessor below reads through it.
-_ctx: AppContext | None = None
+ctx: AppContext | None = None
 
 
-def _context() -> AppContext:
+def context() -> AppContext:
     """This process's application context. Built by `init`; raises if
     reached before the server is initialized."""
-    if _ctx is None:
+    if ctx is None:
         raise RuntimeError("server not initialized (call init)")
-    return _ctx
+    return ctx
 
 
-def _db() -> sqlite3.Connection:
+def db() -> sqlite3.Connection:
     """This thread's substrate connection (see `store.substrate_connection`).
 
     Each request thread reads/writes its own connection, so a reader never
@@ -37,7 +37,7 @@ def _db() -> sqlite3.Connection:
     return store.substrate_connection()
 
 
-def _auth_db() -> sqlite3.Connection:
+def auth_db() -> sqlite3.Connection:
     """This thread's auth connection (see `auth_store.connection`).
 
     Configured by `init`; each thread reopens lazily against the auth file.
@@ -47,7 +47,7 @@ def _auth_db() -> sqlite3.Connection:
     return auth_store.connection()
 
 
-def _drafts_db() -> sqlite3.Connection:
+def drafts_db() -> sqlite3.Connection:
     """This thread's drafts connection (see `drafts_store.connection`).
 
     Configured by `init`; each thread reopens lazily against the drafts file.
@@ -57,7 +57,7 @@ def _drafts_db() -> sqlite3.Connection:
     return drafts_store.connection()
 
 
-def _prompts_db() -> sqlite3.Connection:
+def prompts_db() -> sqlite3.Connection:
     """This thread's prompt-texts connection (see `prompt_store.connection`).
 
     Configured by `init`; each thread reopens lazily against the prompts file.
@@ -67,40 +67,40 @@ def _prompts_db() -> sqlite3.Connection:
     return prompt_store.connection()
 
 
-def _idx() -> vector.Index:
+def idx() -> vector.Index:
     """The statement vector index. Loaded by `init`; raises if reached
     before the server is initialized. Inside an audience scope it ranks only
     the statements that audience may see."""
     from .. import audience_scope  # local import: the scope imports the store
 
     scope = audience_scope.active()
-    index = _context().index
+    index = context().index
     return index if scope is None else index.restricted(scope.vector_ids)
 
 
-def _idx_path() -> Path:
+def idx_path() -> Path:
     """On-disk path the statement index persists to (set by `init`)."""
-    return _context().index_path
+    return context().index_path
 
 
-def _name_idx() -> vector.Index:
+def name_idx() -> vector.Index:
     """The entity-name vector index. Loaded by `init`; raises if reached
     before the server is initialized."""
-    return _context().name_index
+    return context().name_index
 
 
-def _name_idx_path() -> Path:
+def name_idx_path() -> Path:
     """On-disk path the name index persists to (set by `init`)."""
-    return _context().name_index_path
+    return context().name_index_path
 
 
-def _baker() -> LayoutBaker:
+def baker() -> LayoutBaker:
     """The entity-layout baker for this substrate. Built by `init`; raises
     if reached before the server is initialized."""
-    return _context().layout_baker
+    return context().layout_baker
 
 
-def _caller() -> auth.Principal:
+def caller() -> auth.Principal:
     """Who is calling. Local stdio has no principal and acts as the local
     admin, as every tool's role gate already lets it."""
     return auth.current_principal.get() or auth.LOCAL_ADMIN

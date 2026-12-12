@@ -22,7 +22,7 @@ from ..tracing import trace_span
 from . import systems
 from .hydration import _REVERSE_EDGE_CAP, _expand_graph, _hydrate_statement_full
 from .registry import tool
-from .runtime import _db, _idx, _name_idx
+from .runtime import db, idx, name_idx
 from .specs import ResultLimit, _check_limit
 
 logger = logging.getLogger(__name__)
@@ -32,7 +32,7 @@ def _entity_ids_for_names(name_texts: list[str]) -> set[str]:
     """Resolve a list of name texts to entity_ids. Raises on any unknown."""
     entity_ids: set[str] = set()
     for text in name_texts:
-        row = store.get_name_by_text(_db(), text)
+        row = store.get_name_by_text(db(), text)
         if row is None:
             raise ValueError(f"name {text!r} does not exist")
         entity_ids.add(row["entity_id"])
@@ -48,18 +48,18 @@ def _statement_id_match(
 ) -> sqlite3.Row | None:
     """The statement `query` is the id of, when it passes the filters.
 
-    The lookup reads through `_db()`, so inside an audience scope an id the
+    The lookup reads through `db()`, so inside an audience scope an id the
     audience cannot see is not found, exactly as search would not rank it."""
     statement_id = query.strip()
     if not statement_id.startswith("stm_"):
         return None
-    row = store.get_statement(_db(), statement_id)
+    row = store.get_statement(db(), statement_id)
     if row is None or (kind is not None and row["kind"] != kind):
         return None
     if not _has_system(row, system):
         return None
     if required_entity_ids and not required_entity_ids.issubset(
-        m["entity_id"] for m in store.get_mentions(_db(), statement_id)
+        m["entity_id"] for m in store.get_mentions(db(), statement_id)
     ):
         return None
     return row
@@ -100,16 +100,16 @@ def _near_duplicates(
     """
     threshold = embed.thresholds().near_duplicate if threshold is None else threshold
     # +1 to allow excluding the self-hit without dropping under k results.
-    hits = _idx().search(vec, k=k + (1 if exclude_id else 0))
+    hits = idx().search(vec, k=k + (1 if exclude_id else 0))
     out: list[dict[str, Any]] = []
     for vid, distance in hits:
-        bid = store.get_statement_id_by_vector_id(_db(), vid)
+        bid = store.get_statement_id_by_vector_id(db(), vid)
         if bid is None or bid == exclude_id:
             continue
         score = 1.0 - distance
         if score < threshold:
             continue
-        row = store.get_statement(_db(), bid)
+        row = store.get_statement(db(), bid)
         if row is None:
             continue
         out.append({"id": bid, "text": _snippet(row["text"]), "score": score})
@@ -128,14 +128,14 @@ def _alias_entity_boost(
     against alias-using queries without harming canonical ones."""
     entity_boost: dict[str, float] = {}
     if name_boost > 0.0 and name_top_k > 0:
-        for vid, dist in _name_idx().search(vec, k=name_top_k):
+        for vid, dist in name_idx().search(vec, k=name_top_k):
             sc = 1.0 - dist
             if sc < name_min_score:
                 continue
-            nid = store.get_name_id_by_vector_id(_db(), vid)
+            nid = store.get_name_id_by_vector_id(db(), vid)
             if nid is None:
                 continue
-            name_row = store.get_name_by_id(_db(), nid)
+            name_row = store.get_name_by_id(db(), nid)
             if name_row is None:
                 continue
             eid = name_row["entity_id"]
@@ -162,16 +162,16 @@ def _score_candidates(
     seen: set[str] = set()
     for vector_id, distance in raw_hits:
         cosine = 1.0 - distance
-        statement_id = store.get_statement_id_by_vector_id(_db(), vector_id)
+        statement_id = store.get_statement_id_by_vector_id(db(), vector_id)
         if statement_id is None or statement_id in seen:
             continue
         mention_entity_ids = {
-            m["entity_id"] for m in store.get_mentions(_db(), statement_id)
+            m["entity_id"] for m in store.get_mentions(db(), statement_id)
         }
         if required_entity_ids and not required_entity_ids.issubset(mention_entity_ids):
             continue
         if kind is not None or system is not None:
-            row = store.get_statement(_db(), statement_id)
+            row = store.get_statement(db(), statement_id)
             if row is None or (kind is not None and row["kind"] != kind):
                 continue
             if not _has_system(row, system):
@@ -207,7 +207,7 @@ def _keyword_candidates(
     if not tokens:
         return []
     rows = store.keyword_statement_candidates(
-        _db(),
+        db(),
         tokens,
         kind=kind,
         required_entity_ids=required_entity_ids,
@@ -311,8 +311,8 @@ def _system_index(system: str | None) -> vector.Index:
     """The statement index, ranking only `system`'s statements when given, so
     a top-k is the nearest statements of that system."""
     if system is None:
-        return _idx()
-    return _idx().restricted(store.system_vector_ids(_db(), system))
+        return idx()
+    return idx().restricted(store.system_vector_ids(db(), system))
 
 
 def _vector_candidates(
@@ -624,7 +624,7 @@ def find_statement_connections(
         raise ValueError(
             "link_types must contain at most 100 nonblank names of at most 200 characters"
         )
-    conn = _db()
+    conn = db()
     graph = ConnectionGraph(conn, direction, link_types)
 
     def candidates(query: str) -> list[statement_connections.Candidate]:
@@ -720,8 +720,8 @@ def duplicate_pairs(
     pairs: list[dict[str, Any]] = []
 
     index = _system_index(system)
-    for bid in store.all_statement_ids(_db()):
-        vid = store.get_vector_id(_db(), bid)
+    for bid in store.all_statement_ids(db()):
+        vid = store.get_vector_id(db(), bid)
         if vid is None or (system is not None and not index.allows(vid)):
             continue
         vec = index.get_vector(vid)
@@ -739,15 +739,15 @@ def duplicate_pairs(
             score = 1.0 - distance
             if score < threshold:
                 continue
-            other_bid = store.get_statement_id_by_vector_id(_db(), other_vid)
+            other_bid = store.get_statement_id_by_vector_id(db(), other_vid)
             if other_bid is None:
                 continue
             key = (bid, other_bid) if bid < other_bid else (other_bid, bid)
             if key in seen_pairs:
                 continue
             seen_pairs.add(key)
-            a_row = store.get_statement(_db(), key[0])
-            b_row = store.get_statement(_db(), key[1])
+            a_row = store.get_statement(db(), key[0])
+            b_row = store.get_statement(db(), key[1])
             if a_row is None or b_row is None:
                 continue
             if a_row["system_entity_id"] != b_row["system_entity_id"]:
@@ -830,17 +830,17 @@ def discover_facts(
     out: list[dict[str, Any]] = []
     for text in texts:
         vec = embed.embed(text)
-        hits = _idx().search(vec, k=matches_per_text)
+        hits = idx().search(vec, k=matches_per_text)
 
         matches: list[dict[str, Any]] = []
         for vid, distance in hits:
             score = 1.0 - distance
             if score < near_threshold:
                 continue
-            bid = store.get_statement_id_by_vector_id(_db(), vid)
+            bid = store.get_statement_id_by_vector_id(db(), vid)
             if bid is None:
                 continue
-            row = store.get_statement(_db(), bid)
+            row = store.get_statement(db(), bid)
             if row is None:
                 continue
             matches.append({"id": bid, "text": _snippet(row["text"]), "score": score})

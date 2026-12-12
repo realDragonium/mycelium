@@ -19,7 +19,7 @@ from . import systems
 from .entities import get_entity, list_entities, search_entities
 from .hydration import _hydrate_statement_full
 from .registry import draft_listing_tool, tool
-from .runtime import _db
+from .runtime import db
 from .search import _statement_id_match, search_statements
 from .specs import ResultLimit, _check_limit
 
@@ -71,7 +71,7 @@ def get_statements(ids: list[str]) -> dict[str, Any]:
     `missing` tells you exactly which ones to stop asking for. An empty `ids`
     yields empty everything.
     """
-    missing = [i for i in ids if store.get_statement(_db(), i) is None]
+    missing = [i for i in ids if store.get_statement(db(), i) is None]
     ids = [i for i in ids if i not in set(missing)]
     # Uncapped reverse edges: get_statements is an explicit, targeted fetch, so
     # it returns the complete neighborhood (search caps it — see
@@ -179,14 +179,14 @@ def list_statements(
     if system is not None and system_id is None:
         return {"total": 0, "statements": [], "missing": [system]}
     if name is not None:
-        row = store.get_name_by_text(_db(), name)
+        row = store.get_name_by_text(db(), name)
         if row is None:
             return {"total": 0, "statements": [], "missing": [name]}
         entity_id = row["entity_id"]
-    if entity_id is not None and store.get_entity_by_id(_db(), entity_id) is None:
+    if entity_id is not None and store.get_entity_by_id(db(), entity_id) is None:
         return {"total": 0, "statements": [], "missing": [entity_id]}
     rows = store.list_statements(
-        _db(),
+        db(),
         limit=limit,
         offset=offset,
         entity_id=entity_id,
@@ -196,7 +196,7 @@ def list_statements(
     return {
         "missing": [],
         "total": store.count_statements(
-            _db(), entity_id=entity_id, kind=kind, system=system_id
+            db(), entity_id=entity_id, kind=kind, system=system_id
         ),
         "statements": _rows(rows),
     }
@@ -284,11 +284,11 @@ def grep_statements(
     if system is not None and system_id is None:
         return {"total": 0, "statements": [], "missing": [system]}
     if name is not None:
-        row = store.get_name_by_text(_db(), name)
+        row = store.get_name_by_text(db(), name)
         if row is None:
             return {"total": 0, "statements": [], "missing": [name]}
         entity_id = row["entity_id"]
-    if entity_id is not None and store.get_entity_by_id(_db(), entity_id) is None:
+    if entity_id is not None and store.get_entity_by_id(db(), entity_id) is None:
         return {"total": 0, "statements": [], "missing": [entity_id]}
 
     id_match = _statement_id_match(
@@ -338,7 +338,7 @@ def _grep_page(
     # Text-match path — the historical behavior. When entity_id is set,
     # this is the only path; explicit filters suppress alias expansion.
     text_rows = store.grep_statements(
-        _db(),
+        db(),
         query,
         case_sensitive=case_sensitive,
         entity_id=entity_id,
@@ -350,7 +350,7 @@ def _grep_page(
 
     if not match_aliased_mentions or entity_id is not None:
         total = store.count_grep_statements(
-            _db(),
+            db(),
             query,
             case_sensitive=case_sensitive,
             entity_id=entity_id,
@@ -364,7 +364,7 @@ def _grep_page(
         }
 
     mention_rows = store.grep_statements_via_mentions(
-        _db(), query, case_sensitive=case_sensitive, kind=kind, system=system
+        db(), query, case_sensitive=case_sensitive, kind=kind, system=system
     )
     mention_ids = {r["id"] for r in mention_rows}
     text_ids = {r["id"] for r in text_rows}

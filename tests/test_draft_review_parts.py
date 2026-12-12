@@ -16,6 +16,7 @@ from mycelium import (
     server,
     store,
 )
+from mycelium.server import runtime
 from product_settings_helpers import set_product
 from review_helpers import correction
 from settings_helpers import save_model
@@ -40,7 +41,7 @@ def _submitted(*ops, created_at=None):
     try:
         first_kind, first_payload = ops[0]
         draft_id = getattr(server, first_kind)(**first_payload)["draft_id"]
-        conn = server._drafts_db()
+        conn = runtime.drafts_db()
         seqs = [server.get_draft(draft_id)["ops"][0]["seq"]]
         with store.transaction(conn):
             for kind, payload in ops[1:]:
@@ -316,8 +317,8 @@ def _replace(statement_id, text):
 def _old_statement():
     """A live statement written before any test draft."""
     statement_id = _supporting_statement()
-    with store.transaction(server._db()):
-        server._db().execute(
+    with store.transaction(runtime.db()):
+        runtime.db().execute(
             "UPDATE statements SET created_at = ?, updated_at = ? WHERE id = ?",
             ("1999-01-01T00:00:00.000Z", "1999-01-01T00:00:00.000Z", statement_id),
         )

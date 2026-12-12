@@ -25,7 +25,7 @@ def curator(tmp_path, monkeypatch):
     store.reset_substrate()
     auth_store.reset()
     drafts_store.reset()
-    runtime._ctx = None
+    runtime.ctx = None
     server.init(tmp_path)
     principal = auth.Principal(
         id="curator-1", name="Curator", role="writer", type="human"
@@ -40,7 +40,7 @@ def curator(tmp_path, monkeypatch):
 
 
 def _statement_draft(*, submitted=False):
-    conn = server._drafts_db()
+    conn = runtime.drafts_db()
     with store.transaction(conn):
         draft_id = drafts_store.create_draft(
             conn, created_by="drafter-1", session_id=None
@@ -94,18 +94,18 @@ def test_manual_approval_recovers_claim_after_restart(
     with pytest.raises(HTTPException) as error:
         approve_draft(draft_id, curator)
     assert error.value.status_code == 400
-    conn = server._drafts_db()
+    conn = runtime.drafts_db()
     application = drafts_store.active_application(conn, draft_id)
     assert application["status"] == "claimed"
     assert drafts_store.status_for(drafts_store.get_draft(conn, draft_id)) == (
         "submitted" if submitted else "open"
     )
-    assert server._db().execute("SELECT COUNT(*) FROM statements").fetchone()[0] == (
+    assert runtime.db().execute("SELECT COUNT(*) FROM statements").fetchone()[0] == (
         0 if interruption == "before_replay" else 1
     )
 
     server.init(tmp_path)
-    conn = server._drafts_db()
+    conn = runtime.drafts_db()
     assert drafts_store.active_application(conn, draft_id)["id"] == application["id"]
     assert draft_review_store.latest(conn, draft_id) is None
 
@@ -117,7 +117,7 @@ def test_manual_approval_recovers_claim_after_restart(
     assert result["ok"] is True
     assert result["applied"] == 1
     assert result["skipped"] == 1
-    assert server._db().execute("SELECT COUNT(*) FROM statements").fetchone()[0] == 1
+    assert runtime.db().execute("SELECT COUNT(*) FROM statements").fetchone()[0] == 1
     draft = drafts_store.get_draft(conn, draft_id)
     assert drafts_store.status_for(draft) == "approved"
     assert draft["decided_by"] == curator.state.principal.id
@@ -132,7 +132,7 @@ def test_manual_approval_recovers_claim_after_restart(
     assert finished["status"] == "committed"
     assert finished["id"] == application["id"]
     receipt = (
-        server._db()
+        runtime.db()
         .execute(
             "SELECT review_id, result_json FROM reviewed_draft_applications "
             "WHERE application_id = ?",
@@ -154,14 +154,14 @@ def test_manual_review_rolls_back_when_claim_fails(curator, monkeypatch):
     with pytest.raises(HTTPException) as error:
         approve_draft(draft_id, curator)
     assert error.value.status_code == 400
-    assert drafts_store.list_reviews(server._drafts_db(), draft_id) == []
-    assert drafts_store.list_applications(server._drafts_db(), draft_id) == []
-    assert server._db().execute("SELECT COUNT(*) FROM statements").fetchone()[0] == 0
+    assert drafts_store.list_reviews(runtime.drafts_db(), draft_id) == []
+    assert drafts_store.list_applications(runtime.drafts_db(), draft_id) == []
+    assert runtime.db().execute("SELECT COUNT(*) FROM statements").fetchone()[0] == 0
 
 
 def test_manual_rejection_releases_claim_for_edit_and_retry(curator):
     draft_id = _statement_draft()
-    conn = server._drafts_db()
+    conn = runtime.drafts_db()
     with store.transaction(conn):
         drafts_store.update_op_payload(
             conn,
@@ -175,7 +175,7 @@ def test_manual_rejection_releases_claim_for_edit_and_retry(curator):
 
     assert error.value.status_code == 422
     assert error.value.detail["rejections"][0]["text"] == "A user must log in."
-    assert server._db().execute("SELECT COUNT(*) FROM statements").fetchone()[0] == 0
+    assert runtime.db().execute("SELECT COUNT(*) FROM statements").fetchone()[0] == 0
     assert drafts_store.active_application(conn, draft_id) is None
     [failed] = drafts_store.list_applications(conn, draft_id)
     assert failed["status"] == "failed"
@@ -188,7 +188,7 @@ def test_manual_rejection_releases_claim_for_edit_and_retry(curator):
         )
 
     assert approve_draft(draft_id, curator)["ok"] is True
-    assert server._db().execute("SELECT COUNT(*) FROM statements").fetchone()[0] == 1
+    assert runtime.db().execute("SELECT COUNT(*) FROM statements").fetchone()[0] == 1
     assert drafts_store.status_for(drafts_store.get_draft(conn, draft_id)) == "approved"
 
 
@@ -197,7 +197,7 @@ def test_manual_rejection_releases_claim_for_edit_and_retry(curator):
 )
 def test_manual_approval_conflicts_with_reviewed_claim(curator, rationale):
     draft_id = _statement_draft(submitted=True)
-    conn = server._drafts_db()
+    conn = runtime.drafts_db()
     with store.transaction(conn):
         review_id = drafts_store.create_review(
             conn,
@@ -216,4 +216,4 @@ def test_manual_approval_conflicts_with_reviewed_claim(curator, rationale):
         approve_draft(draft_id, curator)
     assert error.value.status_code == 409
     assert len(drafts_store.list_reviews(conn, draft_id)) == 1
-    assert server._db().execute("SELECT COUNT(*) FROM statements").fetchone()[0] == 0
+    assert runtime.db().execute("SELECT COUNT(*) FROM statements").fetchone()[0] == 0

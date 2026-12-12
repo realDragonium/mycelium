@@ -85,10 +85,10 @@ def due(
 ) -> list[sqlite3.Row]:
     """The profile's proposed items no review has decided, the planner's
     first, including those whose review failed at most `retries` times."""
-    from . import server
+    from .server import runtime
 
     documents = documentation_planning.profile_documents(
-        drafts, server._db, guideline_set
+        drafts, runtime.db, guideline_set
     )
     shown = {
         str(row["id"])

@@ -12,7 +12,7 @@ from typing import Any
 
 from .. import store
 from .registry import tool
-from .runtime import _db
+from .runtime import db
 
 _ALLOWED_OPS = {
     "create",
@@ -98,7 +98,7 @@ def get_history(
     kinds = _csv_set(target_kind, _ALLOWED_KINDS)
     query = (q or "").strip()
 
-    conn = _db()
+    conn = db()
     if store.has_history(conn):
         rows, total = store.history_feed(
             conn, limit=limit, offset=offset, ops=ops, kinds=kinds, query=query

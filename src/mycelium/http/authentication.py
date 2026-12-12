@@ -310,7 +310,7 @@ class AuthMiddleware:
         and then writes its `last_used_at`, which is why `_resolve` keeps it
         off the event loop."""
         try:
-            conn = runtime._auth_db()
+            conn = runtime.auth_db()
         except RuntimeError:
             # Lifespan hasn't run (e.g. ASGI tests hitting the app
             # without the context manager), so the auth store isn't

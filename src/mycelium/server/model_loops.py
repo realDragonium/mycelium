@@ -14,7 +14,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from .drafts import _auto_submit
 from .registry import tool
-from .runtime import _context, _db
+from .runtime import context, db
 
 if TYPE_CHECKING:
     from ..ingest.connect import Target
@@ -86,7 +86,7 @@ def ask(
     config = for_depth(AskConfig.from_env(), depth)
     if config.trace_log_path is None:
         config = replace(
-            config, trace_log_path=str(_context().data_dir / "ask_trace.jsonl")
+            config, trace_log_path=str(context().data_dir / "ask_trace.jsonl")
         )
     result = run_ask(question, config=config)
     if verbose:
@@ -150,7 +150,7 @@ def ingest(text: str, system: str | None = None) -> dict[str, Any]:
     config = IngestConfig.from_env()
     if config.trace_log_path is None:
         config = replace(
-            config, trace_log_path=str(_context().data_dir / "ingest_trace.jsonl")
+            config, trace_log_path=str(context().data_dir / "ingest_trace.jsonl")
         )
     result = run_ingest(text, config=config, system=system_id)
     response = result.model_dump()
@@ -195,14 +195,14 @@ def connect_statements(statement_ids: list[str]) -> dict[str, Any]:
         raise ValueError(
             f"at most {limits.batch_size} statements per run; got {len(ids)}"
         )
-    targets = knowledge_health.targets(_db(), ids)
+    targets = knowledge_health.targets(db(), ids)
     if external.external("connect"):
         return external.queue(
             "connect", external.LoopState(statement_ids=ids), _requester()
         )
     config = replace(
         config_from_settings(),
-        trace_log_path=str(_context().data_dir / "connect_trace.jsonl"),
+        trace_log_path=str(context().data_dir / "connect_trace.jsonl"),
     )
     result = run_connect(targets, known_name=_known_name, config=config)
     return connected(result, targets)
@@ -218,7 +218,7 @@ def _requester() -> str | None:
 def _known_name(name: str) -> bool:
     from .. import store
 
-    return store.get_name_by_text(_db(), name) is not None
+    return store.get_name_by_text(db(), name) is not None
 
 
 def connected(result: IngestResult, targets: Sequence[Target]) -> dict[str, Any]:
@@ -228,19 +228,19 @@ def connected(result: IngestResult, targets: Sequence[Target]) -> dict[str, Any]
     from ..ingest.connect import looked_at
 
     looked = looked_at(result.trace, targets)
-    with store.transaction(_db()):
+    with store.transaction(db()):
         knowledge_health.record_attempts(
-            _db(), {item.statement_id: item.neighbours for item in looked}
+            db(), {item.statement_id: item.neighbours for item in looked}
         )
         gaps = [
             store.create_knowledge_gap(
-                _db(),
+                db(),
                 knowledge_health.REPHRASE_GAP_PREFIX + item.rephrase,
                 statement_id=item.statement_id,
             )
             for item in looked
             if item.rephrase is not None
-            and not knowledge_health.has_open_gap(_db(), item.statement_id)
+            and not knowledge_health.has_open_gap(db(), item.statement_id)
         ]
     response = result.model_dump()
     used = result.trace.get("tokens") or {}

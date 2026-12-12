@@ -15,7 +15,7 @@ from typing import Any
 
 from .. import phrasing, store, when_expression
 from ..when_expression import UncheckedWhen, WhenExpression
-from .runtime import _db
+from .runtime import db
 from .specs import BatchStatementSpec
 from .write_checks import _collect_flip_errors, _phrasing_gate, _resolve_when_tree
 
@@ -133,7 +133,7 @@ def _resolve_batch_refs(
                     f"{position}: batch index @{idx} out of range [0, {n})"
                 )
             return idx
-        row = store.get_statement(_db(), ref)
+        row = store.get_statement(db(), ref)
         if row is None:
             raise ValueError(f"{position}: statement {ref!r} does not exist")
         statement_rows[ref] = row

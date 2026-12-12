@@ -13,7 +13,7 @@ import sqlite3
 from .. import link_authoring, store, when_expression
 from ..when_expression import UncheckedWhen
 from .registry import draftable_tool
-from .runtime import _db
+from .runtime import db
 from .specs import EdgeSpec
 from .write_checks import _collect_flip_errors
 
@@ -71,7 +71,7 @@ def _validate_edge_endpoints(links: list[EdgeSpec]) -> dict[str, sqlite3.Row]:
             needed_statements.update(when_expression.leaves(when))
     statement_rows: dict[str, sqlite3.Row] = {}
     for sid in needed_statements:
-        row = store.get_statement(_db(), sid)
+        row = store.get_statement(db(), sid)
         if row is None:
             raise ValueError(f"statement {sid!r} does not exist")
         statement_rows[sid] = row
@@ -132,8 +132,8 @@ def add_links(links: list[EdgeSpec]) -> dict[str, int]:
         raise ValueError("flipped link direction:\n" + "\n".join(flip_errors))
 
     inserted = 0
-    with store.transaction(_db()):
-        inserted = store.insert_links(_db(), stmt_edges)
+    with store.transaction(db()):
+        inserted = store.insert_links(db(), stmt_edges)
     return {"inserted": inserted}
 
 
@@ -159,6 +159,6 @@ def remove_links(links: list[EdgeSpec]) -> dict[str, int]:
     stmt_edges = _statement_edges(links)
 
     removed = 0
-    with store.transaction(_db()):
-        removed = store.delete_links(_db(), stmt_edges)
+    with store.transaction(db()):
+        removed = store.delete_links(db(), stmt_edges)
     return {"removed": removed}

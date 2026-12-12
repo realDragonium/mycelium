@@ -37,7 +37,7 @@ def data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("MYCELIUM_AUTH", "off")
     data = tmp_path / "data"
     store.reset_substrate()
-    runtime._ctx = None
+    runtime.ctx = None
     server.init(data)
     server.upsert_entity(name="workspace", description="a workspace")
     server.upsert_statement(kind="state", text="the workspace is active", links=[])
@@ -57,10 +57,10 @@ def _copy_databases(source: Path, target: Path) -> None:
 
 def _assert_index_matches_database() -> None:
     mapped = store.statement_vector_texts(store.substrate_connection())
-    assert set(runtime._idx().ids()) == {row["vector_id"] for row in mapped}
+    assert set(runtime.idx().ids()) == {row["vector_id"] for row in mapped}
     for row in mapped:
         expected = np.asarray(_embed(row["text"]), dtype=np.float32)
-        stored = runtime._idx().get_vector(row["vector_id"])
+        stored = runtime.idx().get_vector(row["vector_id"])
         assert stored is not None
         np.testing.assert_allclose(
             stored, expected / np.linalg.norm(expected), atol=1e-5
@@ -81,7 +81,7 @@ def _restore(snapshot: Path, databases: Path, target: Path) -> None:
     for item in snapshot.iterdir():
         shutil.copyfile(item, target / item.name)
     store.reset_substrate()
-    runtime._ctx = None
+    runtime.ctx = None
     server.init(target)
 
 
@@ -96,7 +96,7 @@ def test_snapshot_of_the_restored_database_loads_without_re_embedding(
 
     _assert_index_matches_database()
     meta = json.loads(
-        indexes._meta_path(runtime._idx_path()).read_text(encoding="utf-8")
+        indexes._meta_path(runtime.idx_path()).read_text(encoding="utf-8")
     )
     assert "database" not in meta
 
@@ -179,7 +179,7 @@ def test_snapshot_waits_for_an_index_write_in_flight(
 
 
 def test_snapshot_refuses_a_dirty_index(data_dir: Path, tmp_path: Path) -> None:
-    indexes._write_dirty_marker(runtime._name_idx_path())
+    indexes._write_dirty_marker(runtime.name_idx_path())
 
     with pytest.raises(indexes.SnapshotRefused, match="dirty"):
         indexes.snapshot_indexes(data_dir, tmp_path / "snapshot")

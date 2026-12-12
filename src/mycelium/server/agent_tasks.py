@@ -17,7 +17,7 @@ from .. import agent_tasks
 from .. import auth as _auth
 from ..agent_tasks import Handler, Kind, ReadResult, Submitted, View
 from .registry import tool
-from .runtime import _drafts_db
+from .runtime import drafts_db
 
 
 class ClaimedTask(BaseModel):
@@ -120,7 +120,7 @@ def claim_agent_task(
     if handler.queue is not None and limit:
         handler.queue(limit)
     claimed = agent_tasks.claim(
-        _drafts_db(),
+        drafts_db(),
         kind,
         claimant=claimant,
         limit=limit,
@@ -167,7 +167,7 @@ def read_for_agent_task(
     see is not there. `content` is the result as the server's model would
     get it, truncated where it would be.
     """
-    task = agent_tasks.held(_drafts_db(), task_id, _claimant())
+    task = agent_tasks.held(drafts_db(), task_id, _claimant())
     read = _handler(task.kind).read
     if read is None:
         raise ValueError(f"a {task.kind} task has no reads; its brief holds its input")
@@ -183,7 +183,7 @@ def submit_agent_task(task_id: str, result: dict[str, JsonValue]) -> Submitted:
     next; `failed` closes the task.
     """
     claimant = _claimant()
-    task = agent_tasks.held(_drafts_db(), task_id, claimant)
+    task = agent_tasks.held(drafts_db(), task_id, claimant)
     return _handler(task.kind).submit(task, claimant, result)
 
 
@@ -194,9 +194,9 @@ def release_agent_task(
     """Give a claimed task back to the queue, saying why, for another agent
     or a later attempt. A task given back or left to expire too often fails
     instead (`status` `failed`), and its work is closed as a failed run's."""
-    task = agent_tasks.held(_drafts_db(), task_id, _claimant())
+    task = agent_tasks.held(drafts_db(), task_id, _claimant())
     released = agent_tasks.give_back(
-        _drafts_db(), task, reason.strip(), retries=agent_tasks.release_retries()
+        drafts_db(), task, reason.strip(), retries=agent_tasks.release_retries()
     )
     if released.status == "failed":
         _give_up(released)
@@ -217,7 +217,7 @@ def get_agent_task(task_id: str) -> View:
     draft it made). Only the caller who queued it, or an admin, may.
     """
     principal = _auth.current_principal.get()
-    task = agent_tasks.get(_drafts_db(), task_id)
+    task = agent_tasks.get(drafts_db(), task_id)
     if task is None or (
         principal is not None
         and principal.id != task.requested_by

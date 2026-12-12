@@ -266,7 +266,7 @@ def _uncovered_rows(
 
 
 def view(guideline_set: str) -> PlanView:
-    from . import server
+    from .server import runtime
 
     drafts = drafts_store.connection()
     limits = product_settings.get(product_settings.DocumentationPlanningSettings)
@@ -278,7 +278,7 @@ def view(guideline_set: str) -> PlanView:
         unavailable = None
     except Unavailable as exc:
         planned, unavailable = None, str(exc)
-    documents = profile_documents(drafts, server._db, guideline_set)
+    documents = profile_documents(drafts, runtime.db, guideline_set)
     dismissed = {str(row["key"]) for row in doc_plans.dismissed(drafts, guideline_set)}
     statements_dismissed = dismissed_statements(dismissed)
     counts: dict[str, tuple[str, int]] = {}

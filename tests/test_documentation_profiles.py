@@ -267,12 +267,12 @@ def test_prompt_routes_require_a_real_writer(tmp_path, monkeypatch, role, expect
 def test_read_only_http_cannot_save_or_restore(tmp_path, monkeypatch):
     with _app(tmp_path, monkeypatch, auth_mode="on") as client:
         owner = auth.create_user(
-            runtime._auth_db(), name="Read only", role="reader", type="human"
+            runtime.auth_db(), name="Read only", role="reader", type="human"
         )
         token, _ = auth.issue_token(
-            runtime._auth_db(), user_id=owner, name="reader", scope="reader"
+            runtime.auth_db(), user_id=owner, name="reader", scope="reader"
         )
-        runtime._auth_db().commit()
+        runtime.auth_db().commit()
         response = client.put(
             "/api/documentation/profiles/internal",
             headers={"Authorization": f"Bearer {token}"},

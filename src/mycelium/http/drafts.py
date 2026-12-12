@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 from .. import server
 from ..draft_review_store import Application, Label
 from ..request_timing import TimedRoute
-from ..server import draft_decisions
+from ..server import draft_decisions, runtime
 from ..server.draft_queue import auto_draft_session
 from ..server.drafts import submit, withdraw
 from .access import _enforce_curator, _require_principal
@@ -40,7 +40,7 @@ def list_drafts(
     _require_principal(request)
     from .. import drafts_store
 
-    conn = server._drafts_db()
+    conn = runtime.drafts_db()
     status = status or "all"
     if status not in ("all", "open", "submitted", "approved", "rejected", "withdrawn"):
         raise HTTPException(
@@ -65,7 +65,7 @@ def my_open_draft(request: Request) -> dict[str, Any]:
     p = _require_principal(request)
     from .. import drafts_store
 
-    conn = server._drafts_db()
+    conn = runtime.drafts_db()
     row = drafts_store.find_open_session_draft(conn, auto_draft_session(p), p.id)
     if row is None:
         return {"draft": None}
@@ -78,7 +78,7 @@ def get_draft_detail(draft_id: str, request: Request) -> dict[str, Any]:
     _require_principal(request)
     from .. import drafts_store
 
-    conn = server._drafts_db()
+    conn = runtime.drafts_db()
     row, ops = drafts_store.get_draft_snapshot(conn, draft_id)
     if row is None:
         raise HTTPException(status_code=404, detail="draft not found")
@@ -162,7 +162,7 @@ def reject_draft(draft_id: str, request: Request) -> dict[str, Any]:
     p = _enforce_curator(request)
     from .. import drafts_store
 
-    if drafts_store.get_draft(server._drafts_db(), draft_id) is None:
+    if drafts_store.get_draft(runtime.drafts_db(), draft_id) is None:
         raise HTTPException(status_code=404, detail="draft not found")
     draft_decisions.reject(draft_id, drafts_store.decision_note(p.id))
     return {"ok": True}
@@ -180,7 +180,7 @@ def reopen_draft(
     p = _enforce_curator(request, action="reopening a draft")
     from .. import drafts_store
 
-    if drafts_store.get_draft(server._drafts_db(), draft_id) is None:
+    if drafts_store.get_draft(runtime.drafts_db(), draft_id) is None:
         raise HTTPException(status_code=404, detail="draft not found")
     draft_decisions.reopen(
         draft_id, drafts_store.decision_note(p.id, reason=body.reason.strip())

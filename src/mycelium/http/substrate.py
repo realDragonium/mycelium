@@ -68,7 +68,7 @@ def get_entity_positions() -> Any:
     from fastapi.responses import FileResponse
     from fastapi.responses import JSONResponse as _JSON
 
-    path = runtime._baker().output_path()
+    path = runtime.baker().output_path()
     if not path.exists():
         return _JSON(
             status_code=404, content={"detail": "entity positions not baked yet"}

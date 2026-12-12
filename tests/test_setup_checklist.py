@@ -14,6 +14,7 @@ from mycelium import (
     setup_checklist,
     store,
 )
+from mycelium.server import runtime
 from settings_helpers import save_model, set_review_controls
 from test_reviewed_application import _app
 
@@ -57,10 +58,10 @@ def test_steps_complete_from_saved_settings(client, monkeypatch):
     monkeypatch.setattr(
         "mycelium.model_settings.claude_configuration_error", lambda: None
     )
-    with store.transaction(server._db()):
-        statement = store.create_statement(server._db(), "state", "exports are csv")
+    with store.transaction(runtime.db()):
+        statement = store.create_statement(runtime.db(), "state", "exports are csv")
         store.audience_labels.set_label(
-            server._db(),
+            runtime.db(),
             statement,
             ["internal-technical"],
             source="curator",
@@ -115,7 +116,7 @@ def test_background_work_without_credentials_is_reported_once_per_worker(client)
 
 
 def test_only_admins_see_the_checklist(client):
-    conn = server.runtime._auth_db()
+    conn = server.runtime.auth_db()
     with store.transaction(conn):
         user = auth.create_user(conn, name="w", role="writer", type="service")
         raw, _ = auth.issue_token(conn, user_id=user, name="t", scope="writer")

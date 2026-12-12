@@ -46,7 +46,7 @@ def _serialize_user_row(row: sqlite3.Row) -> dict[str, Any]:
 @router.get("/api/admin/users")
 def list_users(request: Request) -> dict[str, Any]:
     _require_admin(request)
-    conn = runtime._auth_db()
+    conn = runtime.auth_db()
     rows = auth.list_users(conn)
     return {"users": [_serialize_user_row(r) for r in rows]}
 
@@ -67,7 +67,7 @@ def create_user(body: CreateUserBody, request: Request) -> dict[str, Any]:
     admin = _require_admin(request)
     if body.type == "human" and not body.email:
         raise HTTPException(status_code=400, detail="human users require an email")
-    conn = runtime._auth_db()
+    conn = runtime.auth_db()
     with store.transaction(conn):
         user_id = auth.create_user(
             conn,
@@ -91,7 +91,7 @@ class UpdateUserBody(BaseModel):
 @router.patch("/api/admin/users/{user_id}")
 def update_user(user_id: str, body: UpdateUserBody, request: Request) -> dict[str, Any]:
     _require_admin(request)
-    conn = runtime._auth_db()
+    conn = runtime.auth_db()
     try:
         with store.transaction(conn):
             row = auth.update_user(
@@ -109,7 +109,7 @@ def update_user(user_id: str, body: UpdateUserBody, request: Request) -> dict[st
 @router.get("/api/admin/users/{user_id}/tokens")
 def list_user_tokens(user_id: str, request: Request) -> dict[str, Any]:
     _require_admin(request)
-    conn = runtime._auth_db()
+    conn = runtime.auth_db()
     rows = auth.list_tokens(conn, user_id)
     return {"tokens": [_serialize_token_row(r) for r in rows]}
 
@@ -127,7 +127,7 @@ def mint_token_for_user(
     create the initial token for a freshly-created service account.
     The scope is still capped by the target user's role."""
     _require_admin(request)
-    conn = runtime._auth_db()
+    conn = runtime.auth_db()
     try:
         with store.transaction(conn):
             raw, row = auth.mint_token_for_user(
@@ -141,7 +141,7 @@ def mint_token_for_user(
 @router.delete("/api/admin/tokens/{token_id}")
 def revoke_token_admin(token_id: str, request: Request) -> dict[str, Any]:
     _require_admin(request)
-    conn = runtime._auth_db()
+    conn = runtime.auth_db()
     with store.transaction(conn):
         auth.revoke_token(conn, token_id)
     return {"ok": True}
@@ -161,7 +161,7 @@ def _serialize_invite_row(row: sqlite3.Row, *, request: Request) -> dict[str, An
 @router.get("/api/admin/invites")
 def list_invites(request: Request) -> dict[str, Any]:
     _require_admin(request)
-    conn = runtime._auth_db()
+    conn = runtime.auth_db()
     rows = auth.list_invites(conn)
     return {"invites": [_serialize_invite_row(r, request=request) for r in rows]}
 
@@ -174,7 +174,7 @@ class CreateInviteBody(BaseModel):
 @router.post("/api/admin/invites")
 def create_invite(body: CreateInviteBody, request: Request) -> dict[str, Any]:
     admin = _require_admin(request)
-    conn = runtime._auth_db()
+    conn = runtime.auth_db()
     with store.transaction(conn):
         row = auth.create_invite(
             conn, email=body.email, role=body.role, invited_by=admin.id
@@ -185,7 +185,7 @@ def create_invite(body: CreateInviteBody, request: Request) -> dict[str, Any]:
 @router.delete("/api/admin/invites/{invite_id}")
 def revoke_invite(invite_id: str, request: Request) -> dict[str, Any]:
     _require_admin(request)
-    conn = runtime._auth_db()
+    conn = runtime.auth_db()
     with store.transaction(conn):
         auth.revoke_invite(conn, invite_id)
     return {"ok": True}

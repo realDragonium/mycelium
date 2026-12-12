@@ -1554,7 +1554,7 @@ def test_i_tiny_op_cap_degrades_records_gap_and_still_emits_draft():
 
 def _real_emitter_against_memory_db():
     """A real InProcessDraftEmitter wired to a stub server_module that exposes a
-    live in-memory drafts connection via `_drafts_db()`, a `TOOLS` list whose
+    live in-memory drafts connection via `drafts_db()`, a `TOOLS` list whose
     function names cover the op kinds, and the real tool signatures."""
     from mycelium import drafts_store, server
     from mycelium.ingest.draft import InProcessDraftEmitter
@@ -1569,7 +1569,7 @@ def _real_emitter_against_memory_db():
 
     tools = [_named(n) for n in sorted(_DEFAULT_KINDS)]
     server_module = types.SimpleNamespace(
-        _drafts_db=lambda: conn,
+        drafts_db=lambda: conn,
         TOOLS=tools,
         _ORIG_SIGNATURES=server._ORIG_SIGNATURES,
     )
@@ -2232,7 +2232,7 @@ def test_in_process_emitter_leaves_no_draft_when_the_first_op_is_refused():
 
     conn = drafts_store.connect(":memory:")
     drafts_store.migrate(conn)
-    emitter = InProcessDraftEmitter(types.SimpleNamespace(_drafts_db=lambda: conn))
+    emitter = InProcessDraftEmitter(types.SimpleNamespace(drafts_db=lambda: conn))
     entity_link = {"from_id": "ent_sso", "to_id": "stm_login", "link_type": "performs"}
 
     with pytest.raises(ValueError):

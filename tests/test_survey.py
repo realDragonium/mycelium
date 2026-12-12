@@ -133,7 +133,7 @@ def _reset_server() -> None:
     store.reset_substrate()
     auth_store.reset()
     drafts_store.reset()
-    runtime._ctx = None
+    runtime.ctx = None
 
 
 def _client(tmp_path, monkeypatch, embedder=concept_embed) -> TestClient:
@@ -208,13 +208,13 @@ def test_identical_part_angles_are_searched_once(tmp_path, monkeypatch):
         _add("the flow ranks the statements")
 
         calls = {"n": 0}
-        original = runtime._idx().search
+        original = runtime.idx().search
 
         def counting_search(vec, k):
             calls["n"] += 1
             return original(vec, k)
 
-        monkeypatch.setattr(runtime._idx(), "search", counting_search)
+        monkeypatch.setattr(runtime.idx(), "search", counting_search)
 
         # "rank" and "ranking" both embed to the rank axis → one vector.
         _decomposed("rank and ranking", 5)

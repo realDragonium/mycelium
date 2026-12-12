@@ -54,7 +54,7 @@ def client(tmp_path_factory):
         mp.setenv("MYCELIUM_SESSION_SECRET", "era-test-secret")
         store.reset_substrate()
         auth_store.reset()
-        runtime._ctx = None
+        runtime.ctx = None
         from mycelium import embed
 
         mp.setattr(embed, "embed", lambda t: [0.0] * 768)
@@ -76,7 +76,7 @@ def bearer(client):
     Both writes commit in a single transaction so the request thread — which
     resolves bearers on its own connection — can see them.
     """
-    conn = runtime._auth_db()
+    conn = runtime.auth_db()
     tokens = {}
     with store.transaction(conn):
         for role in ("admin", "reader"):

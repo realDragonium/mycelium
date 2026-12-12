@@ -40,9 +40,9 @@ def answer_server(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
     monkeypatch.setattr(embed, "embed", lambda text: [0.0] * 768)
     server.init(tmp_path)
-    with store.transaction(runtime._auth_db()):
+    with store.transaction(runtime.auth_db()):
         reviewer = auth.create_user(
-            runtime._auth_db(), name="Reviewer", role="writer", type="service"
+            runtime.auth_db(), name="Reviewer", role="writer", type="service"
         )
     set_review_controls(
         mode="review-and-apply",

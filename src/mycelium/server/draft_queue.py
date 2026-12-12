@@ -17,7 +17,7 @@ from pydantic import JsonValue
 
 from .. import store
 from ..auth import Principal as AuthPrincipal
-from .runtime import _drafts_db
+from .runtime import drafts_db
 
 # Prefixes that mark a tool as a substrate mutation. Tools whose name
 # starts with one of these become "draftable": they accept an optional
@@ -115,7 +115,7 @@ def _resolve_draft_target(
     from .. import drafts_store
 
     if draft_id is not None:
-        row = drafts_store.get_draft(_drafts_db(), draft_id)
+        row = drafts_store.get_draft(drafts_db(), draft_id)
         if row is None:
             raise ValueError(f"draft_id '{draft_id}' not found; open_draft opens one")
         if drafts_store.status_for(row) != "open":
@@ -139,14 +139,14 @@ def _resolve_draft_target(
         # auto-targeting.
         session_id = auto_draft_session(principal)
         row = drafts_store.find_open_session_draft(
-            _drafts_db(), session_id, principal.id
+            drafts_db(), session_id, principal.id
         )
         if row is not None:
             open_draft_id: str = row["id"]
             return open_draft_id
-        with store.transaction(_drafts_db()):
+        with store.transaction(drafts_db()):
             return drafts_store.create_draft(
-                _drafts_db(),
+                drafts_db(),
                 created_by=principal.id,
                 session_id=session_id,
             )
@@ -160,10 +160,10 @@ def _list_from_draft(draft_id: str, kinds: tuple[str, ...]) -> list[QueuedOp]:
     items back to specific ops. Raises if the draft id doesn't resolve."""
     from .. import drafts_store
 
-    row = drafts_store.get_draft(_drafts_db(), draft_id)
+    row = drafts_store.get_draft(drafts_db(), draft_id)
     if row is None:
         raise ValueError(f"draft_id '{draft_id}' not found")
-    ops = drafts_store.list_ops(_drafts_db(), draft_id)
+    ops = drafts_store.list_ops(drafts_db(), draft_id)
     out: list[QueuedOp] = []
     for op in ops:
         if op["kind"] not in kinds:
@@ -183,17 +183,17 @@ def _queue_draft_op(
     from .. import drafts_store
 
     actor = principal.id if principal is not None else None
-    with store.transaction(_drafts_db()):
+    with store.transaction(drafts_db()):
         seq = drafts_store.add_op(
-            _drafts_db(),
+            drafts_db(),
             draft_id=draft_id,
             kind=kind,
             payload=payload,
             created_by=actor,
         )
-        revision = drafts_store.current_revision(_drafts_db(), draft_id)
+        revision = drafts_store.current_revision(drafts_db(), draft_id)
         operation_ref = (
-            _drafts_db()
+            drafts_db()
             .execute(
                 "SELECT id FROM draft_ops WHERE draft_id = ? AND seq = ?",
                 (draft_id, seq),

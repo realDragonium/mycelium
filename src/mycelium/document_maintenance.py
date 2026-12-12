@@ -113,7 +113,7 @@ def sweep(now: datetime | None = None) -> list[str]:
     """Act on every out-of-date document of a profile that is not maintained
     by hand, publish finished automatic revisions, and plan for profiles
     that plan by themselves. Returns the ids of the runs it started."""
-    from . import server
+    from .server import runtime
 
     now = now or datetime.now(UTC)
     drafts = drafts_store.connection()
@@ -140,7 +140,7 @@ def sweep(now: datetime | None = None) -> list[str]:
         }
         templates = {template.name for template in profile.templates}
         for document in documentation_planning.profile_documents(
-            drafts, server._db, profile.name
+            drafts, runtime.db, profile.name
         ):
             if (
                 document.freshness.status != "out_of_date"

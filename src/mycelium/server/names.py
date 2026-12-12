@@ -25,7 +25,7 @@ from .indexes import (
     _try_embed,
 )
 from .registry import draftable_tool, tool
-from .runtime import _db, _name_idx
+from .runtime import db, name_idx
 
 
 def _index_name(name_id: str, text: str) -> None:
@@ -49,10 +49,10 @@ def _drop_name_from_index(name_id: str) -> None:
 
     The wrapping `_persisted_index_write` persists the index.
     """
-    vid = store.get_name_vector_id(_db(), name_id)
+    vid = store.get_name_vector_id(db(), name_id)
     if vid is not None:
-        _name_idx().delete(vid)
-        store.delete_name_vector_mapping(_db(), name_id)
+        name_idx().delete(vid)
+        store.delete_name_vector_mapping(db(), name_id)
 
 
 def _embed_name_ahead(text: str) -> None:
@@ -74,9 +74,9 @@ def _create_name_with_plural(text: str, entity_id: str) -> str:
     decision — also create its regular plural as a generated child (unless
     there's no confident plural or the text is already taken). Returns the
     primary name_id."""
-    name_id = store.create_name(_db(), text, entity_id)
+    name_id = store.create_name(db(), text, entity_id)
     _index_name(name_id, text)
-    store.enqueue_recompute_scan(_db(), text)
+    store.enqueue_recompute_scan(db(), text)
     _generate_plural(name_id, text, entity_id)
     return name_id
 
@@ -87,13 +87,13 @@ def _generate_plural(source_name_id: str, text: str, entity_id: str) -> None:
     when the plural text is already taken (global UNIQUE — never steal
     another entity's name)."""
     plural = plurals.regular_plural(text)
-    if plural is None or store.get_name_by_text(_db(), plural) is not None:
+    if plural is None or store.get_name_by_text(db(), plural) is not None:
         return
     child_id = store.create_name(
-        _db(), plural, entity_id, generated_from_name_id=source_name_id
+        db(), plural, entity_id, generated_from_name_id=source_name_id
     )
     _index_name(child_id, plural)
-    store.enqueue_recompute_scan(_db(), plural)
+    store.enqueue_recompute_scan(db(), plural)
 
 
 def _delete_name_cascade(name_id: str) -> tuple[int, list[str]]:
@@ -105,15 +105,15 @@ def _delete_name_cascade(name_id: str) -> tuple[int, list[str]]:
     mentioned a removed name must be recomputed, since the removed name may
     have been the representative for an entity another of whose names still
     matches."""
-    children = store.get_generated_children(_db(), name_id)
+    children = store.get_generated_children(db(), name_id)
     ids = [c["id"] for c in children] + [name_id]
     affected: list[str] = []
     mentions_removed = 0
     for nid in ids:
-        affected.extend(store.statements_mentioning_name(_db(), nid))
-        mentions_removed += store.delete_name_mentions(_db(), nid)
+        affected.extend(store.statements_mentioning_name(db(), nid))
+        mentions_removed += store.delete_name_mentions(db(), nid)
         _drop_name_from_index(nid)
-        store.delete_name(_db(), nid)
+        store.delete_name(db(), nid)
     return mentions_removed, affected
 
 
@@ -121,16 +121,16 @@ def _regenerate_plurals(source_name_id: str, new_text: str) -> list[str]:
     """Regenerate stale plurals, preserving identities across casing corrections."""
     affected: list[str] = []
     plural = plurals.regular_plural(new_text)
-    for child in store.get_generated_children(_db(), source_name_id):
-        affected.extend(store.statements_mentioning_name(_db(), child["id"]))
+    for child in store.get_generated_children(db(), source_name_id):
+        affected.extend(store.statements_mentioning_name(db(), child["id"]))
         if plural is not None and child["text"].casefold() == plural.casefold():
-            store.rename_name(_db(), child["id"], plural)
+            store.rename_name(db(), child["id"], plural)
             _reindex_name(child["id"], plural)
             continue
-        store.delete_name_mentions(_db(), child["id"])
+        store.delete_name_mentions(db(), child["id"])
         _drop_name_from_index(child["id"])
-        store.delete_name(_db(), child["id"])
-    src = store.get_name_by_id(_db(), source_name_id)
+        store.delete_name(db(), child["id"])
+    src = store.get_name_by_id(db(), source_name_id)
     if src is not None:
         _generate_plural(source_name_id, new_text, src["entity_id"])
     return affected
@@ -149,7 +149,7 @@ def get_mention_candidates(
     """
     from ..mention_candidates import find_candidates
 
-    return find_candidates(_db(), entity_id, after=after, limit=limit).model_dump(
+    return find_candidates(db(), entity_id, after=after, limit=limit).model_dump(
         mode="json"
     )
 
@@ -164,9 +164,9 @@ def upsert_name(text: str, entity_id: str) -> dict[str, str]:
     already taken by a different entity (use `move_name` or
     `merge_entities` to resolve those cases).
     """
-    if store.get_entity_by_id(_db(), entity_id) is None:
+    if store.get_entity_by_id(db(), entity_id) is None:
         raise ValueError(f"entity {entity_id!r} does not exist")
-    existing = store.get_name_by_text(_db(), text)
+    existing = store.get_name_by_text(db(), text)
     if existing is not None:
         if existing["entity_id"] == entity_id:
             return {"name_id": existing["id"]}
@@ -199,31 +199,31 @@ def move_name(name_id: str, to_entity_id: str) -> dict[str, str]:
 
     Raises ValueError if `name_id` or `to_entity_id` does not exist.
     """
-    if store.get_name_by_id(_db(), name_id) is None:
+    if store.get_name_by_id(db(), name_id) is None:
         raise ValueError(f"name {name_id!r} does not exist")
-    if store.get_entity_by_id(_db(), to_entity_id) is None:
+    if store.get_entity_by_id(db(), to_entity_id) is None:
         raise ValueError(f"entity {to_entity_id!r} does not exist")
     # The name's entity binding changes, so the entity-grouping of every
     # statement mentioning it (or its generated plurals) may change —
     # recompute them. Generated children follow the name onto the new
     # entity so the plural stays attached to the same concept.
-    with store.transaction(_db()):
-        children = store.get_generated_children(_db(), name_id)
-        affected = list(store.statements_mentioning_name(_db(), name_id))
-        row = store.get_name_by_id(_db(), name_id)
+    with store.transaction(db()):
+        children = store.get_generated_children(db(), name_id)
+        affected = list(store.statements_mentioning_name(db(), name_id))
+        row = store.get_name_by_id(db(), name_id)
         if row is not None and row["entity_id"] != to_entity_id:
             store.invalidate_name_decisions(
-                _db(), name_id, "name_moved_to_different_concept"
+                db(), name_id, "name_moved_to_different_concept"
             )
-        store.set_name_entity(_db(), name_id, to_entity_id)
+        store.set_name_entity(db(), name_id, to_entity_id)
         for child in children:
-            affected.extend(store.statements_mentioning_name(_db(), child["id"]))
+            affected.extend(store.statements_mentioning_name(db(), child["id"]))
             if child["entity_id"] != to_entity_id:
                 store.invalidate_name_decisions(
-                    _db(), child["id"], "name_moved_to_different_concept"
+                    db(), child["id"], "name_moved_to_different_concept"
                 )
-            store.set_name_entity(_db(), child["id"], to_entity_id)
-        store.enqueue_recompute_statements(_db(), affected)
+            store.set_name_entity(db(), child["id"], to_entity_id)
+        store.enqueue_recompute_statements(db(), affected)
     return {"name_id": name_id, "entity_id": to_entity_id}
 
 
@@ -244,25 +244,25 @@ def rename_name(name_id: str, new_text: str) -> dict[str, str]:
     # text so statements containing it pick up the mention.
     _embed_name_ahead(new_text)
     with _persisted_index_write(names=True):
-        affected = list(store.statements_mentioning_name(_db(), name_id))
-        old = store.get_name_by_id(_db(), name_id)
+        affected = list(store.statements_mentioning_name(db(), name_id))
+        old = store.get_name_by_id(db(), name_id)
         if old is not None and old["text"].casefold() != new_text.casefold():
             store.invalidate_name_decisions(
-                _db(), name_id, "name_spelling_corrected", clear_all_mentions=True
+                db(), name_id, "name_spelling_corrected", clear_all_mentions=True
             )
-            for child in store.get_generated_children(_db(), name_id):
-                affected.extend(store.statements_mentioning_name(_db(), child["id"]))
+            for child in store.get_generated_children(db(), name_id):
+                affected.extend(store.statements_mentioning_name(db(), child["id"]))
                 store.invalidate_name_decisions(
-                    _db(),
+                    db(),
                     child["id"],
                     "source_name_spelling_corrected",
                     clear_all_mentions=True,
                 )
-        store.rename_name(_db(), name_id, new_text)
+        store.rename_name(db(), name_id, new_text)
         _reindex_name(name_id, new_text)
         affected.extend(_regenerate_plurals(name_id, new_text))
-        store.enqueue_recompute_statements(_db(), affected)
-        store.enqueue_recompute_scan(_db(), new_text)
+        store.enqueue_recompute_statements(db(), affected)
+        store.enqueue_recompute_scan(db(), new_text)
     return {"name_id": name_id, "text": new_text}
 
 
@@ -283,14 +283,14 @@ def delete_name(name_id: str) -> dict[str, Any]:
     Returns `{deleted, mentions_removed}`.
     Raises ValueError on unknown id.
     """
-    if store.get_name_by_id(_db(), name_id) is None:
+    if store.get_name_by_id(db(), name_id) is None:
         raise ValueError(f"name {name_id!r} does not exist")
     # Cascade through the name and any generated plurals, then recompute the
     # statements that mentioned them — a removed name may have been the
     # representative for an entity another of whose names still matches.
     with _persisted_index_write(names=True):
         mentions_removed, affected = _delete_name_cascade(name_id)
-        store.enqueue_recompute_statements(_db(), affected)
+        store.enqueue_recompute_statements(db(), affected)
     return {
         "deleted": True,
         "mentions_removed": mentions_removed,
@@ -365,7 +365,7 @@ def find_entity_duplicates(
     `move_name` / `delete_name` (an alias sits on the wrong entity).
     """
     threshold = embed.thresholds().entity_duplicate if threshold is None else threshold
-    names = store.list_all_names(_db())
+    names = store.list_all_names(db())
     by_id = {r["id"]: r for r in names}
     seen_name_pairs: set[frozenset[str]] = set()
     candidates: dict[tuple[str, str], DuplicateCandidate] = {}
@@ -391,7 +391,7 @@ def find_entity_duplicates(
             {"a_name": a["text"], "b_name": b["text"], "via": via, "score": score}
         )
 
-    dismissed = store.dismissed_entity_duplicates(_db())
+    dismissed = store.dismissed_entity_duplicates(db())
     ranked = sorted(
         (c for key, c in candidates.items() if key not in dismissed),
         key=lambda c: (
@@ -542,22 +542,22 @@ def _name_embedding_neighbours(
 ) -> Iterator[tuple[str, float]]:
     """Yield `(other_name_id, score)` for names whose vectors sit at or
     above `threshold` cosine similarity to `name_id`'s."""
-    vid = store.get_name_vector_id(_db(), name_id)
+    vid = store.get_name_vector_id(db(), name_id)
     if vid is None:
         return
-    vec = _name_idx().get_vector(vid)
+    vec = name_idx().get_vector(vid)
     if vec is None:
         # Slot is stranded — SQLite mapping points at an id the
         # hnsw file doesn't have. Skip rather than crash the audit.
         return
     # Families of sibling identifiers ("invoice_template_v1", "_v2", ...)
     # fill the nearest slots and are dropped later; look past them.
-    for other_vid, distance in _name_idx().search(vec, k=30):
+    for other_vid, distance in name_idx().search(vec, k=30):
         if other_vid == vid:
             continue
         score = 1.0 - distance
         if score < threshold:
             continue
-        other_name_id = store.get_name_id_by_vector_id(_db(), other_vid)
+        other_name_id = store.get_name_id_by_vector_id(db(), other_vid)
         if other_name_id is not None:
             yield other_name_id, score

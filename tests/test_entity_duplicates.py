@@ -126,7 +126,7 @@ def entities(
     monkeypatch.setattr(embed, "embed", _recorded(recorded))
     monkeypatch.setenv("MYCELIUM_DATA_DIR", str(tmp_path))
     store.reset_substrate()
-    runtime._ctx = None
+    runtime.ctx = None
     server.init(tmp_path)
     return _populate()
 
@@ -175,12 +175,12 @@ def test_pages_through_every_candidate_with_a_total(entities):
 
 def test_dismissed_pair_stays_hidden_until_an_entity_merges(entities):
     sso, single = entities["SSO"], entities["Single sign-on"]
-    with store.transaction(server._db()):
-        store.dismiss_entity_duplicate(server._db(), single, sso)
+    with store.transaction(runtime.db()):
+        store.dismiss_entity_duplicate(runtime.db(), single, sso)
     assert frozenset(("SSO", "Single sign-on")) not in _reported(entities)
 
     server.merge_entities(sso, entities["Login"])
-    assert store.dismissed_entity_duplicates(server._db()) == set()
+    assert store.dismissed_entity_duplicates(runtime.db()) == set()
 
 
 def _record_vectors() -> None:

@@ -31,6 +31,7 @@ from mycelium.docgen.schema import (
     RevisionTarget,
     StoredFlow,
 )
+from mycelium.server import runtime
 from product_settings_helpers import set_destination
 from settings_helpers import assume_configured_models
 
@@ -260,7 +261,7 @@ def test_publication_tracks_actual_revision_after_concurrent_generation_and_sett
 
     monkeypatch.setattr(destinations, "deliver_document", deliver)
     result = publication.publish(
-        server._drafts_db(), document_id, "docs", expected_revision=1
+        runtime.drafts_db(), document_id, "docs", expected_revision=1
     )
     assert result["revision"] == 1
     current = server.get_generated_document(document_id)
@@ -276,7 +277,7 @@ def test_publication_tracks_actual_revision_after_concurrent_generation_and_sett
         (settings.model_copy(update={"destinations": ()}).model_dump_json(),),
     )
     prompt_store.connection().commit()
-    publication.publish(server._drafts_db(), document_id, "docs", expected_revision=2)
+    publication.publish(runtime.drafts_db(), document_id, "docs", expected_revision=2)
     assert calls[1][0].coordinates() == {
         "host": "github.com",
         "owner": "team",
@@ -287,7 +288,7 @@ def test_publication_tracks_actual_revision_after_concurrent_generation_and_sett
     assert server.get_generated_document(document_id)["delivery_status"] == "published"
     with pytest.raises(docs_store.RevisionConflict):
         publication.publish(
-            server._drafts_db(), document_id, "docs", expected_revision=1
+            runtime.drafts_db(), document_id, "docs", expected_revision=1
         )
     assert len(calls) == 2
 
@@ -314,7 +315,7 @@ def test_a_body_with_concept_links_or_flows_is_not_delivered_to_github(
 
     with pytest.raises(ValueError, match="cannot be delivered to GitHub") as refused:
         publication.publish(
-            server._drafts_db(), document_id, "docs", expected_revision=1
+            runtime.drafts_db(), document_id, "docs", expected_revision=1
         )
 
     assert held in str(refused.value)
@@ -345,10 +346,10 @@ def test_failed_publication_can_retry_and_binding_host_drift_is_rejected(
     monkeypatch.setattr(destinations, "deliver_document", deliver)
     with pytest.raises(ValueError, match="Simulated GitHub failure"):
         publication.publish(
-            server._drafts_db(), document_id, "docs", expected_revision=1
+            runtime.drafts_db(), document_id, "docs", expected_revision=1
         )
     assert server.get_generated_document(document_id)["body"] == "First body"
-    publication.publish(server._drafts_db(), document_id, "docs", expected_revision=1)
+    publication.publish(runtime.drafts_db(), document_id, "docs", expected_revision=1)
     row = docs_store.get_document(db, document_id)
     monkeypatch.setenv(
         "MYCELIUM_GITHUB_CREDENTIALS",
@@ -363,7 +364,7 @@ def test_failed_publication_can_retry_and_binding_host_drift_is_rejected(
     )
     with pytest.raises(ValueError, match="authorized"):
         publication.publish(
-            server._drafts_db(), document_id, "docs", expected_revision=1
+            runtime.drafts_db(), document_id, "docs", expected_revision=1
         )
     assert calls == 2
 
@@ -402,7 +403,7 @@ def test_two_publications_cannot_complete_out_of_revision_order(
             if revision == 2:
                 second_started.set()
             publication.publish(
-                server._drafts_db(), document_id, "docs", expected_revision=revision
+                runtime.drafts_db(), document_id, "docs", expected_revision=revision
             )
         except Exception as exc:
             errors.append(exc)

@@ -30,7 +30,7 @@ def _app(tmp_path, monkeypatch):
     store.reset_substrate()
     auth_store.reset()
     drafts_store.reset()
-    runtime._ctx = None
+    runtime.ctx = None
     monkeypatch.setattr(embed, "embed", lambda text: [0.0] * 768)
     from mycelium.http import create_app  # local import: avoid the server/http cycle
 
@@ -108,7 +108,7 @@ def test_tool_stores_automatic_provenance_and_score(tmp_path, monkeypatch):
         }
         row = next(
             row
-            for row in store.list_link_type_aliases(server._db(), "proceeds")
+            for row in store.list_link_type_aliases(runtime.db(), "proceeds")
             if row["alias"] == "then after"
         )
         assert row["provenance"] == "auto"
@@ -165,7 +165,7 @@ def test_curator_reassertion_retags_automatic_alias(tmp_path, monkeypatch):
         assert result["score"] is None
         row = next(
             row
-            for row in store.list_link_type_aliases(server._db(), "proceeds")
+            for row in store.list_link_type_aliases(runtime.db(), "proceeds")
             if row["alias"] == "then after"
         )
         assert row["provenance"] == "curator"

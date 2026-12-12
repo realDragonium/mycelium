@@ -18,10 +18,10 @@ def _enforce_role(request: Request, required: str, real_role: bool = False) -> N
     p: auth.Principal | None = getattr(request.state, "principal", None)
     if p is None:
         raise HTTPException(status_code=401, detail="authentication required")
-    # `registry._satisfies` is the one rule the MCP wrapper and the tools/list
+    # `registry.satisfies` is the one rule the MCP wrapper and the tools/list
     # filter also ask, so a tool cannot be reachable over one transport and
     # gated on another.
-    if not registry._satisfies(p, required, real_role):
+    if not registry.satisfies(p, required, real_role):
         raise HTTPException(
             status_code=403,
             detail=(

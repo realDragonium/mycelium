@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 from .. import link_rules, store
 from .draft_queue import DraftReceipt
 from .registry import draft_listing_tool, draftable_tool, tool
-from .runtime import _db
+from .runtime import db
 
 
 def _direction_entry(link_type: str) -> dict[str, list[str] | None] | None:
@@ -78,10 +78,10 @@ def list_link_types() -> list[dict[str, Any]]:
     To follow what a `when` leaf refers to, call `get_statements([id])` on
     the leaf's `statement_id` — same pattern as chasing a link target.
     """
-    counts = store.count_statement_links_by_type(_db())
+    counts = store.count_statement_links_by_type(db())
     glossary = {
         r["link_type"]: r["description"]
-        for r in store.list_statement_link_type_glossary(_db())
+        for r in store.list_statement_link_type_glossary(db())
     }
     all_types = sorted(set(counts) | set(glossary))
     rows: list[dict[str, Any]] = []
@@ -119,11 +119,11 @@ def list_statement_kinds() -> list[dict[str, Any]]:
     prescriptive how-to and diagnostic content). Vocabulary is open
     — new kinds run the event phrasing catalog as a baseline.
     """
-    glossary_rows = store.list_statement_kind_glossary(_db())
+    glossary_rows = store.list_statement_kind_glossary(db())
     glossary = {
         r["kind"]: (r["description"], r["when_to_use"] or "") for r in glossary_rows
     }
-    counts = store.count_statements_by_kind_all(_db())
+    counts = store.count_statements_by_kind_all(db())
     all_kinds = sorted(set(counts) | set(glossary))
     return [
         {
@@ -146,10 +146,10 @@ def list_entity_link_types() -> list[dict[str, Any]]:
     website or `upsert_entity_link_type`). `usage_count` is the number
     of entity_links rows currently carrying this type.
     """
-    counts = store.count_entity_links_by_type(_db())
+    counts = store.count_entity_links_by_type(db())
     glossary = {
         r["link_type"]: r["description"]
-        for r in store.list_entity_link_type_glossary(_db())
+        for r in store.list_entity_link_type_glossary(db())
     }
     all_types = sorted(set(counts) | set(glossary))
     return [
@@ -183,8 +183,8 @@ def upsert_statement_kind(
         raise ValueError("kind cannot be empty")
     if not description or not description.strip():
         raise ValueError("description cannot be empty")
-    with store.transaction(_db()):
-        store.upsert_statement_kind_glossary(_db(), kind, description, when_to_use)
+    with store.transaction(db()):
+        store.upsert_statement_kind_glossary(db(), kind, description, when_to_use)
     return {"kind": kind}
 
 
@@ -199,8 +199,8 @@ def delete_statement_kind(kind: str) -> dict[str, str]:
 
     Returns `{kind}`.
     """
-    with store.transaction(_db()):
-        store.delete_statement_kind_glossary(_db(), kind)
+    with store.transaction(db()):
+        store.delete_statement_kind_glossary(db(), kind)
     return {"kind": kind}
 
 
@@ -218,8 +218,8 @@ def upsert_link_type(link_type: str, description: str) -> dict[str, str]:
         raise ValueError("link_type cannot be empty")
     if not description or not description.strip():
         raise ValueError("description cannot be empty")
-    with store.transaction(_db()):
-        store.upsert_statement_link_type_glossary(_db(), link_type, description)
+    with store.transaction(db()):
+        store.upsert_statement_link_type_glossary(db(), link_type, description)
     return {"link_type": link_type}
 
 
@@ -233,8 +233,8 @@ def delete_link_type(link_type: str) -> dict[str, str]:
 
     Returns `{link_type}`.
     """
-    with store.transaction(_db()):
-        store.delete_statement_link_type_glossary(_db(), link_type)
+    with store.transaction(db()):
+        store.delete_statement_link_type_glossary(db(), link_type)
     return {"link_type": link_type}
 
 
@@ -285,9 +285,9 @@ def upsert_link_type_alias(
     if provenance != "curator" and score is None:
         raise ValueError(f"provenance {provenance!r} requires a score")
     normalized = store.normalize_alias(alias)
-    with store.transaction(_db()):
+    with store.transaction(db()):
         created = store.upsert_link_type_alias(
-            _db(),
+            db(),
             link_type,
             normalized,
             provenance=provenance,
@@ -313,8 +313,8 @@ def delete_link_type_alias(link_type: str, alias: str) -> dict[str, Any]:
     with the normalized alias.
     """
     normalized = store.normalize_alias(alias)
-    with store.transaction(_db()):
-        deleted = store.delete_link_type_alias(_db(), link_type, normalized)
+    with store.transaction(db()):
+        deleted = store.delete_link_type_alias(db(), link_type, normalized)
     return {"link_type": link_type, "alias": normalized, "deleted": deleted}
 
 
@@ -336,7 +336,7 @@ def list_link_type_aliases(
             "score": row["score"],
             "direction": row["direction"],
         }
-        for row in store.list_link_type_aliases(_db(), link_type)
+        for row in store.list_link_type_aliases(db(), link_type)
     ]
 
 
@@ -353,8 +353,8 @@ def upsert_entity_link_type(link_type: str, description: str) -> dict[str, str]:
         raise ValueError("link_type cannot be empty")
     if not description or not description.strip():
         raise ValueError("description cannot be empty")
-    with store.transaction(_db()):
-        store.upsert_entity_link_type_glossary(_db(), link_type, description)
+    with store.transaction(db()):
+        store.upsert_entity_link_type_glossary(db(), link_type, description)
     return {"link_type": link_type}
 
 
@@ -367,8 +367,8 @@ def delete_entity_link_type(link_type: str) -> dict[str, str]:
 
     Returns `{link_type}`.
     """
-    with store.transaction(_db()):
-        store.delete_entity_link_type_glossary(_db(), link_type)
+    with store.transaction(db()):
+        store.delete_entity_link_type_glossary(db(), link_type)
     return {"link_type": link_type}
 
 

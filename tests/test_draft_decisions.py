@@ -32,7 +32,7 @@ def agent(tmp_path, monkeypatch):
     store.reset_substrate()
     auth_store.reset()
     drafts_store.reset()
-    runtime._ctx = None
+    runtime.ctx = None
     server.init(tmp_path)
     token = auth.current_principal.set(AGENT)
     try:
@@ -42,7 +42,7 @@ def agent(tmp_path, monkeypatch):
 
 
 def _draft(op="upsert_statement", payload=None, *, by="drafter-1"):
-    conn = server._drafts_db()
+    conn = runtime.drafts_db()
     with store.transaction(conn):
         draft_id = drafts_store.create_draft(conn, created_by=by, session_id=None)
         drafts_store.add_op(
@@ -184,7 +184,7 @@ def test_newer_knowledge_refuses_approval_and_reopening():
     with pytest.raises(ValueError, match="cannot be approved"):
         server.review_draft(draft_id, "approve", _revision(draft_id))
 
-    conn = server._drafts_db()
+    conn = runtime.drafts_db()
     with store.transaction(conn):
         drafts_store.set_decision(conn, draft_id, decision="rejected", by="reviewer")
     with pytest.raises(ValueError, match="cannot be reopened"):
@@ -212,7 +212,7 @@ def test_asking_a_person_files_a_gap_and_keeps_the_draft_submitted():
 
 def test_list_drafts_finds_the_drafts_the_reviewer_rejected():
     rejected, held = _draft(), _draft()
-    conn = server._drafts_db()
+    conn = runtime.drafts_db()
     for draft_id, label, application in (
         (rejected, "reject", "rejected"),
         (held, "changes_suggested", "held"),

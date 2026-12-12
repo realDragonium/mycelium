@@ -21,7 +21,7 @@ def _init(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(embed, "embed", _vector)
     monkeypatch.setattr(phrasing, "check", lambda text, kind=None: [])
     store.reset_substrate()
-    runtime._ctx = None
+    runtime.ctx = None
     server.init(data_dir)
 
 

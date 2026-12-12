@@ -85,9 +85,9 @@ def connecting(conn: sqlite3.Connection) -> set[str]:
 
 def _targets(state: LoopState) -> list[Target]:
     from .. import knowledge_health
-    from ..server.runtime import _db
+    from ..server.runtime import db
 
-    return knowledge_health.targets(_db(), state.statement_ids)
+    return knowledge_health.targets(db(), state.statement_ids)
 
 
 def _open(kind: Kind, state: LoopState, claimant: str) -> loop._RunContext:

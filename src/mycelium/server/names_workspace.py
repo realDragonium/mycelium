@@ -15,14 +15,14 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter
 
 from .. import alias_suggestions, auth, names_workspace
 from .registry import tool
-from .runtime import _caller, _db
+from .runtime import caller, db
 
 NamesView = Literal["catalogue", "concept", "dismissed_duplicates", "alias_suggestions"]
 AliasStatus = Literal["pending", "accepted", "rejected", "all"]
 
 
 def catalogue(principal: auth.Principal, query: str = "") -> names_workspace.Catalogue:
-    result = names_workspace.catalogue(_db(), query)
+    result = names_workspace.catalogue(db(), query)
     result.can_write = auth.principal_has_real_role(principal, "writer")
     if result.can_write:
         result.allowed_actions = ["add", "correct", "prefer", "move", "split"]
@@ -54,13 +54,13 @@ def get_names_workspace(
     review needs."""
     result: BaseModel
     if view == "catalogue":
-        result = catalogue(_caller(), q)
+        result = catalogue(caller(), q)
     elif view == "concept":
         if entity_id is None:
             raise ValueError("Give the concept's entity_id.")
-        result = names_workspace.detail(_db(), entity_id)
+        result = names_workspace.detail(db(), entity_id)
     elif view == "dismissed_duplicates":
-        result = names_workspace.dismissed_duplicates(_db())
+        result = names_workspace.dismissed_duplicates(db())
     else:
         result = AliasSuggestions(suggestions=alias_suggestions.list_entries(status))
     return result.model_dump(mode="json")
@@ -69,7 +69,7 @@ def get_names_workspace(
 def require_name_edit(action: names_workspace.Action) -> None:
     """Merging concepts and removing a name are an admin's."""
     if action.kind in {"merge", "remove"} and not auth.principal_has_real_role(
-        _caller(), "admin"
+        caller(), "admin"
     ):
         raise auth.RoleRequired("admin role required")
 
@@ -157,7 +157,7 @@ def edit_names(request: NamesEdit) -> dict[str, JsonValue]:
 def _edit_names(request: NamesEdit) -> BaseModel:
     if isinstance(request, Preview):
         require_name_edit(request.change)
-        return names_workspace.preview(_db(), request.change)
+        return names_workspace.preview(db(), request.change)
     if isinstance(request, Apply):
         require_name_edit(request.change)
         return names_workspace.apply(
@@ -166,15 +166,15 @@ def _edit_names(request: NamesEdit) -> BaseModel:
             )
         )
     if isinstance(request, DismissDuplicate):
-        names_workspace.dismiss_duplicate(_db(), _pair(request))
+        names_workspace.dismiss_duplicate(db(), _pair(request))
         return Done()
     if isinstance(request, RestoreDuplicate):
-        names_workspace.restore_duplicate(_db(), _pair(request))
+        names_workspace.restore_duplicate(db(), _pair(request))
         return Done()
     if isinstance(request, ScanAliases):
         return alias_suggestions.scan(
             alias_suggestions.ScanRequest(statement_ids=request.statement_ids),
-            _caller(),
+            caller(),
         )
     return alias_suggestions.review(
         request.draft_id,
@@ -184,5 +184,5 @@ def _edit_names(request: NamesEdit) -> BaseModel:
             expected_revision=request.expected_revision,
             entity_id=request.entity_id,
         ),
-        _caller(),
+        caller(),
     )

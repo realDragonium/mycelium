@@ -28,7 +28,7 @@ from .. import (
 from . import systems
 from .names import find_entity_duplicates
 from .registry import tool
-from .runtime import _db, _drafts_db
+from .runtime import db, drafts_db
 from .search import duplicate_pairs, search_statements
 from .vocabulary import list_link_types
 
@@ -96,12 +96,12 @@ def _claimant() -> str:
 
 
 def _question(gap_id: str) -> Question | None:
-    gap = store.get_knowledge_gap(_db(), gap_id)
+    gap = store.get_knowledge_gap(db(), gap_id)
     draft_id = None if gap is None else gap["draft_id"]
     if draft_id is None:
         return None
-    run = draft_review_store.latest(_drafts_db(), draft_id)
-    draft = drafts_store.get_draft(_drafts_db(), draft_id)
+    run = draft_review_store.latest(drafts_db(), draft_id)
+    draft = drafts_store.get_draft(drafts_db(), draft_id)
     if run is None or draft is None:
         return None
     return {
@@ -149,7 +149,7 @@ def _concept(
     entity_id: str, *, statement_limit: int = 8
 ) -> dict[str, JsonValue] | None:
     row = (
-        _db()
+        db()
         .execute(
             "SELECT e.description, n.text AS name FROM entities e "
             "LEFT JOIN names n ON n.id = COALESCE(e.preferred_name_id, "
@@ -162,14 +162,14 @@ def _concept(
         return None
     names = [
         str(item[0])
-        for item in _db().execute(
+        for item in db().execute(
             "SELECT text FROM names WHERE entity_id = ? ORDER BY text COLLATE NOCASE, text",
             (entity_id,),
         )
     ]
     statements = [
         {"id": str(item[0]), "kind": str(item[1]), "text": str(item[2])}
-        for item in _db().execute(
+        for item in db().execute(
             "SELECT DISTINCT s.id, s.kind, s.text FROM statements s "
             "JOIN statement_mentions m ON m.statement_id = s.id "
             "JOIN names n ON n.id = m.name_id WHERE n.entity_id = ? "
@@ -213,13 +213,13 @@ def duplicate_candidates(
         statement_pair = _StatementDuplicate.model_validate(raw_statement)
         a_id, b_id = sorted((statement_pair.a_id, statement_pair.b_id))
         item_id = f"{a_id}~{b_id}"
-        text = curation.item_text(_db(), "duplicate", item_id)
+        text = curation.item_text(db(), "duplicate", item_id)
         if text is not None:
             parsed[item_id] = statement_pair
             statement_candidates.append(curation.DuplicateCandidate(item_id, text))
     available = curation.available_duplicate_candidates(
-        _db(),
-        _drafts_db(),
+        db(),
+        drafts_db(),
         statement_candidates,
         limit=limit,
         now=now,
@@ -230,7 +230,7 @@ def duplicate_candidates(
         a_id, b_id = candidate.id.split("~")
         sides: dict[str, dict[str, JsonValue]] = {}
         for statement_id in (a_id, b_id):
-            row = store.get_statement(_db(), statement_id)
+            row = store.get_statement(db(), statement_id)
             if row is not None:
                 side: dict[str, JsonValue] = {
                     "id": statement_id,
@@ -267,13 +267,13 @@ def duplicate_candidates(
             concept_pair = _ConceptDuplicate.model_validate(raw_concept)
             a_id, b_id = sorted((concept_pair.a_entity_id, concept_pair.b_entity_id))
             item_id = f"{a_id}~{b_id}"
-            text = curation.item_text(_db(), "duplicate", item_id)
+            text = curation.item_text(db(), "duplicate", item_id)
             if text is not None:
                 parsed_concepts[item_id] = concept_pair
                 page_candidates.append(curation.DuplicateCandidate(item_id, text))
         available = curation.available_duplicate_candidates(
-            _db(),
-            _drafts_db(),
+            db(),
+            drafts_db(),
             page_candidates,
             limit=limit - len(concept_candidates),
             now=now,
@@ -306,14 +306,14 @@ def duplicate_candidates(
 
 
 def _draft(gap_id: str) -> dict[str, JsonValue] | None:
-    gap = store.get_knowledge_gap(_db(), gap_id)
+    gap = store.get_knowledge_gap(db(), gap_id)
     draft_id = None if gap is None else gap["draft_id"]
     if draft_id is None:
         return None
-    row = drafts_store.get_draft(_drafts_db(), str(draft_id))
+    row = drafts_store.get_draft(drafts_db(), str(draft_id))
     if row is None:
         return None
-    review = draft_review_store.latest(_drafts_db(), str(draft_id))
+    review = draft_review_store.latest(drafts_db(), str(draft_id))
     operations = _json_rows.validate_python(
         [
             {
@@ -321,7 +321,7 @@ def _draft(gap_id: str) -> dict[str, JsonValue] | None:
                 "kind": str(op["kind"]),
                 "payload": _json.validate_json(str(op["payload_json"])),
             }
-            for op in drafts_store.list_ops(_drafts_db(), str(draft_id))[:30]
+            for op in drafts_store.list_ops(drafts_db(), str(draft_id))[:30]
         ]
     )
     return _json.validate_python(
@@ -343,8 +343,8 @@ def describe_work_item(
 ) -> WorkItem:
     """Build the same context for an internal or outside curation agent."""
     neighbours = _neighbours(candidate)
-    with store.transaction(_db()):
-        curation.offered(_db(), candidate.id, [item["id"] for item in neighbours])
+    with store.transaction(db()):
+        curation.offered(db(), candidate.id, [item["id"] for item in neighbours])
     return {
         "id": candidate.id,
         "kind": kind,
@@ -401,10 +401,10 @@ def claim_curation_work(
     pair_context: dict[str, dict[str, JsonValue]] = {}
     if kind == "duplicate" and limit:
         pairs, pair_context = duplicate_candidates(system=system_id)
-    with store.transaction(_db()):
+    with store.transaction(db()):
         chosen, renewed, expires = curation.claim(
-            _db(),
-            _drafts_db(),
+            db(),
+            drafts_db(),
             kind,
             limit=limit,
             claimant=claimant,
@@ -478,13 +478,13 @@ def release_curation_work(
     if outcome == "proposed":
         if draft_id is None:
             raise ValueError("a proposed outcome needs the draft_id proposing it")
-        row = drafts_store.get_draft(_drafts_db(), draft_id)
+        row = drafts_store.get_draft(drafts_db(), draft_id)
         if row is None or row["created_by"] != claimant:
             raise ValueError(f"draft '{draft_id}' is not one of yours")
     elif outcome == "resolved":
         if draft_id is None:
             raise ValueError("a resolved outcome needs the applied draft_id")
-        row = drafts_store.get_draft(_drafts_db(), draft_id)
+        row = drafts_store.get_draft(drafts_db(), draft_id)
         if row is None or drafts_store.status_for(row) != "approved":
             raise ValueError(f"draft '{draft_id}' has not been applied")
     elif draft_id is not None:
@@ -497,9 +497,9 @@ def release_curation_work(
         if principal is None:
             raise _auth.RoleRequired("answering a reviewer takes an identified account")
         draft_id = _answer(item_ids, principal, answer, evidence)
-    with store.transaction(_db()):
+    with store.transaction(db()):
         released = curation.release(
-            _db(),
+            db(),
             item_ids,
             outcome,
             claimant=_claimant(),
@@ -524,7 +524,7 @@ def _answer(
     if len(set(item_ids)) != 1:
         raise ValueError("answer one question item at a time")
     [gap_id] = set(item_ids)
-    curation.held_kinds(_db(), [gap_id], principal.id, "answered")
+    curation.held_kinds(db(), [gap_id], principal.id, "answered")
     text = (answer or "").strip()
     if not text:
         raise ValueError("an answered outcome needs the answer")

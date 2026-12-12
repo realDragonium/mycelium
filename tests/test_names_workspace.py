@@ -16,7 +16,7 @@ def srv(tmp_path, monkeypatch):
     monkeypatch.setattr(embed, "embed", lambda text: [1.0] + [0.0] * 767)
     monkeypatch.setenv("MYCELIUM_DATA_DIR", str(tmp_path))
     store.reset_substrate()
-    runtime._ctx = None
+    runtime.ctx = None
     server.init(tmp_path)
     return server
 
@@ -32,7 +32,7 @@ def alias(entity_id: str, text: str) -> str:
 
 
 def apply(action: names.Action) -> names.Applied:
-    view = names.preview(server._db(), action)
+    view = names.preview(runtime.db(), action)
     return names.apply(
         names.ApplyRequest(action=action, expected_revision=view.revision)
     )
@@ -42,7 +42,7 @@ def test_preferred_name_changes_all_readers_and_survives_backup(srv, tmp_path):
     eid = entity("Accounts")
     preferred = alias(eid, "Workspaces")
     apply(names.PreferName(kind="prefer", entity_id=eid, name_id=preferred))
-    conn = srv._db()
+    conn = runtime.db()
     assert names.concept(conn, eid).label == "Workspaces"
     assert store.list_entities(conn)[0]["primary_name"] == "Workspaces"
     assert store.substrate_dump(conn)["entities"][0]["name"] == "Workspaces"
@@ -59,7 +59,7 @@ def test_preferred_name_changes_all_readers_and_survives_backup(srv, tmp_path):
 
 def test_correction_removes_old_matching_and_generates_new_plural(srv):
     eid = entity("dashboard")
-    name_id = store.get_name_by_text(srv._db(), "dashboard")["id"]
+    name_id = store.get_name_by_text(runtime.db(), "dashboard")["id"]
     statement_id = srv.upsert_statement(
         kind="state", text="The dashboard contains dashboards.", links=[]
     )["statement_id"]
@@ -68,13 +68,13 @@ def test_correction_removes_old_matching_and_generates_new_plural(srv):
             kind="correct", entity_id=eid, name_id=name_id, text="workbench"
         )
     )
-    mention_worker.drain(srv._db())
-    assert store.get_name_by_text(srv._db(), "dashboard") is None
-    assert store.get_name_by_text(srv._db(), "dashboards") is None
-    assert store.get_name_by_text(srv._db(), "workbenches") is not None
-    assert store.get_mentions(srv._db(), statement_id) == []
+    mention_worker.drain(runtime.db())
+    assert store.get_name_by_text(runtime.db(), "dashboard") is None
+    assert store.get_name_by_text(runtime.db(), "dashboards") is None
+    assert store.get_name_by_text(runtime.db(), "workbenches") is not None
+    assert store.get_mentions(runtime.db(), statement_id) == []
     assert (
-        store.get_statement(srv._db(), statement_id)["text"]
+        store.get_statement(runtime.db(), statement_id)["text"]
         == "The dashboard contains dashboards."
     )
 
@@ -82,27 +82,27 @@ def test_correction_removes_old_matching_and_generates_new_plural(srv):
 def test_move_and_remove_follow_generated_plural_and_clear_preference(srv):
     source = entity("dashboard")
     target = entity("Workspaces")
-    name_id = store.get_name_by_text(srv._db(), "dashboard")["id"]
+    name_id = store.get_name_by_text(runtime.db(), "dashboard")["id"]
     apply(names.PreferName(kind="prefer", entity_id=source, name_id=name_id))
     apply(
         names.MoveAlias(
             kind="move", entity_id=source, name_id=name_id, target_entity_id=target
         )
     )
-    assert names.concept(srv._db(), source).preferred_name_id is None
-    assert store.get_name_by_text(srv._db(), "dashboards")["entity_id"] == target
+    assert names.concept(runtime.db(), source).preferred_name_id is None
+    assert store.get_name_by_text(runtime.db(), "dashboards")["entity_id"] == target
     apply(names.PreferName(kind="prefer", entity_id=target, name_id=name_id))
     apply(names.RemoveAlias(kind="remove", entity_id=target, name_id=name_id))
-    assert names.concept(srv._db(), target).label == "Workspaces"
-    assert store.get_name_by_text(srv._db(), "dashboards") is None
+    assert names.concept(runtime.db(), target).label == "Workspaces"
+    assert store.get_name_by_text(runtime.db(), "dashboards") is None
 
 
 def test_split_leaves_source_description_and_relationships(srv):
     source = entity("Workspaces")
     moved = alias(source, "dashboard")
     other = entity("Organizations")
-    store.insert_entity_links(srv._db(), [(source, other, "belongs_to")])
-    srv._db().commit()
+    store.insert_entity_links(runtime.db(), [(source, other, "belongs_to")])
+    runtime.db().commit()
     result = apply(
         names.SplitConcept(
             kind="split",
@@ -113,21 +113,24 @@ def test_split_leaves_source_description_and_relationships(srv):
         )
     )
     assert result.entity_id != source
-    assert names.concept(srv._db(), result.entity_id).label == "dashboard"
+    assert names.concept(runtime.db(), result.entity_id).label == "dashboard"
     assert (
-        store.get_name_by_text(srv._db(), "dashboards")["entity_id"] == result.entity_id
+        store.get_name_by_text(runtime.db(), "dashboards")["entity_id"]
+        == result.entity_id
     )
-    assert store.get_entity_links_outgoing(srv._db(), source) == [(other, "belongs_to")]
-    assert store.get_entity_links_outgoing(srv._db(), result.entity_id) == []
-    assert names.concept(srv._db(), source).description == "Workspaces description"
+    assert store.get_entity_links_outgoing(runtime.db(), source) == [
+        (other, "belongs_to")
+    ]
+    assert store.get_entity_links_outgoing(runtime.db(), result.entity_id) == []
+    assert names.concept(runtime.db(), source).description == "Workspaces description"
 
 
 def test_merge_preview_matches_applied_relationships_and_chosen_description(srv):
     source = entity("Workspaces")
     target = entity("Organizations")
     third = entity("Accounts")
-    preferred = store.get_name_by_text(srv._db(), "Workspaces")["id"]
-    conn = srv._db()
+    preferred = store.get_name_by_text(runtime.db(), "Workspaces")["id"]
+    conn = runtime.db()
     store.insert_entity_links(
         conn, [(source, target, "related_to"), (source, third, "belongs_to")]
     )
@@ -142,7 +145,7 @@ def test_merge_preview_matches_applied_relationships_and_chosen_description(srv)
     )
     for anchor in (source, target):
         docs_store.upsert_document(
-            srv._drafts_db(),
+            runtime.drafts_db(),
             slug=anchor,
             title=anchor,
             body="",
@@ -170,7 +173,7 @@ def test_merge_preview_matches_applied_relationships_and_chosen_description(srv)
 def test_stale_preview_refuses_changes_atomically(srv, changed):
     eid = entity("Workspaces")
     action = names.AddAlias(kind="add", entity_id=eid, text="Projects")
-    view = names.preview(srv._db(), action)
+    view = names.preview(runtime.db(), action)
     if changed == "alias":
         alias(eid, "Teams")
     elif changed == "statement":
@@ -179,22 +182,22 @@ def test_stale_preview_refuses_changes_atomically(srv, changed):
         )
     else:
         target = entity("Accounts")
-        store.insert_entity_links(srv._db(), [(eid, target, "belongs_to")])
-        srv._db().commit()
+        store.insert_entity_links(runtime.db(), [(eid, target, "belongs_to")])
+        runtime.db().commit()
     with pytest.raises(names.Conflict):
         names.apply(names.ApplyRequest(action=action, expected_revision=view.revision))
-    assert store.get_name_by_text(srv._db(), "Projects") is None
+    assert store.get_name_by_text(runtime.db(), "Projects") is None
 
 
 def test_generated_names_cannot_be_independently_edited(srv):
     eid = entity("dashboard")
-    generated = store.get_name_by_text(srv._db(), "dashboards")["id"]
+    generated = store.get_name_by_text(runtime.db(), "dashboards")["id"]
     for action in [
         names.RemoveAlias(kind="remove", entity_id=eid, name_id=generated),
         names.PreferName(kind="prefer", entity_id=eid, name_id=generated),
     ]:
         with pytest.raises(ValueError, match="source name"):
-            names.preview(srv._db(), action)
+            names.preview(runtime.db(), action)
 
 
 def test_ambiguous_short_names_remain_visible_as_candidates(srv):
@@ -202,7 +205,7 @@ def test_ambiguous_short_names_remain_visible_as_candidates(srv):
     sid = srv.upsert_statement(
         kind="state", text="SSO is required for administrators.", links=[]
     )["statement_id"]
-    detail = names.detail(srv._db(), eid)
+    detail = names.detail(runtime.db(), eid)
     assert detail.example_count == 1
     assert detail.examples[0].id == sid
 
@@ -214,12 +217,12 @@ def test_writer_authorization_enforced_for_preview_and_apply(
     monkeypatch.setenv("MYCELIUM_SESSION_SECRET", "names-workspace-test-secret")
     with _app(tmp_path, monkeypatch, auth_mode="on") as client:
         user_id = auth.create_user(
-            runtime._auth_db(), name=role, role=role, type="human"
+            runtime.auth_db(), name=role, role=role, type="human"
         )
         token, _ = auth.issue_token(
-            runtime._auth_db(), user_id=user_id, name=role, scope=role
+            runtime.auth_db(), user_id=user_id, name=role, scope=role
         )
-        runtime._auth_db().commit()
+        runtime.auth_db().commit()
         headers = {"Authorization": f"Bearer {token}"}
         assert (
             client.get("/api/names-workspace", headers=headers).json()["can_write"]
@@ -319,7 +322,7 @@ def test_changed_alias_does_not_transfer_historical_approval(srv, operation):
     statement_id = srv.upsert_statement(
         kind="state", text="SSO and API are enabled.", links=[]
     )["statement_id"]
-    conn = srv._db()
+    conn = runtime.db()
     conn.execute(
         "INSERT INTO pending_mentions (statement_id, name_id, created_at, approved_at) VALUES (?, ?, 'old', 'old')",
         (statement_id, name_id),
@@ -361,19 +364,19 @@ def test_changed_alias_does_not_transfer_historical_approval(srv, operation):
 
 def test_alias_addition_preserves_display_name_and_replacement_is_stable(srv):
     eid = entity("Identity gateway")
-    assert names.concept(srv._db(), eid).label == "Identity gateway"
+    assert names.concept(runtime.db(), eid).label == "Identity gateway"
     apply(names.AddAlias(kind="add", entity_id=eid, text="Authentication hub"))
-    assert names.concept(srv._db(), eid).label == "Identity gateway"
-    preferred = names.concept(srv._db(), eid).preferred_name_id
+    assert names.concept(runtime.db(), eid).label == "Identity gateway"
+    preferred = names.concept(runtime.db(), eid).preferred_name_id
     apply(names.RemoveAlias(kind="remove", entity_id=eid, name_id=preferred))
-    assert names.concept(srv._db(), eid).label == "Authentication hub"
+    assert names.concept(runtime.db(), eid).label == "Authentication hub"
     apply(names.AddAlias(kind="add", entity_id=eid, text="Account login"))
-    assert names.concept(srv._db(), eid).label == "Authentication hub"
+    assert names.concept(runtime.db(), eid).label == "Authentication hub"
 
 
 def test_case_only_correction_retains_generated_plural_identity_and_approval(srv):
     eid = entity("API")
-    conn = srv._db()
+    conn = runtime.db()
     name_id = store.get_name_by_text(conn, "API")["id"]
     plural_id = store.get_name_by_text(conn, "APIs")["id"]
     statement_id = srv.upsert_statement(
@@ -400,12 +403,12 @@ def test_writer_capabilities_and_preview_enforce_admin_actions(tmp_path, monkeyp
     monkeypatch.setenv("MYCELIUM_SESSION_SECRET", "names-workspace-test-secret")
     with _app(tmp_path, monkeypatch, auth_mode="on") as client:
         user_id = auth.create_user(
-            runtime._auth_db(), name="Writer", role="writer", type="human"
+            runtime.auth_db(), name="Writer", role="writer", type="human"
         )
         token, _ = auth.issue_token(
-            runtime._auth_db(), user_id=user_id, name="Writer", scope="writer"
+            runtime.auth_db(), user_id=user_id, name="Writer", scope="writer"
         )
-        runtime._auth_db().commit()
+        runtime.auth_db().commit()
         headers = {"Authorization": f"Bearer {token}"}
         capabilities = client.get("/api/names-workspace", headers=headers).json()
         assert capabilities["can_write"]
@@ -478,7 +481,7 @@ def test_agents_edit_names_with_the_workspace_rules(srv):
         kind="merge",
         entity_id=bills,
         target_entity_id=invoices,
-        preferred_name_id=names.concept(server._db(), invoices).names[0].id,
+        preferred_name_id=names.concept(runtime.db(), invoices).names[0].id,
         description="A request for payment.",
     )
     preview = workspace_tools.Preview(action="preview", change=merge)
@@ -506,4 +509,4 @@ def test_agents_edit_names_with_the_workspace_rules(srv):
         auth.current_principal.reset(token)
 
     assert applied["entity_id"] == invoices
-    assert store.get_entity_by_id(server._db(), bills) is None
+    assert store.get_entity_by_id(runtime.db(), bills) is None

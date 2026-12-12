@@ -153,7 +153,7 @@ def _auth_conn(request: Request) -> sqlite3.Connection:
     from .server import runtime
 
     try:
-        return runtime._auth_db()
+        return runtime.auth_db()
     except RuntimeError:
         raise HTTPException(status_code=500, detail="auth substrate not initialized")
 

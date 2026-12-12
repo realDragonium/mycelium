@@ -724,7 +724,7 @@ def test_health_shows_holders_and_only_an_admin_frees_them(app, role):
     from mycelium.server import runtime
 
     server.upsert_statement("event", "A user signs in.", [])
-    conn = runtime._auth_db()
+    conn = runtime.auth_db()
     with store.transaction(conn):
         agent = auth.create_user(
             conn, name="Code agent", role="drafter", type="service"
@@ -738,9 +738,9 @@ def test_health_shows_holders_and_only_an_admin_frees_them(app, role):
         server.claim_curation_work("isolated")
     finally:
         auth.current_principal.reset(token)
-    with store.transaction(runtime._db()):
+    with store.transaction(runtime.db()):
         automation_stops.stop(
-            runtime._db(),
+            runtime.db(),
             "connect",
             "stm_stopped",
             "Exports include invoices.",

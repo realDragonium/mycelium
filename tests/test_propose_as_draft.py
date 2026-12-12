@@ -35,7 +35,7 @@ def client(tmp_path, monkeypatch):
     store.reset_substrate()
     auth_store.reset()
     drafts_store.reset()
-    runtime._ctx = None
+    runtime.ctx = None
     from mycelium import embed
 
     monkeypatch.setattr(embed, "embed", lambda text: [1.0] + [0.0] * 767)
@@ -46,7 +46,7 @@ def client(tmp_path, monkeypatch):
 
 
 def _bearer(role: str) -> dict[str, str]:
-    conn = runtime._auth_db()
+    conn = runtime.auth_db()
     with store.transaction(conn):
         user = auth.create_user(conn, name=role, role=role, type="service")
         raw, _ = auth.issue_token(conn, user_id=user, name="t", scope=role)

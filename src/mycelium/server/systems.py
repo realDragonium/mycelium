@@ -14,7 +14,7 @@ from collections.abc import Iterable
 from typing import TypedDict
 
 from .. import store
-from .runtime import _db
+from .runtime import db
 
 
 class SystemRef(TypedDict):
@@ -23,9 +23,9 @@ class SystemRef(TypedDict):
 
 
 def _find(value: str) -> str | None:
-    if store.get_entity_by_id(_db(), value) is not None:
+    if store.get_entity_by_id(db(), value) is not None:
         return value
-    row = store.get_name_by_text(_db(), value)
+    row = store.get_name_by_text(db(), value)
     return None if row is None else str(row["entity_id"])
 
 
@@ -66,7 +66,7 @@ def ref(entity_id: str) -> SystemRef:
 def refs(entity_ids: Iterable[str | None]) -> dict[str, SystemRef]:
     """Each system entity as reads show it, by entity id."""
     unique = list(dict.fromkeys(e for e in entity_ids if e is not None))
-    names = store.entity_names(_db(), unique)
+    names = store.entity_names(db(), unique)
     return {
         entity_id: {"entity_id": entity_id, "name": names.get(entity_id, entity_id)}
         for entity_id in unique

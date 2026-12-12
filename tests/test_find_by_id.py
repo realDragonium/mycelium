@@ -27,7 +27,7 @@ def statements(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, str
     monkeypatch.setattr(embed, "embed", _vector)
     monkeypatch.setattr(phrasing, "check", lambda text, kind=None: [])
     store.reset_substrate()
-    runtime._ctx = None
+    runtime.ctx = None
     server.init(tmp_path)
     return {
         text: server.upsert_statement(kind=kind, text=text, links=[])["statement_id"]

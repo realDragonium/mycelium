@@ -29,7 +29,7 @@ def paylark(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
     monkeypatch.setattr(embed, "embed", _vector)
     monkeypatch.setattr(phrasing, "check", lambda text, kind=None: [])
     store.reset_substrate()
-    runtime._ctx = None
+    runtime.ctx = None
     server.init(tmp_path)
     entity_id: str = server.upsert_entity(
         name="Paylark", description="A payment platform."
@@ -179,7 +179,7 @@ def test_the_http_mirror_keeps_an_omitted_system_and_clears_a_null_one(
     monkeypatch.setenv("MYCELIUM_AUTH", "off")
     monkeypatch.setenv("MYCELIUM_DATA_DIR", str(tmp_path))
     step = _create(STEP, system=paylark)
-    runtime._ctx = None
+    runtime.ctx = None
     from mycelium.http import create_app
 
     with TestClient(create_app()) as client:

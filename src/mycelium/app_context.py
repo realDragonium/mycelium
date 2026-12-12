@@ -1,10 +1,10 @@
 """The server's per-application runtime state, owned as one object.
 
 ``server.init`` builds an ``AppContext`` whole and hands it to the ``server``
-module, which holds the single ``_ctx`` and reaches everything through it.
+module, which holds the single ``ctx`` and reaches everything through it.
 Before this owner existed the same state lived as five loose module globals
 plus the layout baker's own module singleton; consolidating them gives one
-"is the server up?" check (``_ctx is None``) and one thing to hang the layout
+"is the server up?" check (``ctx is None``) and one thing to hang the layout
 baker on.
 
 Deliberately narrow: it owns only what was previously loose in the ``server``

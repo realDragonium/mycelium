@@ -15,7 +15,7 @@ from typing import Any, Literal, TypeGuard, get_args
 
 from .. import auth, docs_store, drafts_store, store
 from .registry import tool
-from .runtime import _caller, _db, _drafts_db
+from .runtime import caller, db, drafts_db
 
 GapStatus = Literal["all", "open", "resolved", "dismissed"]
 GapAction = Literal["resolve", "dismiss", "reopen"]
@@ -57,19 +57,19 @@ def report_knowledge_gap(
     text = text.strip()
     if not text:
         raise ValueError("text is required")
-    if statement_id is not None and store.get_statement(_db(), statement_id) is None:
+    if statement_id is not None and store.get_statement(db(), statement_id) is None:
         raise ValueError(f"statement '{statement_id}' not found")
-    if draft_id is not None and drafts_store.get_draft(_drafts_db(), draft_id) is None:
+    if draft_id is not None and drafts_store.get_draft(drafts_db(), draft_id) is None:
         raise ValueError(f"draft '{draft_id}' not found")
     if (
         document_id is not None
-        and docs_store.get_document(_drafts_db(), document_id) is None
+        and docs_store.get_document(drafts_db(), document_id) is None
     ):
         raise ValueError(f"document '{document_id}' not found")
 
-    with store.transaction(_db()):
+    with store.transaction(db()):
         gap_id = store.create_knowledge_gap(
-            _db(),
+            db(),
             text,
             draft_id=draft_id,
             statement_id=statement_id,
@@ -109,10 +109,10 @@ def list_knowledge_gaps(status: GapStatus = "all") -> dict[str, Any]:
     who reported and closed it, the statement, draft or document it is
     about and the reason it was closed. `can_write` says whether the caller
     may change a gap's status."""
-    rows = store.list_knowledge_gaps(_db(), status=status)
+    rows = store.list_knowledge_gaps(db(), status=status)
     return {
         "gaps": [_serialize_gap(r) for r in rows],
-        "can_write": auth.principal_has_real_role(_caller(), "writer"),
+        "can_write": auth.principal_has_real_role(caller(), "writer"),
     }
 
 
@@ -120,9 +120,9 @@ def list_knowledge_gaps(status: GapStatus = "all") -> dict[str, Any]:
 def update_knowledge_gap(gap_id: str, action: GapAction) -> dict[str, Any]:
     """Resolve, dismiss or reopen a knowledge gap, recorded as the caller's,
     as the Gaps page does. Real writers and admins only. Returns the gap."""
-    conn = _db()
+    conn = db()
     if store.get_knowledge_gap(conn, gap_id) is None:
         raise LookupError("gap not found")
     with store.transaction(conn):
-        updated = store.set_knowledge_gap_status(conn, gap_id, action, _caller().id)
+        updated = store.set_knowledge_gap_status(conn, gap_id, action, caller().id)
     return {"gap": _serialize_gap(updated)}

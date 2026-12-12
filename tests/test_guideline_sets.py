@@ -58,7 +58,7 @@ def _reset_server() -> None:
     store.reset_substrate()
     auth_store.reset()
     prompt_store.reset()
-    runtime._ctx = None
+    runtime.ctx = None
 
 
 def _app(tmp_path, monkeypatch):

@@ -19,7 +19,7 @@ def _client(tmp_path, monkeypatch):
     monkeypatch.setattr(embed, "embed", _embed)
     monkeypatch.setenv("MYCELIUM_DATA_DIR", str(tmp_path))
     store.reset_substrate()
-    runtime._ctx = None
+    runtime.ctx = None
     from mycelium.http import create_app
 
     return TestClient(create_app())

@@ -14,7 +14,7 @@ import pytest
 from mycelium import auth, server
 from mycelium.http import create_app
 from mycelium.http.tool_routes import _path_for
-from mycelium.server.registry import _satisfies
+from mycelium.server.registry import satisfies
 
 _ROOT = Path(__file__).resolve().parents[1]
 _MANIFEST = _ROOT / "docs" / "MCP_TOOLS.md"
@@ -57,7 +57,7 @@ def _visible_to(role: auth.Role) -> int:
     principal = auth.Principal(id="u", name="u", role=role, type="human")
     tools = {tool.__name__: tool for tool in server.TOOLS}
     return sum(
-        _satisfies(
+        satisfies(
             principal,
             tools[name]._mycelium_required_role,
             tools[name]._mycelium_real_role,

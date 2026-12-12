@@ -26,6 +26,7 @@ from mycelium.documentation_planning import (
     ProposedItem,
 )
 from mycelium.documentation_profiles import PromptRevision, TemplateSnapshot
+from mycelium.server import runtime
 from product_settings_helpers import connection as product_connection
 from settings_helpers import assume_configured_models
 
@@ -314,10 +315,9 @@ def _plan(client, monkeypatch, *items: ProposedItem) -> dict:
 
 
 def test_a_plan_is_reviewed_into_runs_and_a_dismissal_sticks(client, monkeypatch):
-    from mycelium import server
 
     _profile()
-    conn = server._db()
+    conn = runtime.db()
     with store.transaction(conn):
         exports = store.create_entity(conn, None)
         store.create_name(conn, "invoice export", exports)
@@ -385,7 +385,7 @@ def test_a_plan_is_reviewed_into_runs_and_a_dismissal_sticks(client, monkeypatch
 def test_a_batch_beyond_the_run_limit_queues_in_order(client, monkeypatch):
     import threading
 
-    from mycelium import product_settings, server
+    from mycelium import product_settings
     from product_settings_helpers import set_product
 
     _profile()
@@ -399,7 +399,7 @@ def test_a_batch_beyond_the_run_limit_queues_in_order(client, monkeypatch):
         return written(prompt, guideline_set=guideline_set, document_type=document_type)
 
     doc_runs._default_runner = runner
-    conn = server._db()
+    conn = runtime.db()
     with store.transaction(conn):
         statement = store.create_statement(conn, "capability", "invoices export")
     titles = ("Export invoices", "Invoice limits", "Invoice fields")
@@ -433,7 +433,6 @@ def test_a_batch_beyond_the_run_limit_queues_in_order(client, monkeypatch):
 def test_an_approved_item_that_wrote_nothing_is_retried_from_the_plan(
     client, monkeypatch
 ):
-    from mycelium import server
 
     _profile()
     refusal = {
@@ -453,7 +452,7 @@ def test_an_approved_item_that_wrote_nothing_is_retried_from_the_plan(
     doc_runs._default_runner = lambda prompt, *, guideline_set, document_type, **_: (
         refusal
     )
-    conn = server._db()
+    conn = runtime.db()
     with store.transaction(conn):
         statement = store.create_statement(conn, "capability", "invoices have limits")
     (item,) = _plan(
@@ -485,7 +484,7 @@ def test_an_agent_plans_a_profile_and_its_proposal_is_kept_as_a_models(client):
     from mycelium import server
 
     _profile()
-    conn = server._db()
+    conn = runtime.db()
     with store.transaction(conn):
         sid = store.create_statement(conn, "capability", "admins can export invoices")
     selected = next(
@@ -550,9 +549,8 @@ def _reviewed_by_ai() -> None:
 
 
 def _two_items(client, monkeypatch) -> list[dict]:
-    from mycelium import server
 
-    conn = server._db()
+    conn = runtime.db()
     with store.transaction(conn):
         sid = store.create_statement(conn, "capability", "admins can export invoices")
     return _plan(
@@ -568,7 +566,6 @@ def test_an_ai_reviewer_approves_and_dismisses_with_reasons(client, monkeypatch)
         documentation_plan_review,
         documentation_profiles,
         prompt_store,
-        server,
     )
 
     _profile()
@@ -606,7 +603,7 @@ def test_an_ai_reviewer_approves_and_dismisses_with_reasons(client, monkeypatch)
         for item in items
     ] == [("approved", "approve", "Needed."), ("dismissed", "dismiss", "Thin.")]
     assert items[0]["run"]["status"] == "document_written"
-    drafts = server._drafts_db()
+    drafts = runtime.drafts_db()
     assert [row["key"] for row in doc_plans.dismissed(drafts, "public")] == [
         doc_plans.get_item(drafts, second["id"])["key"]
     ]
@@ -687,7 +684,7 @@ def test_an_agent_reviews_the_plan_it_made_over_the_task_queue(client):
     _profile()
     _reviewed_by_ai()
     _external(client, "documentation_planning")
-    conn = server._db()
+    conn = runtime.db()
     with store.transaction(conn):
         sid = store.create_statement(conn, "capability", "admins can export invoices")
 
@@ -787,17 +784,17 @@ def test_a_failed_review_is_retried_then_given_up_while_ai_recovers(
 
 
 def _sweep_plans() -> None:
-    from mycelium import documentation_profiles, server
+    from mycelium import documentation_profiles
 
     documentation_planning.plan_automatically(
-        server._drafts_db(), server._db(), documentation_profiles.capture()
+        runtime.drafts_db(), runtime.db(), documentation_profiles.capture()
     )
     documentation_planning.runs.wait_all()
     doc_runs.runs.wait_all()
 
 
 def test_a_failed_automatic_plan_is_retried_within_the_attempts(client, monkeypatch):
-    from mycelium import product_settings, server
+    from mycelium import product_settings
     from product_settings_helpers import set_product
 
     _profile()
@@ -806,8 +803,8 @@ def test_a_failed_automatic_plan_is_retried_within_the_attempts(client, monkeypa
     set_product(
         product_settings.DocumentationPlanningSettings(replan_hint_statements=1)
     )
-    with store.transaction(server._db()):
-        store.create_statement(server._db(), "capability", "admins export invoices")
+    with store.transaction(runtime.db()):
+        store.create_statement(runtime.db(), "capability", "admins export invoices")
     calls: list[str] = []
 
     def failing(task, config):
@@ -827,7 +824,7 @@ def test_a_failed_automatic_plan_is_retried_within_the_attempts(client, monkeypa
 
 
 def test_an_item_that_could_not_start_is_tried_again(client, monkeypatch):
-    from mycelium import product_settings, server
+    from mycelium import product_settings
     from product_settings_helpers import set_product
 
     _profile()
@@ -836,9 +833,9 @@ def test_an_item_that_could_not_start_is_tried_again(client, monkeypatch):
     set_product(
         product_settings.DocumentationPlanningSettings(replan_hint_statements=1)
     )
-    with store.transaction(server._db()):
+    with store.transaction(runtime.db()):
         sid = store.create_statement(
-            server._db(), "capability", "admins export invoices"
+            runtime.db(), "capability", "admins export invoices"
         )
     call, _prompts = _answer(_item(statement_ids=[sid]))
     monkeypatch.setattr(documentation_planning, "_call", call)
@@ -865,7 +862,7 @@ def test_an_item_that_could_not_start_is_tried_again(client, monkeypatch):
 def test_a_plan_item_that_could_not_start_gives_up_at_its_own_limit(
     client, monkeypatch
 ):
-    from mycelium import product_settings, server
+    from mycelium import product_settings
     from product_settings_helpers import set_product
 
     _profile()
@@ -876,9 +873,9 @@ def test_a_plan_item_that_could_not_start_gives_up_at_its_own_limit(
             item_start_retries=0, replan_hint_statements=1
         )
     )
-    with store.transaction(server._db()):
+    with store.transaction(runtime.db()):
         sid = store.create_statement(
-            server._db(), "capability", "admins export invoices"
+            runtime.db(), "capability", "admins export invoices"
         )
     call, _prompts = _answer(_item(statement_ids=[sid]))
     monkeypatch.setattr(documentation_planning, "_call", call)
@@ -906,7 +903,6 @@ def test_an_item_the_ai_reviewer_dismissed_is_not_proposed_again_by_automatic_pl
         documentation_plan_review,
         documentation_profiles,
         product_settings,
-        server,
     )
     from product_settings_helpers import set_product
 
@@ -940,9 +936,9 @@ def test_an_item_the_ai_reviewer_dismissed_is_not_proposed_again_by_automatic_pl
     _sweep_plans()
     documentation_plan_review.sweep(documentation_profiles.capture())
     documentation_plan_review.runs.wait_all()
-    with store.transaction(server._db()):
+    with store.transaction(runtime.db()):
         store.create_statement(
-            server._db(), "capability", "workspace exports include invoice totals"
+            runtime.db(), "capability", "workspace exports include invoice totals"
         )
     _sweep_plans()
     documentation_plan_review.sweep(documentation_profiles.capture())
@@ -958,7 +954,7 @@ def test_an_item_the_ai_reviewer_dismissed_is_not_proposed_again_by_automatic_pl
 def test_an_item_whose_run_gave_up_is_not_proposed_again_until_a_person_retries(
     client, monkeypatch
 ):
-    from mycelium import document_maintenance, product_settings, server
+    from mycelium import document_maintenance, product_settings
     from product_settings_helpers import set_product
 
     _profile()
@@ -984,9 +980,9 @@ def test_an_item_whose_run_gave_up_is_not_proposed_again_until_a_person_retries(
     document_maintenance.sweep()
     (failed,) = client.get("/api/documentation/plans/public").json()["items"]
     assert failed["given_up"].startswith("Gave up without an automatic retry")
-    with store.transaction(server._db()):
+    with store.transaction(runtime.db()):
         store.create_statement(
-            server._db(), "capability", "workspace exports include invoice dates"
+            runtime.db(), "capability", "workspace exports include invoice dates"
         )
     _sweep_plans()
 
@@ -1001,14 +997,14 @@ def test_an_item_whose_run_gave_up_is_not_proposed_again_until_a_person_retries(
         f"/api/documentation/plan-items/{failed['id']}/retry", json={}
     )
     assert retried.status_code == 200, retried.text
-    assert documentation_planning.given_up(server._drafts_db(), "public") == {}
+    assert documentation_planning.given_up(runtime.drafts_db(), "public") == {}
     doc_runs.runs.wait_all()
 
 
 def test_a_given_up_item_stays_visible_after_a_newer_automatic_plan(
     client, monkeypatch
 ):
-    from mycelium import product_settings, server
+    from mycelium import product_settings
     from product_settings_helpers import set_product
 
     _profile()
@@ -1030,9 +1026,9 @@ def test_a_given_up_item_stays_visible_after_a_newer_automatic_plan(
     _sweep_plans()
     _sweep_plans()
     first = client.get("/api/documentation/plans/public").json()["items"][0]
-    with store.transaction(server._db()):
+    with store.transaction(runtime.db()):
         store.create_statement(
-            server._db(), "capability", "workspace exports include invoice status"
+            runtime.db(), "capability", "workspace exports include invoice status"
         )
     _sweep_plans()
 
@@ -1043,12 +1039,11 @@ def test_a_given_up_item_stays_visible_after_a_newer_automatic_plan(
 
 
 def _statements(count: int) -> list[str]:
-    from mycelium import server
 
-    with store.transaction(server._db()):
+    with store.transaction(runtime.db()):
         return [
             store.create_statement(
-                server._db(), "capability", f"workspace export {n} is available"
+                runtime.db(), "capability", f"workspace export {n} is available"
             )
             for n in range(count)
         ]

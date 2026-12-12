@@ -212,7 +212,7 @@ async def callback(request: Request) -> RedirectResponse:
     from .server import runtime
 
     try:
-        conn = runtime._auth_db()
+        conn = runtime.auth_db()
     except RuntimeError:
         raise HTTPException(status_code=500, detail="auth store not initialized")
     try:

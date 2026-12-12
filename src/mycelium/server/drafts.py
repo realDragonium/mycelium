@@ -22,7 +22,7 @@ from ..draft_review_store import BacklogJob
 from ..draft_review_store import Label as AssessmentLabel
 from .draft_queue import _require_draft_owner, auto_draft_session
 from .registry import tool
-from .runtime import _drafts_db
+from .runtime import drafts_db
 
 _evidence_list = TypeAdapter(list[drafts_store.Evidence])
 
@@ -57,7 +57,7 @@ def open_draft(title: str | None = None) -> OpenedDraft:
     principal = _auth.current_principal.get()
     if principal is None:
         raise _auth.RoleRequired("open_draft requires an identified caller")
-    conn = _drafts_db()
+    conn = drafts_db()
     session_id = auto_draft_session(principal)
     with store.transaction(conn):
         row = drafts_store.find_open_session_draft(conn, session_id, principal.id)
@@ -100,7 +100,7 @@ def submit_draft(draft_id: str | None = None) -> dict[str, Any]:
             raise ValueError("no draft_id given and no caller identity")
         session_id = auto_draft_session(principal)
         row = drafts_store.find_open_session_draft(
-            _drafts_db(), session_id, principal.id
+            drafts_db(), session_id, principal.id
         )
         if row is None:
             raise ValueError("no open draft to submit for this caller")
@@ -108,13 +108,13 @@ def submit_draft(draft_id: str | None = None) -> dict[str, Any]:
         _submit_for_review(draft_id)
     else:
         submit(draft_id, principal)
-    ops = drafts_store.list_ops(_drafts_db(), draft_id)
+    ops = drafts_store.list_ops(drafts_db(), draft_id)
     return {"draft_id": draft_id, "op_count": len(ops)}
 
 
 def submit(draft_id: str, principal: AuthPrincipal | None) -> None:
     """Submit `principal`'s open draft, or any open draft for a curator."""
-    row = drafts_store.get_draft(_drafts_db(), draft_id)
+    row = drafts_store.get_draft(drafts_db(), draft_id)
     if row is None:
         raise LookupError(f"draft '{draft_id}' not found")
     _require_draft_owner(principal, row)
@@ -129,8 +129,8 @@ def submit(draft_id: str, principal: AuthPrincipal | None) -> None:
 def _submit_for_review(draft_id: str) -> None:
     from .. import draft_review_runs
 
-    with store.transaction(_drafts_db()):
-        drafts_store.set_submitted(_drafts_db(), draft_id)
+    with store.transaction(drafts_db()):
+        drafts_store.set_submitted(drafts_db(), draft_id)
     draft_review_runs.on_submitted(draft_id)
 
 
@@ -145,10 +145,10 @@ def _auto_submit(draft_id: str) -> bool:
             return False
     except draft_review_settings.Unavailable:
         return False
-    row = drafts_store.get_draft(_drafts_db(), draft_id)
+    row = drafts_store.get_draft(drafts_db(), draft_id)
     if row is None or drafts_store.status_for(row) != "open":
         return False
-    if not drafts_store.list_ops(_drafts_db(), draft_id):
+    if not drafts_store.list_ops(drafts_db(), draft_id):
         return False
     _submit_for_review(draft_id)
     return True
@@ -179,7 +179,7 @@ def set_draft_review_evidence(
     principal = _identified_principal()
     if len(evidence) > 30000:
         raise ValueError("review evidence exceeds 30000 characters")
-    conn = _drafts_db()
+    conn = drafts_db()
     with store.transaction(conn):
         row = _require_mutable_draft(draft_id)
         if row["created_by"] != principal.id:
@@ -223,7 +223,7 @@ def set_operation_evidence(
     principal = _identified_principal()
     # In-process callers pass plain dicts; MCP and HTTP have validated already.
     items = media.describe_evidence(_evidence_list.validate_python(evidence))
-    conn = _drafts_db()
+    conn = drafts_db()
     with store.transaction(conn):
         row = _require_mutable_draft(draft_id)
         if row["created_by"] != principal.id:
@@ -249,7 +249,7 @@ def list_my_drafts() -> list[dict[str, Any]]:
     """
     principal = _auth.current_principal.get()
     creator = principal.id if principal is not None else None
-    rows = drafts_store.list_drafts_by_creator(_drafts_db(), creator)
+    rows = drafts_store.list_drafts_by_creator(drafts_db(), creator)
     return [drafts_store.serialize_draft(r) for r in rows]
 
 
@@ -302,7 +302,7 @@ def list_drafts(
     if status not in _DRAFT_STATUS_VALUES:
         raise ValueError("status must be one of: " + ", ".join(_DRAFT_STATUS_VALUES))
 
-    conn = _drafts_db()
+    conn = drafts_db()
     counts = drafts_store.count_ops_by_draft(conn)
     out = []
     for d in drafts_store.list_draft_summaries(
@@ -328,7 +328,7 @@ def get_draft(draft_id: str) -> dict[str, Any]:
     rejected, reopened or asked about the draft, with their reason and
     evidence.
     """
-    conn = _drafts_db()
+    conn = drafts_db()
     row, ops = drafts_store.get_draft_snapshot(conn, draft_id)
     if row is None:
         return {"id": draft_id, "missing": [draft_id]}
@@ -361,13 +361,13 @@ def _identified_principal() -> AuthPrincipal:
 
 
 def _require_mutable_draft(draft_id: str) -> sqlite3.Row:
-    row = drafts_store.get_draft(_drafts_db(), draft_id)
+    row = drafts_store.get_draft(drafts_db(), draft_id)
     if row is None:
         raise ValueError(f"draft '{draft_id}' not found")
     status = drafts_store.status_for(row)
     if status not in ("open", "submitted"):
         raise ValueError(f"cannot modify operations on a {status} draft")
-    if drafts_store.active_application(_drafts_db(), draft_id) is not None:
+    if drafts_store.active_application(drafts_db(), draft_id) is not None:
         raise drafts_store.ActiveApplicationError(
             f"draft '{draft_id}' has an active reviewed application"
         )
@@ -382,7 +382,7 @@ def attach_draft_source(
 ) -> dict[str, JsonValue]:
     """Attach complete PR and workflow evidence to the caller's draft."""
     principal = _identified_principal()
-    conn = _drafts_db()
+    conn = drafts_db()
     with store.transaction(conn):
         row = _require_mutable_draft(draft_id)
         if row["created_by"] != principal.id:
@@ -406,7 +406,7 @@ def attach_draft_source(
 def find_my_draft_by_source(source: DraftSourceInput) -> dict[str, JsonValue]:
     """Locate the caller's draft from its complete PR workflow identity."""
     principal = _identified_principal()
-    row = drafts_store.find_draft_by_source(_drafts_db(), principal.id, source)
+    row = drafts_store.find_draft_by_source(drafts_db(), principal.id, source)
     if row is None:
         return {"draft": None}
     return {"draft": get_draft(row["id"])}
@@ -420,7 +420,7 @@ def revise_draft_operation(
     expected_revision: int | None = None,
 ) -> DraftMutationReceipt:
     """Replace one operation payload using its stable reference."""
-    conn = _drafts_db()
+    conn = drafts_db()
     with store.transaction(conn):
         _require_mutable_draft(draft_id)
         revision = drafts_store.update_op_payload(
@@ -442,7 +442,7 @@ def strike_draft_operation(
     expected_revision: int | None = None,
 ) -> DraftMutationReceipt:
     """Remove one operation using its stable reference."""
-    conn = _drafts_db()
+    conn = drafts_db()
     with store.transaction(conn):
         _require_mutable_draft(draft_id)
         revision = drafts_store.remove_op(
@@ -467,7 +467,7 @@ def discard_draft_op(
     The remaining operations keep their `seq`, so `@seq:index` references
     between them stay valid.
     """
-    row = drafts_store.get_draft(_drafts_db(), draft_id)
+    row = drafts_store.get_draft(drafts_db(), draft_id)
     if row is None:
         raise ValueError(f"draft '{draft_id}' not found")
     if drafts_store.status_for(row) != "open":
@@ -476,9 +476,9 @@ def discard_draft_op(
             f"can't modify ops on a non-open draft"
         )
     _require_draft_owner(_auth.current_principal.get(), row)
-    with store.transaction(_drafts_db()):
+    with store.transaction(drafts_db()):
         revision = drafts_store.remove_op(
-            _drafts_db(), draft_id, operation_ref, expected_revision=expected_revision
+            drafts_db(), draft_id, operation_ref, expected_revision=expected_revision
         )
     if revision is None:
         raise ValueError(f"operation '{operation_ref}' not found in draft '{draft_id}'")
@@ -495,7 +495,7 @@ def withdraw_draft(draft_id: str) -> dict[str, Any]:
 
 
 def withdraw(draft_id: str, principal: AuthPrincipal | None) -> None:
-    conn = _drafts_db()
+    conn = drafts_db()
     row = drafts_store.get_draft(conn, draft_id)
     if row is None:
         raise LookupError("draft not found")

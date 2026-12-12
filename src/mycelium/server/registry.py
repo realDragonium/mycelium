@@ -52,7 +52,7 @@ _INSTRUCTIONS = (os.environ.get("MYCELIUM_INSTRUCTIONS") or "").strip() or None
 #
 # This is transport configuration, so it is passed to `streamable_http_app()`
 # where the ASGI app is built (`mycelium.http`), not to `MCPServer` itself.
-def _build_transport_security() -> TransportSecuritySettings | None:
+def build_transport_security() -> TransportSecuritySettings | None:
     configured = _hosts.configured()
     if not configured:
         return None
@@ -72,7 +72,7 @@ mcp = MCPServer(
 )
 
 
-def _satisfies(principal: Any, required: str, real_role: bool) -> bool:
+def satisfies(principal: Any, required: str, real_role: bool) -> bool:
     """Whether `principal` clears a tool's role gate.
 
     The single answer to "may this caller invoke this tool", asked by both
@@ -135,7 +135,7 @@ class _RoleFilteredTools:
             if name in hidden:
                 return False
             gate = gates[name]
-            return _satisfies(principal, gate.role, gate.real_role)
+            return satisfies(principal, gate.role, gate.real_role)
 
         kept = [t for t in result.get("tools", ()) if _invocable(t["name"])]
         return {**result, "tools": kept}
@@ -288,7 +288,7 @@ def gate_of(tool: Callable[..., object]) -> Gate:
 def _check_role(name: str, required: str, real_role: bool) -> _auth.Principal | None:
     """Raise unless the current caller clears the tool's role gate; return them."""
     principal = _auth.current_principal.get()
-    if principal is not None and not _satisfies(principal, required, real_role):
+    if principal is not None and not satisfies(principal, required, real_role):
         raise _auth.RoleRequired(
             f"tool '{name}' requires the "
             f"{'real ' if real_role else ''}{required} role; "
