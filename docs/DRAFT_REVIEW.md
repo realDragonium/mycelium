@@ -64,8 +64,9 @@ an applyable review, or finalizes rejection. `auto-apply` (**Review and
 apply** in the form) can record an authoritative review, reject the draft, or
 apply it through `apply_reviewed_draft`. The mode is the only control: no
 automatic operation edits, questions or final decisions occur in another mode,
-and a curator's `apply_reviewed_draft` is refused there too, except to finish
-an application already claimed, though **Approve** is not.
+and a curator's `apply_reviewed_draft` is refused there too, except to
+finalize an application whose knowledge write already landed, though
+**Approve** is not.
 
 The mode was called `review-and-apply` and needed a separate
 `application_enabled` switch. Saved settings, a backup archive and a review

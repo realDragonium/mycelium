@@ -475,7 +475,7 @@ The system SHALL offer real writers and admins, over HTTP only, `record_draft_re
 - **THEN** the call is refused saying accepted reviews cannot contain unresolved findings
 
 ### Requirement: Applying a recorded review
-The system SHALL offer real writers and admins, over HTTP only, `apply_reviewed_draft(draft_id, review_id)`, which requires `auto-apply` mode unless it finishes an application already claimed, a `submitted` draft, and an `accepted` or `refined` review without unresolved questions at the draft's current revision whose knowledge preconditions still hold, and which returns an already committed receipt with `recovered: true` instead of applying twice.
+The system SHALL offer real writers and admins, over HTTP only, `apply_reviewed_draft(draft_id, review_id)`, which requires `auto-apply` mode unless the application's knowledge write already landed, a `submitted` draft, and an `accepted` or `refined` review without unresolved questions at the draft's current revision whose knowledge preconditions still hold, and which returns an already committed receipt with `recovered: true` instead of applying twice.
 
 #### Scenario: Knowledge changed after the review
 - **WHEN** `apply_reviewed_draft` is called after an entity the review fingerprinted was edited

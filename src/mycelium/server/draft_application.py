@@ -545,11 +545,18 @@ def apply_reviewed_draft(draft_id: str, review_id: str) -> ReviewedApplicationRe
             if existing is not None and existing["status"] == "committed":
                 stored: DraftReplay = _json.loads(existing["result_json"])
                 return {"application_id": existing["id"], **stored, "recovered": True}
-            # An application already claimed is finished in any mode; a
-            # draft with one cannot be approved by hand either.
-            resuming = existing is not None and existing["status"] == "claimed"
+            # Outside auto-apply only a reviewed application whose knowledge
+            # write already landed is finalized; a hand approval recovers
+            # its own claim.
+            active = drafts_store.active_application(conn, draft_id)
+            landed = (
+                active is not None
+                and active["review_id"] == review_id
+                and not review_id.startswith(_MANUAL_REVIEW_PREFIX)
+                and substrate_application_result(str(active["id"])) is not None
+            )
             if (
-                not resuming
+                not landed
                 and draft_review_settings.load_controls(prompts_db()).mode
                 != "auto-apply"
             ):

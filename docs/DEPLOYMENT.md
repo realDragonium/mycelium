@@ -797,9 +797,10 @@ in doubt.
 
 One such change: a build from before the `auto-apply` draft-review mode
 does not read that mode. On data where it is saved, the older build disables
-draft review, does not start while a review in that mode waits for an
-external agent, and cannot show a draft that such a review completed. Restore
-the snapshot to go back.
+draft review when the saved review settings carry it, does not start while
+any review attempt in that mode is still marked running (one waiting for an
+external agent, or one a restart interrupted), and lists a draft that such a
+review completed but fails to open it. Restore the snapshot to go back.
 
 **If a migration ran**, the previous build will not start on the migrated
 data: it stops with `database schema version N is newer than this build's

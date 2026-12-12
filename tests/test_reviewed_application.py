@@ -370,35 +370,41 @@ def test_commit_before_finalization_recovers_without_replay(tmp_path, monkeypatc
         assert "finalization failed" in attempt["failure"]
 
 
-def test_a_claimed_application_finishes_in_any_mode_but_none_starts(
+def test_outside_auto_apply_only_a_landed_application_is_finalized(
     tmp_path, monkeypatch
 ):
     with _app(tmp_path, monkeypatch, auto_apply=True):
+        landed_id = _submitted_entity_draft()
         claimed_id = _submitted_entity_draft()
-        waiting_id = _submitted_entity_draft()
         token = _principal()
+        landed = _accepted_review(landed_id)
         claimed = _accepted_review(claimed_id)
-        waiting = _accepted_review(waiting_id)
-        original = draft_application._apply_claimed_draft
 
-        def interrupt_once(*args, **kwargs):
-            monkeypatch.setattr(draft_application, "_apply_claimed_draft", original)
+        def interrupt(*args, **kwargs):
             raise RuntimeError("Application interrupted")
 
-        monkeypatch.setattr(draft_application, "_apply_claimed_draft", interrupt_once)
         try:
-            with pytest.raises(RuntimeError, match="interrupted"):
-                server.apply_reviewed_draft(claimed_id, claimed["review_id"])
+            with monkeypatch.context() as before_the_write:
+                before_the_write.setattr(
+                    draft_application, "_apply_claimed_draft", interrupt
+                )
+                with pytest.raises(RuntimeError, match="interrupted"):
+                    server.apply_reviewed_draft(claimed_id, claimed["review_id"])
+            with monkeypatch.context() as after_the_write:
+                after_the_write.setattr(drafts_store, "set_decision", interrupt)
+                with pytest.raises(RuntimeError, match="interrupted"):
+                    server.apply_reviewed_draft(landed_id, landed["review_id"])
             set_review_controls(mode="review-only")
             with pytest.raises(ValueError, match="needs auto-apply mode"):
-                server.apply_reviewed_draft(waiting_id, waiting["review_id"])
-            resumed = server.apply_reviewed_draft(claimed_id, claimed["review_id"])
+                server.apply_reviewed_draft(claimed_id, claimed["review_id"])
+            finalized = server.apply_reviewed_draft(landed_id, landed["review_id"])
         finally:
             auth.current_principal.reset(token)
 
-        assert resumed["applied"] == 1
-        assert server.get_draft(claimed_id)["status"] == "approved"
-        assert server.get_draft(waiting_id)["status"] == "submitted"
+        assert finalized["recovered"] is True
+        assert server.get_draft(landed_id)["status"] == "approved"
+        assert server.get_draft(claimed_id)["status"] == "submitted"
+        assert server.list_entities()["total"] == 1
 
 
 def test_interrupted_claim_with_stale_knowledge_is_failed(tmp_path, monkeypatch):
