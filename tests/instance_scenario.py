@@ -425,7 +425,10 @@ def _github(data_dir: Path) -> None:
     from mycelium import github_connections, github_credentials, prompt_store
 
     with closing(prompt_store.connect(data_dir / "mycelium-prompts.db")) as conn:
-        github_credentials.import_binding(conn, "github.com", "DOCS_TOKEN")
+        conn.execute(
+            "INSERT INTO github_credential_bindings VALUES ('docs', ?)",
+            (github_credentials.Binding(token_env="DOCS_TOKEN").model_dump_json(),),
+        )
         connection = github_connections.Connection(
             app_id=1, installation_id=2, repository_id=3, owner="example", repo="docs"
         )

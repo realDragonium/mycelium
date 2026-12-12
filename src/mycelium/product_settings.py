@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import sqlite3
@@ -44,7 +43,6 @@ CREATE TABLE IF NOT EXISTS product_settings (
     body_json TEXT NOT NULL
 );
 """
-MIGRATION = "product-settings-v1"
 
 
 class SettingsModel(BaseModel):
@@ -471,6 +469,10 @@ DEFAULTS: tuple[Body, ...] = (
 
 
 class InvalidLegacySettings(SettingsModel):
+    """A section an instance older than saved settings could not import from
+    its environment. It stays disabled, and is archived as such, until an
+    admin saves the section."""
+
     kind: Section
     invalid_legacy_configuration: Literal[True]
 
@@ -655,270 +657,6 @@ def validate_secrets(settings: Body, *, conn: sqlite3.Connection | None = None) 
         )
 
 
-def _legacy(default: Body, conn: sqlite3.Connection) -> Body:
-    if isinstance(
-        default,
-        AliasDiscoverySettings
-        | AudienceLabellingSettings
-        | DocumentationPlanningSettings
-        | DocumentationMaintenanceSettings
-        | ConnectSettings
-        | SetupSettings
-        | MediaSettings
-        | ModelCatalogSettings,
-    ):
-        return default
-    if isinstance(default, DocumentationSettings):
-        from .docgen.destinations import load_destinations
-        from .docgen.github_destination import parse_config
-
-        destinations = []
-        for destination in load_destinations(os.environ).values():
-            github = parse_config(destination)
-            if github.connection is not None:
-                binding = github.connection
-            else:
-                assert github.token_env is not None  # parse_config demands one
-                binding = github_credentials.import_binding(
-                    conn, github.host, github.token_env
-                )
-            destinations.append(
-                DestinationSettings(
-                    name=destination.name,
-                    path_template=destination.path_template,
-                    owner=github.owner,
-                    repo=github.repo,
-                    base_branch=github.base_branch,
-                    binding=binding,
-                )
-            )
-        return DocumentationSettings(
-            guideline_set=os.environ.get("MYCELIUM_DOCGEN_GUIDELINE_SET")
-            or default.guideline_set,
-            destinations=tuple(destinations),
-        )
-    values = default.model_dump()
-    concurrency_names = {
-        "model_loops": "MYCELIUM_MODEL_LOOP_MAX_CONCURRENT",
-        "documentation_runs": "MYCELIUM_DOCGEN_MAX_ACTIVE",
-    }
-    for field, value in values.items():
-        if field == "kind":
-            continue
-        name = (
-            concurrency_names[field]
-            if isinstance(default, ConcurrencySettings)
-            else f"MYCELIUM_{default.kind.upper()}_{field.upper()}"
-        )
-        raw = os.environ.get(name)
-        if raw:
-            if isinstance(value, bool):
-                values[field] = (
-                    raw.lower() == "on"
-                    if default.kind == "ask" and field == "thinking"
-                    else raw.lower() != "off"
-                )
-            elif isinstance(value, int):
-                values[field] = int(raw)
-            elif isinstance(value, float):
-                values[field] = float(raw)
-    return BODY.validate_python(values)
-
-
-def initialize(conn: sqlite3.Connection, *, import_environment: bool) -> None:
-    if conn.execute(
-        "SELECT 1 FROM instance_settings_migrations WHERE name = ?", (MIGRATION,)
-    ).fetchone():
-        return
-    import_environment = (
-        import_environment
-        and not conn.execute(
-            "SELECT 1 FROM instance_settings_migrations WHERE name = 'environment-import-disabled'"
-        ).fetchone()
-    )
-    for default in DEFAULTS:
-        try:
-            settings = _legacy(default, conn) if import_environment else default
-            validate_secrets(settings, conn=conn)
-            body = settings.model_dump_json()
-        except (ValueError, RuntimeError):
-            # Invalid legacy configuration stays disabled without archiving arbitrary
-            # environment text, which may contain a mistakenly pasted credential.
-            body = InvalidLegacySettings(
-                kind=default.kind, invalid_legacy_configuration=True
-            ).model_dump_json()
-        conn.execute(
-            "INSERT OR IGNORE INTO product_settings VALUES (?, 1, ?)",
-            (default.kind, body),
-        )
-    conn.execute(
-        "INSERT INTO instance_settings_migrations(name) VALUES (?)", (MIGRATION,)
-    )
-
-
-#: Saved values that were once the shipped default and proved too small, per
-#: section and field, with the once-per-instance marker that lifts them.
-_OUTGROWN_DEFAULTS = (
-    ("ingest", "max_tokens", 8000, "ingest-max-tokens-32000"),
-    ("docgen", "max_tokens", 12000, "docgen-max-tokens-32000"),
-    ("ingest", "wall_clock_s", 120.0, "ingest-wall-clock-300"),
-)
-
-
-def raise_outgrown_defaults(conn: sqlite3.Connection) -> None:
-    """Once per instance, lift a saved value still at an old default: most
-    ingest drafts outgrew 8000 output tokens and a document-writing turn
-    12000, and an ingest run needs more than 120 s once the wall clock is
-    enforced."""
-    current = {
-        "ingest": IngestSettings().model_dump(),
-        "docgen": DocgenSettings().model_dump(),
-    }
-    for section, field, old, marker in _OUTGROWN_DEFAULTS:
-        if conn.execute(
-            "SELECT 1 FROM instance_settings_migrations WHERE name = ?", (marker,)
-        ).fetchone():
-            continue
-        conn.execute(
-            "UPDATE product_settings SET revision = revision + 1, "
-            "body_json = json_set(body_json, '$.' || ?, ?) "
-            "WHERE section = ? AND json_valid(body_json) "
-            "AND json_extract(body_json, '$.' || ?) = ?",
-            (field, current[section][field], section, field, old),
-        )
-        conn.execute("INSERT INTO instance_settings_migrations VALUES (?)", (marker,))
-
-
-def switch_off_automatic_connect(conn: sqlite3.Connection) -> None:
-    """Once per instance, switch a saved automatic connect pass off: it
-    re-ran statements it could not settle. An admin who switches it back on
-    keeps it on."""
-    marker = "connect-automatically-off"
-    if conn.execute(
-        "SELECT 1 FROM instance_settings_migrations WHERE name = ?", (marker,)
-    ).fetchone():
-        return
-    conn.execute(
-        "UPDATE product_settings SET revision = revision + 1, "
-        "body_json = json_set(body_json, '$.connect_automatically', json('false')) "
-        "WHERE section = 'connect' AND json_valid(body_json) "
-        "AND json_extract(body_json, '$.connect_automatically') = 1"
-    )
-    conn.execute("INSERT INTO instance_settings_migrations VALUES (?)", (marker,))
-
-
-#: Dollar limits earlier versions saved, per section: the field, its shipped
-#: default and the token field that replaced it.
-_DOLLAR_LIMITS = {
-    "draft_review": ("max_cost_usd", 1.0, "max_draft_tokens"),
-    "connect": ("max_cost_usd", 0.5, "max_run_tokens"),
-}
-
-
-def replace_dollar_limit(settings: dict[str, object]) -> str | None:
-    """Swap a saved dollar limit for its token field, in place. A dollar
-    amount has no token equivalent that holds across models, so only a value
-    still at the shipped default takes the token default; any other becomes
-    no limit, and the returned line says so for the log."""
-    kind = settings.get("kind")
-    if not isinstance(kind, str) or kind not in _DOLLAR_LIMITS:
-        return None
-    old, shipped, new = _DOLLAR_LIMITS[kind]
-    if old not in settings:
-        return None
-    dollars = settings.pop(old)
-    default = next(d for d in DEFAULTS if d.kind == kind)
-    if dollars == shipped:
-        settings[new] = getattr(default, new)
-        return None
-    settings[new] = 0
-    return f"{kind}: the ${dollars} {old} became no {new} limit"
-
-
-def replace_dollar_limits(conn: sqlite3.Connection) -> None:
-    for kind in _DOLLAR_LIMITS:
-        row = conn.execute(
-            "SELECT body_json FROM product_settings WHERE section = ?", (kind,)
-        ).fetchone()
-        if row is None:
-            continue
-        try:
-            settings = json.loads(row["body_json"])
-        except ValueError:
-            continue  # unreadable settings stay disabled until an admin saves
-        if not isinstance(settings, dict) or _DOLLAR_LIMITS[kind][0] not in settings:
-            continue
-        if note := replace_dollar_limit(settings):
-            logger.warning("Mycelium keeps no prices; %s", note)
-        conn.execute(
-            "UPDATE product_settings SET revision = revision + 1, body_json = ? "
-            "WHERE section = ?",
-            (json.dumps(settings), kind),
-        )
-
-
-def budget_removed(settings: dict[str, object]) -> str | None:
-    """The log line for a saved `ai_budget` section that set a limit, or None.
-    Mycelium has no AI budget any more: spend limits are set in each
-    provider's console, and per-run token limits guard against runaway runs."""
-    tokens = settings.get("monthly_limit_tokens")
-    if isinstance(tokens, int) and tokens:
-        limit = f"{tokens:,} tokens"
-    elif dollars := settings.get("monthly_limit_usd"):
-        limit = f"${dollars}"
-    else:
-        return None
-    return (
-        f"removed the monthly AI budget of {limit}; set spend limits in each "
-        "provider's console instead"
-    )
-
-
-def without_budget_step(settings: dict[str, object]) -> bool:
-    """Drop the removed budget step from a saved setup section's dismissed
-    steps, in place. Returns whether it was there."""
-    dismissed = settings.get("dismissed")
-    if (
-        settings.get("kind") != "setup"
-        or not isinstance(dismissed, list)
-        or "budget" not in dismissed
-    ):
-        return False
-    settings["dismissed"] = [step for step in dismissed if step != "budget"]
-    return True
-
-
-def drop_budget(conn: sqlite3.Connection) -> None:
-    """Remove what the monthly AI budget left behind. Strict settings models
-    would otherwise refuse the leftover rows."""
-    row = conn.execute(
-        "SELECT body_json FROM product_settings WHERE section = 'ai_budget'"
-    ).fetchone()
-    if row is not None:
-        saved = _json_object(row[0])
-        if saved is not None and (note := budget_removed(saved)):
-            logger.warning("Mycelium sets no AI budget; %s", note)
-        conn.execute("DELETE FROM product_settings WHERE section = 'ai_budget'")
-    row = conn.execute(
-        "SELECT body_json FROM product_settings WHERE section = 'setup'"
-    ).fetchone()
-    setup = None if row is None else _json_object(row[0])
-    if setup is not None and without_budget_step(setup):
-        conn.execute(
-            "UPDATE product_settings SET revision = revision + 1, body_json = ? "
-            "WHERE section = 'setup'",
-            (json.dumps(setup),),
-        )
-
-
-def _json_object(text: str) -> dict[str, object] | None:
-    try:
-        value = json.loads(text)
-    except ValueError:
-        return None  # unreadable settings stay disabled until an admin saves
-    return value if isinstance(value, dict) else None
-
-
 class ArchivedSection(SettingsModel):
     revision: int = Field(gt=0)
     settings: ArchivedBody
@@ -978,11 +716,13 @@ def restore(conn: sqlite3.Connection, archived: Archive) -> None:
             (name, binding.model_dump_json()),
         )
     for section in archived.sections:
+        settings, revision = section.settings, section.revision
+        if isinstance(settings, ConnectSettings) and settings.connect_automatically:
+            # A restored copy starts no connect pass, and so no draft the
+            # reviewer could apply, until an admin switches it on again.
+            settings = settings.model_copy(update={"connect_automatically": False})
+            revision += 1
         conn.execute(
             "INSERT INTO product_settings VALUES (?, ?, ?)",
-            (
-                section.settings.kind,
-                section.revision,
-                section.settings.model_dump_json(),
-            ),
+            (settings.kind, revision, settings.model_dump_json()),
         )

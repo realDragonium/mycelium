@@ -36,7 +36,6 @@ Texts use the existing versioned `doctrine` rows in `mycelium-prompts.db`, inclu
 the original `ingest` and `docgen` rows. The prompt-text HTTP operations
 and backups continue to work. A missing or retired override uses the default;
 legacy doctrine file configuration remains the fallback for those two actions.
-The removed research action's `research` rows are deleted on upgrade.
 If the prompt store is unavailable, runs record a diagnostic and use defaults,
 matching the existing loop fallback. The editor reports read errors rather than
 offering an apparently current version to overwrite.

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import os
 import sqlite3
 from collections.abc import Mapping
@@ -93,17 +92,6 @@ def choices() -> list[Choice]:
         )
         for name, binding in sorted(load().items())
     ]
-
-
-def import_binding(conn: sqlite3.Connection, host: str, token_env: str) -> str:
-    binding = Binding(host=host, token_env=token_env)
-    digest = hashlib.sha256(binding.model_dump_json().encode()).hexdigest()[:12]
-    name = "imported-" + digest
-    conn.execute(
-        "INSERT OR IGNORE INTO github_credential_bindings VALUES (?, ?)",
-        (name, binding.model_dump_json()),
-    )
-    return name
 
 
 def documentation_settings(

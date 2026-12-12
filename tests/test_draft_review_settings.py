@@ -505,7 +505,7 @@ def test_claude_failures_are_safe_unusable_assessments(monkeypatch, failure):
     assert secret not in str(error.value)
 
 
-def test_settings_backup_restore_and_legacy_archive(tmp_path, monkeypatch):
+def test_settings_backup_restore_and_an_archive_without_settings(tmp_path):
     src, dst = tmp_path / "src", tmp_path / "dst"
     src.mkdir()
     _seed_substrate(src)
@@ -529,18 +529,14 @@ def test_settings_backup_restore_and_legacy_archive(tmp_path, monkeypatch):
         )
     finally:
         restored.close()
-    legacy = tmp_path / "legacy"
-    legacy.mkdir()
-    _seed_substrate(legacy)
+    unconfigured = tmp_path / "unconfigured"
+    unconfigured.mkdir()
+    _seed_substrate(unconfigured)
     old = tmp_path / "old.tar.gz"
-    backup.export_substrate(legacy, old)
-    monkeypatch.setenv("MYCELIUM_DRAFT_REVIEW_MODE", "review-and-apply")
-    monkeypatch.setenv("MYCELIUM_REVIEWED_APPLY", "on")
-    monkeypatch.setenv("MYCELIUM_ASK_MODEL", "ambient-model")
+    backup.export_substrate(unconfigured, old)
     backup.import_substrate(old, tmp_path / "old-restored")
     restored = prompt_store.connect(tmp_path / "old-restored" / backup.PROMPTS_DB_NAME)
     try:
-        prompt_store.initialize_settings(restored)
         assert settings.load_controls(restored).mode == "off"
         assert not settings.load_controls(restored).application_enabled
         assert (

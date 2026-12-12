@@ -105,8 +105,7 @@ def check_restore(data_dir: Path) -> tuple[str, ...]:
             "restored without every database, and the engine is now recreating "
             "%s empty. Whatever was kept there (users and tokens, drafts, "
             "prompt texts and settings, audit history) is absent from this "
-            "instance, and settings may have been re-imported from the "
-            "environment. Restore every file `mycelium databases` lists and "
+            "instance. Restore every file `mycelium databases` lists and "
             "restart. (Expected once after `mycelium import` of an archive "
             "that omitted this data.)",
             SUBSTRATE,

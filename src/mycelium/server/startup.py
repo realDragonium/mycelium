@@ -142,23 +142,8 @@ def _init(data_dir: Path) -> None:
     store.migrate(_db())
     prompt_store.configure(data_dir / "mycelium-prompts.db")
     prompts = _prompts_db()
-    existing_settings_instance = (
-        "mycelium-prompts.db" in partial_restore
-        or prompts.execute(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' "
-            "AND name IN ('prompt_texts', 'model_settings', 'draft_review_settings')"
-        ).fetchone()
-        is not None
-    )
-    # Persist fresh-instance provenance before other databases can make a
-    # retry after interrupted startup look like a legacy upgrade.
-    prompt_store.prepare_settings(
-        prompts, import_environment=existing_settings_instance
-    )
     prompt_store.migrate(prompts)
-    prompt_store.initialize_settings(
-        prompts, import_environment=existing_settings_instance
-    )
+    prompt_store.initialize_settings(prompts)
 
     baker.ensure_initial()
 

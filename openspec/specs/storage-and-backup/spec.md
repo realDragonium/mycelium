@@ -115,9 +115,9 @@ The system MUST refuse to start on a substrate whose schema version is newer tha
 ### Requirement: Auxiliary databases upgrade themselves
 The system SHALL bring `mycelium-history.db`, `mycelium-auth.db`, `mycelium-drafts.db`, `mycelium-prompts.db` and `mycelium-media.db` up to the build's shape on every start without a schema version, and an older build SHALL NOT refuse them.
 
-#### Scenario: Removed feature data
-- **WHEN** a current build starts on an instance that still holds research-feature settings in `mycelium-prompts.db`
-- **THEN** the research instructions, model selection, limits, sources and concurrency limit are deleted
+#### Scenario: Table added by a newer build
+- **WHEN** a current build starts on an instance whose `mycelium-prompts.db` lacks a table this build added
+- **THEN** the table is created and the saved prompt texts and settings are unchanged
 
 ### Requirement: Upgrades keep data
 The system SHALL upgrade a populated instance from every schema version shipped since the upgrade floor to the current one without losing rows, except where a migration deliberately rewrites them, ending in the schema a fresh database has.
@@ -159,7 +159,7 @@ The system SHALL create the export archive with mode 0600 before writing any dat
 - **THEN** the archive is readable and writable only by its owner
 
 ### Requirement: Deliberately unarchived data
-The system SHALL leave out of archives only OAuth authorization codes and consent screens, pending media upload links, outside agents' curation claims, the one-time settings-import markers and the removed operation telemetry, and SHALL archive every other table of every instance database.
+The system SHALL leave out of archives only OAuth authorization codes and consent screens, pending media upload links, outside agents' curation claims, the mark that default settings were saved and the removed operation telemetry, and SHALL archive every other table of every instance database.
 
 #### Scenario: Curation claims after a restore
 - **WHEN** an instance is restored from an archive taken while an agent held curation claims
@@ -223,12 +223,20 @@ The system SHALL replace the auth, drafts, shipped-default and media tables only
 - **WHEN** an archive exported with `--no-media` is force-imported over an instance that has media
 - **THEN** the media already in the data directory is kept
 
-### Requirement: Restore never imports the environment
-The system MUST NOT import legacy environment configuration into a restored instance; settings come from the archive, and an archive without them restores with no models chosen and draft review off.
+### Requirement: Restored settings come from the archive
+The system SHALL restore settings as the archive holds them, except that it SHALL switch a saved `connect_automatically` off, and SHALL restore an archive without settings with no models chosen and draft review off; environment variables MUST NOT select or override either.
 
-#### Scenario: Restore on a host with legacy variables
-- **WHEN** an archive is imported on a host where `MYCELIUM_INGEST_MODEL` is set and the restored instance is started
-- **THEN** the `ingest` model comes from the archive, or is not chosen, never from the variable
+#### Scenario: Archive without settings
+- **WHEN** an archive that carries no settings is imported and the restored instance is started
+- **THEN** no action has a model, the draft review mode is `off` and applying accepted reviews is not allowed
+
+#### Scenario: Saved limit at a former default
+- **WHEN** an archive whose saved `ingest` limits hold `max_tokens` 8000 is imported
+- **THEN** the restored `ingest` limits hold `max_tokens` 8000 at the archived revision
+
+#### Scenario: Automatic connect in the archive
+- **WHEN** an archive whose saved `connect` settings hold `connect_automatically` true is imported
+- **THEN** the restored `connect` settings hold `connect_automatically` false with a new revision, and no connect pass starts until an admin switches it on
 
 ### Requirement: Restored GitHub App connections are disabled
 The system SHALL restore GitHub App connections from an archive in a disabled state.
