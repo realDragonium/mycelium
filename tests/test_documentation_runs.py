@@ -704,6 +704,9 @@ def test_record_delivery_updates_only_the_delivery_columns(tmp_path):
         path="docs/topic.md",
         reference="https://github.com/acme/docs/pull/17",
         content_revision="abc123",
+        target="{}",
+        revision=1,
+        binding="approved",
     )
 
     after = dict(docs_store.get_document(conn, document_id))
@@ -713,6 +716,9 @@ def test_record_delivery_updates_only_the_delivery_columns(tmp_path):
         "delivery_path",
         "delivery_reference",
         "delivery_content_revision",
+        "delivery_target",
+        "published_revision",
+        "delivery_binding",
     }
     document = docs_store.serialize_document(docs_store.get_document(conn, document_id))
     assert document["delivery_destination"] == "knowledge-base"
@@ -739,6 +745,9 @@ def test_record_delivery_rejects_an_unknown_document_without_writing(tmp_path):
             path="docs/topic.md",
             reference="https://github.com/acme/docs/pull/17",
             content_revision="abc123",
+            target="{}",
+            revision=1,
+            binding="approved",
         )
 
     assert docs_store.list_documents(conn) == []
@@ -768,6 +777,9 @@ def test_record_delivery_rolls_back_when_commit_fails(tmp_path):
             path="docs/topic.md",
             reference="https://github.com/acme/docs/pull/17",
             content_revision="abc123",
+            target="{}",
+            revision=1,
+            binding="approved",
         )
 
     document = docs_store.serialize_document(docs_store.get_document(conn, document_id))
