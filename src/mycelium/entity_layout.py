@@ -100,48 +100,6 @@ def connected_components(n: int, edges: list[tuple[int, int]]) -> NDArray[np.int
     return comp
 
 
-def graph_centroid(
-    n: int, edges: list[tuple[int, int]], comp: NDArray[np.int64]
-) -> int:
-    """Pick the 1-median vertex of the largest component (min sum of
-    shortest-path distances to other nodes in the same component)."""
-    # find largest component
-    counts = np.bincount(comp)
-    largest = int(np.argmax(counts))
-    members = np.where(comp == largest)[0]
-    member_set = set(int(x) for x in members)
-
-    adj: list[list[int]] = [[] for _ in range(n)]
-    for a, b in edges:
-        if a in member_set and b in member_set:
-            adj[a].append(b)
-            adj[b].append(a)
-
-    best_node = int(members[0])
-    best_sum = float("inf")
-    for src in members:
-        src = int(src)
-        dist = {src: 0}
-        q = deque([src])
-        s = 0.0
-        while q:
-            cur = q.popleft()
-            d = dist[cur]
-            s += d
-            for nb in adj[cur]:
-                if nb not in dist:
-                    dist[nb] = d + 1
-                    q.append(nb)
-            if s >= best_sum:
-                # early exit — no chance of beating the current best
-                s = float("inf")
-                break
-        if s < best_sum:
-            best_sum = s
-            best_node = src
-    return best_node
-
-
 def _component_membership(n: int, edges: list[tuple[int, int]]) -> list[list[int]]:
     """Return the list of connected components, each as a list of node indices."""
     adj: list[list[int]] = [[] for _ in range(n)]
@@ -430,10 +388,6 @@ def main(argv: list[str] | None = None) -> None:
     n_components = int(comp.max()) + 1 if n else 0
     print(f"  {n_components} connected components")
 
-    centroid_idx = graph_centroid(n, edges, comp) if n else None
-    centroid_id = entities[centroid_idx]["id"] if centroid_idx is not None else None
-    print(f"  centroid: {centroid_id}")
-
     iters = args.iters
     # Per-edge weight: (1 + alpha * max(deg_a, deg_b)). Edges
     # touching a degree-100 hub count as ~9 hops with alpha=0.08.
@@ -488,7 +442,6 @@ def main(argv: list[str] | None = None) -> None:
         "seed": args.seed,
         "iters": iters,
         "n_components": n_components,
-        "centroid_id": centroid_id,
         "nodes": nodes,
     }
 

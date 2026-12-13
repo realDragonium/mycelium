@@ -67,6 +67,14 @@ _GAP_STATUS_FILTERS = {
 }
 
 
+def count_open_gaps(conn: sqlite3.Connection) -> int:
+    return int(
+        conn.execute(
+            f"SELECT COUNT(*) FROM knowledge_gaps {_GAP_STATUS_FILTERS['open']}"
+        ).fetchone()[0]
+    )
+
+
 def list_knowledge_gaps(
     conn: sqlite3.Connection, status: str = "all"
 ) -> list[sqlite3.Row]:

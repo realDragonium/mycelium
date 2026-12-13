@@ -347,10 +347,13 @@ def looked_at(trace: Mapping[str, Any], targets: Sequence[Target]) -> list[Looke
     return list(looked.values())
 
 
-def config_from_settings() -> IngestConfig:
+def config_from_settings(
+    selected: model_settings.ModelSnapshot | None = None,
+    limits: product_settings.ConnectSettings | None = None,
+) -> IngestConfig:
     """The ingest loop's tunables, from the connect action's saved settings."""
-    limits = product_settings.get(product_settings.ConnectSettings)
-    selected = model_settings.get(ACTION)
+    limits = limits or product_settings.get(product_settings.ConnectSettings)
+    selected = selected or model_settings.get(ACTION)
     return replace(
         IngestConfig(),
         model=selected.model,

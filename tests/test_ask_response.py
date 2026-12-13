@@ -46,7 +46,7 @@ def test_tool_response(monkeypatch, result, verbose):
     monkeypatch.setattr(
         ask.AskConfig,
         "from_env",
-        lambda: ask.AskConfig(model="claude-haiku-4-5", trace_log_path="unused"),
+        lambda selected: ask.AskConfig(model=selected.model, trace_log_path="unused"),
     )
     monkeypatch.setattr(ask, "run_ask", lambda question, *, config: result)
     arguments = {"verbose": True} if verbose else {}

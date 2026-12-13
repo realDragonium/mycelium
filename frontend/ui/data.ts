@@ -1,6 +1,6 @@
 // The substrate as the app holds it: the /api/data dump in its wire shape,
 // the adjacency index built from it, and the vocabularies.
-//
+import type { Point } from './graph-fit';
 import { getJSON, postJSON } from './api';
 
 export interface Entity { id: string; name: string; description: string }
@@ -128,6 +128,11 @@ function fromWire(raw: RawDump): SubstrateData {
 export async function loadNeighbourhood(focus: string): Promise<{ data: SubstrateData; index: SubstrateIndex }> {
   const data = fromWire(await getJSON<RawDump>(`/api/graph/neighbourhood?focus=${encodeURIComponent(focus)}`));
   return { data, index: buildIndex(data) };
+}
+
+export async function loadEntityPositions(signal: AbortSignal): Promise<Map<string, Point>> {
+  const { nodes } = await getJSON<{ nodes: (Point & { id: string })[] }>('/api/entity-positions', signal);
+  return new Map(nodes.map(node => [node.id, node]));
 }
 
 export interface ConceptDegree { id: string; name: string; statements: number; links: number }

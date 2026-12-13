@@ -151,6 +151,12 @@ def test_propose_adds_one_update_item_briefed_with_the_change(client):
     assert "Now: 'Admins can export invoices as CSV or PDF.'" in item["rationale"]
     (entry,) = client.get("/api/documentation/maintenance").json()["entries"]
     assert (entry["state"], entry["waiting"]) == ("proposed", True)
+    assert (
+        client.get("/api/queue-summary", params={"seen": entry["at"]}).json()[
+            "document_updates"
+        ]
+        == 1
+    )
 
     approved = client.post(
         "/api/documentation/plan-items/approve", json={"item_ids": [item["id"]]}
@@ -164,6 +170,13 @@ def test_propose_adds_one_update_item_briefed_with_the_change(client):
     assert client.get("/api/documentation/plans/public").json()["items"] == []
     (entry,) = client.get("/api/documentation/maintenance").json()["entries"]
     assert (entry["state"], entry["waiting"]) == ("approved", False)
+    assert client.get("/api/queue-summary").json()["document_updates"] == 1
+    assert (
+        client.get("/api/queue-summary", params={"seen": entry["at"]}).json()[
+            "document_updates"
+        ]
+        == 0
+    )
 
 
 def test_an_ai_reviewer_decides_out_of_date_documents_of_a_manual_profile(

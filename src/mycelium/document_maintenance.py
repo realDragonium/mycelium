@@ -27,6 +27,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+from collections.abc import Iterator
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from typing import Literal
@@ -545,7 +546,17 @@ class Feed(BaseModel):
 
 
 def feed(conn: sqlite3.Connection, now: datetime | None = None) -> Feed:
-    now = now or datetime.now(UTC)
+    return Feed(entries=[_entry(*item) for item in _updates(conn, now)])
+
+
+def count_updates(conn: sqlite3.Connection, seen: str) -> int:
+    return sum(waiting or at > seen for _, _, at, waiting in _updates(conn))
+
+
+def _updates(
+    conn: sqlite3.Connection, now: datetime | None = None
+) -> Iterator[tuple[sqlite3.Row, State, str, bool]]:
+    since = timestamps.of((now or datetime.now(UTC)) - _HISTORY)
     rows = conn.execute(
         "SELECT m.*, d.title, d.current_revision, d.pull_request_number, "
         "d.pull_request_state, d.delivery_reference, "
@@ -559,12 +570,17 @@ def feed(conn: sqlite3.Connection, now: datetime | None = None) -> Feed:
         "LEFT JOIN documentation_plan_items i ON i.plan_id = p.id "
         "AND i.key = 'stale:' || m.document_id || ':r' || m.revision "
         "WHERE m.action IS NOT NULL ORDER BY m.acted_at DESC"
-    ).fetchall()
-    since = timestamps.of(now - _HISTORY)
-    entries = [_entry(row) for row in rows]
-    return Feed(
-        entries=[entry for entry in entries if entry.waiting or entry.at >= since][:100]
     )
+    count = 0
+    for row in rows:
+        state = _state(row)
+        at = str(row["finished_at"] or row["acted_at"])
+        waiting = _waiting(row, state)
+        if waiting or at >= since:
+            yield row, state, at, waiting
+            count += 1
+            if count == 100:
+                break
 
 
 def _state(row: sqlite3.Row) -> State:
@@ -584,9 +600,20 @@ def _state(row: sqlite3.Row) -> State:
     return "refused" if row["outcome"] == "nothing_written" else "failed"
 
 
-def _entry(row: sqlite3.Row) -> Entry:
-    state = _state(row)
-    unrevised = int(row["current_revision"]) == int(row["revision"])
+def _waiting(row: sqlite3.Row, state: State) -> bool:
+    if state in ("proposed", "refused", "failed"):
+        return int(row["current_revision"]) == int(row["revision"])
+    return state == "revised" and (
+        row["delivery"] == "failed"
+        or (
+            row["delivery"] == "published"
+            and row["pull_request_number"] is not None
+            and row["pull_request_state"] == "open"
+        )
+    )
+
+
+def _entry(row: sqlite3.Row, state: State, at: str, waiting: bool) -> Entry:
     pull_request = (
         PullRequest(
             number=int(row["pull_request_number"]),
@@ -596,16 +623,6 @@ def _entry(row: sqlite3.Row) -> Entry:
         if row["pull_request_number"] is not None
         else None
     )
-    waiting = (
-        (state in ("proposed", "refused", "failed") and unrevised)
-        or (
-            state == "revised"
-            and row["delivery"] == "published"
-            and pull_request is not None
-            and pull_request.state == "open"
-        )
-        or (state == "revised" and row["delivery"] == "failed")
-    )
     return Entry(
         document_id=str(row["document_id"]),
         title=str(row["title"]),
@@ -613,7 +630,7 @@ def _entry(row: sqlite3.Row) -> Entry:
         revision=int(row["revision"]),
         action=row["action"],
         state=state,
-        at=str(row["finished_at"] or row["acted_at"]),
+        at=at,
         changes=json.loads(row["changes"]),
         run_id=row["run_id"],
         new_revision=row["result_revision"] if state == "revised" else None,

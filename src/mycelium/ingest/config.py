@@ -46,9 +46,11 @@ class IngestConfig:
     trace_log_path: str | None = None
 
     @classmethod
-    def from_env(cls) -> IngestConfig:
+    def from_env(
+        cls, selected: model_settings.ModelSnapshot | None = None
+    ) -> IngestConfig:
         limits = product_settings.get(product_settings.IngestSettings)
-        selected = model_settings.get("ingest")
+        selected = selected or model_settings.get("ingest")
 
         return cls(
             model=selected.model,

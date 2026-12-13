@@ -106,8 +106,9 @@ def _call(
     return ai.structured_with_usage(task, config)
 
 
-def _config(settings: product_settings.ConnectSettings) -> ai.ModelConfig:
-    selected = model_settings.require("connect")
+def _config(
+    settings: product_settings.ConnectSettings, selected: model_settings.ModelSnapshot
+) -> ai.ModelConfig:
     return ai.ModelConfig(
         provider=selected.provider,
         model=selected.model,
@@ -378,13 +379,16 @@ def _concept_statement_ids(item: server_curation.WorkItem) -> list[str]:
 
 
 def _duplicates(
-    settings: product_settings.ConnectSettings, claimant: str, call: Call
+    settings: product_settings.ConnectSettings,
+    claimant: str,
+    config: ai.ModelConfig,
+    call: Call,
 ) -> None:
     items = _claim("duplicate", settings.batch_size, claimant)
     if not items:
         return
     try:
-        result = _decide(items, _config(settings), call)
+        result = _decide(items, config, call)
         decisions = _unique(result.duplicates, lambda item: item.item_id)
     except Exception:
         logger.warning("duplicate curation batch failed", exc_info=True)
@@ -444,7 +448,10 @@ def _duplicates(
 
 
 def _descriptions(
-    settings: product_settings.ConnectSettings, claimant: str, call: Call
+    settings: product_settings.ConnectSettings,
+    claimant: str,
+    config: ai.ModelConfig,
+    call: Call,
 ) -> None:
     items = _claim("undescribed", settings.batch_size, claimant)
     eligible: list[server_curation.WorkItem] = []
@@ -458,7 +465,7 @@ def _descriptions(
     if not eligible:
         return
     try:
-        result = _decide(eligible, _config(settings), call)
+        result = _decide(eligible, config, call)
         decisions = _unique(result.descriptions, lambda item: item.item_id)
     except Exception:
         logger.warning("description curation batch failed", exc_info=True)
@@ -609,7 +616,10 @@ def _gap(
 
 
 def _gaps(
-    settings: product_settings.ConnectSettings, claimant: str, call: Call
+    settings: product_settings.ConnectSettings,
+    claimant: str,
+    config: ai.ModelConfig,
+    call: Call,
 ) -> None:
     items = _claim(
         "rephrase",
@@ -631,7 +641,7 @@ def _gaps(
     if not items:
         return
     try:
-        result = _decide(items, _config(settings), call)
+        result = _decide(items, config, call)
         rephrases = _unique(result.rephrases, lambda item: item.item_id)
         gaps = _unique(result.gaps, lambda item: item.item_id)
     except Exception:
@@ -648,7 +658,9 @@ def _gaps(
 _connect_lock = threading.Lock()
 
 
-def _connect(settings: product_settings.ConnectSettings) -> None:
+def _connect(
+    settings: product_settings.ConnectSettings, selected: model_settings.ModelSnapshot
+) -> None:
     if not _connect_lock.acquire(blocking=False):
         return
     try:
@@ -679,7 +691,7 @@ def _connect(settings: product_settings.ConnectSettings) -> None:
         targets = knowledge_health.targets(conn, [item.id for item in page.items])
         try:
             config = replace(
-                config_from_settings(),
+                config_from_settings(selected, settings),
                 trace_log_path=str(context().data_dir / "connect_trace.jsonl"),
             )
             with admission.model_loop_slot():
@@ -731,7 +743,7 @@ def curation_pass(_state: None = None, *, call: Call = _call) -> None:
         return
     if (
         selected.external_agent
-        or model_settings.credentials_error("connect") is not None
+        or model_settings.credentials_error("connect", selected) is not None
         or not any(
             (
                 settings.connect_automatically,
@@ -743,14 +755,15 @@ def curation_pass(_state: None = None, *, call: Call = _call) -> None:
     ):
         return
     claimant = f"model:{selected.model}"
+    config = _config(settings, selected)
     if settings.decide_duplicates:
-        _duplicates(settings, claimant, call)
+        _duplicates(settings, claimant, config, call)
     if settings.describe_concepts:
-        _descriptions(settings, claimant, call)
+        _descriptions(settings, claimant, config, call)
     if settings.act_on_gaps:
-        _gaps(settings, claimant, call)
+        _gaps(settings, claimant, config, call)
     if settings.connect_automatically:
-        _connect(settings)
+        _connect(settings, selected)
 
 
 POLL_INTERVAL_S = 60.0

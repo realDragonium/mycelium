@@ -95,7 +95,7 @@ def _connect() -> tuple[ConnectLimits | None, str | None]:
         selected = model_settings.get("connect")
     except model_settings.Unavailable as exc:
         return None, str(exc)
-    if reason := model_settings.credentials_error("connect"):
+    if reason := model_settings.credentials_error("connect", selected):
         return None, reason
     return (
         ConnectLimits(

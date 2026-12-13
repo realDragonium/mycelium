@@ -64,22 +64,6 @@ def build_name_index(
     )
 
 
-def _retain_legacy_approvals(
-    conn: sqlite3.Connection, statement_id: str, keep_name_ids: list[str]
-) -> None:
-    keep = set(keep_name_ids)
-    for row in conn.execute(
-        "SELECT name_id FROM pending_mentions WHERE statement_id = ? "
-        "AND approved_at IS NOT NULL",
-        (statement_id,),
-    ).fetchall():
-        if row["name_id"] not in keep:
-            conn.execute(
-                "DELETE FROM pending_mentions WHERE statement_id = ? AND name_id = ?",
-                (statement_id, row["name_id"]),
-            )
-
-
 def derive_mentions(
     conn: sqlite3.Connection,
     statement_id: str,
@@ -93,30 +77,23 @@ def derive_mentions(
     """
     result = mention_index.match_text(text, index)
     auto_ids = [m.name_id for m in result.mentions]
-    suspect_ids = [s.name_id for s in result.suspects]
     approved = {
-        r["name_id"]
-        for r in conn.execute(
-            "SELECT name_id FROM pending_mentions "
-            "WHERE statement_id = ? AND approved_at IS NOT NULL",
+        row["name_id"]: row["text"]
+        for row in conn.execute(
+            "SELECT p.name_id, n.text FROM pending_mentions p JOIN names n ON n.id = p.name_id "
+            "WHERE p.statement_id = ? AND p.approved_at IS NOT NULL",
             (statement_id,),
-        ).fetchall()
-    }
-    keep_approved = [nid for nid in suspect_ids if nid in approved]
-    replace_mentions(conn, statement_id, auto_ids + keep_approved)
-    # An approved name that now matches by itself keeps its approval while the
-    # text still holds it: it may be ambiguous again after a change of
-    # preferred name.
-    rest = sorted(approved - set(keep_approved))
-    still_named = [
-        r["id"]
-        for r in conn.execute(
-            f"SELECT id, text FROM names WHERE id IN ({','.join('?' * len(rest))})",
-            rest,
         )
-        if mention_index.text_contains_name(text, r["text"])
-    ]
-    _retain_legacy_approvals(conn, statement_id, keep_approved + still_named)
+    }
+    kept = [s.name_id for s in result.suspects if s.name_id in approved]
+    replace_mentions(conn, statement_id, auto_ids + kept)
+    # A distinctive name can become ambiguous again when the preferred name changes.
+    for name_id, name in approved.items():
+        if name_id not in kept and not mention_index.text_contains_name(text, name):
+            conn.execute(
+                "DELETE FROM pending_mentions WHERE statement_id = ? AND name_id = ?",
+                (statement_id, name_id),
+            )
     return result
 
 

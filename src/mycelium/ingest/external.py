@@ -16,7 +16,7 @@ from typing import Literal
 
 from pydantic import BaseModel, JsonValue, TypeAdapter
 
-from .. import agent_tasks, ai_prompts, model_settings
+from .. import agent_tasks, ai_prompts
 from ..agent_tasks import Finding, Kind, ReadResult, Submitted, Task
 from ..agentloop import RunTrace, read_tool_defs
 from ..ask.substrate import InProcessSubstrate
@@ -44,10 +44,6 @@ class LoopState(BaseModel):
     reads: list[str] = []
     floor_blocks: int = 0
     malformed: int = 0
-
-
-def external(action: Action) -> bool:
-    return model_settings.get(action).external_agent
 
 
 def queue(

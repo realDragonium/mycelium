@@ -47,14 +47,10 @@ def list_drafts(
             status_code=400,
             detail="status must be one of: all, open, submitted, approved, rejected, withdrawn",
         )
-    counts = drafts_store.count_ops_by_draft(conn)
     return {
-        "drafts": [
-            {**draft, "op_count": counts.get(str(draft["id"]), 0)}
-            for draft in drafts_store.list_draft_summaries(
-                conn, status=status, label=label, application=application
-            )
-        ]
+        "drafts": drafts_store.list_draft_summaries(
+            conn, status=status, label=label, application=application
+        )
     }
 
 

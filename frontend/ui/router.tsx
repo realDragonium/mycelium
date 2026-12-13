@@ -2,7 +2,7 @@
 // hashes from the former /ui and /cockpit apps still resolve (see the aliased
 // cases in parseHash) and are rewritten to the canonical one, so bookmarks
 // survive.
-import { createContext, useContext, useEffect, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
 import { isFindMode, isHealthList, isMediaFilter, type FindMode, type HealthList, type MediaFilter } from './api';
 
 export const SETTINGS_SECTIONS = [
@@ -146,13 +146,13 @@ export function useHashRouter(): Router {
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
-  const go = (next: Route, options?: { replace?: boolean }) => {
+  const go = useCallback((next: Route, options?: { replace?: boolean }) => {
     const hash = routeToHash(next);
     if (hash === window.location.hash) setRoute(next);
     else if (options?.replace) { window.history.replaceState(null, '', hash); setRoute(next); }
     else window.location.hash = hash;
     window.scrollTo({ top: 0, behavior: 'instant' });
-  };
+  }, []);
   return { route, go };
 }
 
