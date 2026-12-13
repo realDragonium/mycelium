@@ -23,7 +23,7 @@ import { SettingsScreen } from './settings';
 import { DataCtx, ErrorBoundary, GoIngestCtx, I, LoadError, Loading, MeCtx, type IconName } from './lib';
 import { Link, RouterCtx, routeToHash, useHashRouter, useRouter, type Route, type View } from './router';
 import { getJSON, getServerInfo, type KnowledgeGap, type Me } from './api';
-import { ensureSubstrate, loadSubstrate, substrate, substrateLoaded } from './data';
+import { ensureSubstrate, loadKindGlosses, refreshSubstrate, substrate, substrateLoaded } from './data';
 import { usePrefs } from './prefs';
 import { ProposalBanner, ProposeToggle, useProposeMode } from './propose';
 import { dataOf, useAsync, useRefreshWhileVisible } from './use-async';
@@ -186,20 +186,24 @@ function BlockedWorkBanner() {
 /* ---------------- Screen for a route ---------------- */
 type ScreenProps = { route: Route; ingestNonce: number; refresh: () => Promise<void> };
 
-// Home and a graph's picker or neighbourhood read only their own
-// endpoints; any other screen may read the dump.
+const FULL_DATA: View[] = ['ask', 'find', 'browse', 'statement', 'entity', 'documentation', 'draft', 'activity'];
+
 function Screen(props: ScreenProps) {
   const { route } = props;
   const screen = <RouteScreen {...props} />;
-  const ownData = route.view === 'home'
-    || (route.view === 'graph' && !route.all)
-    || (route.view === 'entities' && !route.all && !route.focus);
-  return ownData ? screen : <NeedsSubstrate>{screen}</NeedsSubstrate>;
+  const needsDump = FULL_DATA.includes(route.view)
+    || (route.view === 'graph' && route.all)
+    || (route.view === 'entities' && (route.all || route.focus));
+  if (needsDump) return <NeedsData load={ensureSubstrate}>{screen}</NeedsData>;
+  if (route.view === 'health' || (route.view === 'settings' && route.section === 'audiences')) {
+    return <NeedsData load={loadKindGlosses}>{screen}</NeedsData>;
+  }
+  return screen;
 }
 
-function NeedsSubstrate({ children }: { children: ReactNode }) {
-  const { state, reload } = useAsync(ensureSubstrate);
-  if (substrateLoaded()) return <>{children}</>;
+function NeedsData({ load, children }: { load: () => Promise<void>; children: ReactNode }) {
+  const { state, reload } = useAsync(load);
+  if (state.status === 'ready' || substrateLoaded()) return <>{children}</>;
   if (state.status === 'error') return <main className="page"><LoadError error={state.error} what="the knowledge base" onRetry={reload} /></main>;
   return <main className="page"><Loading what="the knowledge base" /></main>;
 }
@@ -242,7 +246,7 @@ export function App({ me }: { me: Me }) {
   const router = useHashRouter();
   const { route } = router;
   const [version, setVersion] = useState(0);
-  const refresh = useCallback(async () => { await loadSubstrate(); setVersion(v => v + 1); }, []);
+  const refresh = useCallback(async () => { await refreshSubstrate(); setVersion(v => v + 1); }, []);
   const dataCtx = useMemo(() => ({ version, refresh }), [version, refresh]);
   const [ingestNonce, setIngestNonce] = useState(0);
   const goIngest = useCallback(() => { setIngestNonce(n => n + 1); router.go({ view: 'ingest' }); }, [router]);

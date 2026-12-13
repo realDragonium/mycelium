@@ -225,10 +225,12 @@ def test_reference_numbers_never_collide_after_omissions():
             "small": [{"id": "stm_2", "text": "second"}],
         }
     )
-    previous = dict(evidence.by_ref)
-    evidence.supply([{"id": "stm_3", "text": "third"}])
-    assert all(evidence.by_ref[ref] == sid for ref, sid in previous.items())
-    assert evidence.ids == {"stm_2", "stm_3"}
+    assert evidence.by_ref == {"s2": "stm_2"}
+    second = {"id": "stm_2", "text": "second"}
+    third = {"id": "stm_3", "text": "third"}
+    sent = json.loads(evidence.supply([second, third, third]))
+    assert [row["ref"] for row in sent] == ["s2", "s3", "s3"]
+    assert evidence.expand(["s2", "stm_2", "s3"]) == ["stm_2", "stm_3"]
 
 
 def test_compact_output_reduces_payload_without_losing_uncertainty():

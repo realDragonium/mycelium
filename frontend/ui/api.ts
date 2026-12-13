@@ -197,43 +197,43 @@ export interface FindRow {
   // reports how it matched and how often instead. A query that is a statement
   // id matches it exactly in every mode: `via: 'id'`, no score.
   score: number | null;
-  via: string | null;
+  via: 'text' | 'mention' | 'both' | 'id' | null;
   occurrences: number;
 }
 export interface EntityHit { id: string; name: string; matched_name: string; description: string; score: number | null }
 
-interface RawScored { id?: string; kind: string; text: string; score?: number | null; matched_via?: string }
-interface RawGrep { statements?: { id: string; kind: string; text: string; matched_via?: string }[] }
+type StatementHit = Pick<FindRow, 'id' | 'kind' | 'text'>;
+type RawScored = StatementHit & ({ score: number } | { matched_via: 'id' });
+type RawGrep = StatementHit & { matched_via: NonNullable<FindRow['via']> };
 
 export async function findStatements(mode: FindMode, query: string, signal?: AbortSignal): Promise<FindRow[]> {
   const q = query.trim();
   if (!q) return [];
   if (mode === 'grep') {
-    const res = await postJSON<RawGrep>('/grep-statements', { query: q, limit: 80 }, signal);
+    const res = await postJSON<{ statements: RawGrep[] }>('/grep-statements', { query: q, limit: 80 }, signal);
     const needle = q.toLowerCase();
-    const rows = (res.statements || []).map((s): FindRow => {
+    const rows = res.statements.map((s): FindRow => {
       const hay = s.text.toLowerCase();
       let n = 0;
       for (let i = hay.indexOf(needle); i !== -1; i = hay.indexOf(needle, i + needle.length)) n++;
-      return { id: s.id, kind: s.kind, text: s.text, score: null, via: s.matched_via || null, occurrences: n };
+      return { id: s.id, kind: s.kind, text: s.text, score: null, via: s.matched_via, occurrences: n };
     });
     // The id match first, then text hits, then alias-only hits.
     return rows.sort((a, b) => Number(b.via === 'id') - Number(a.via === 'id') || b.occurrences - a.occurrences);
   }
   const body = mode === 'survey' ? { query: q, limit: 6, decompose: true } : { query: q, limit: 14 };
   const list = await postJSON<RawScored[]>('/search-statements', body, signal);
-  return (Array.isArray(list) ? list : [])
-    // Depth expansions come back unscored; Find shows direct hits only.
-    .filter((s): s is RawScored & { id: string } => !!s.id && (typeof s.score === 'number' || s.matched_via === 'id'))
-    .map((s): FindRow => s.matched_via === 'id'
-      ? { id: s.id, kind: s.kind, text: s.text, score: null, via: 'id', occurrences: 0 }
-      : { id: s.id, kind: s.kind, text: s.text, score: s.score ?? null, via: null, occurrences: 0 })
+  return list
+    .map((s): FindRow => ({
+      id: s.id, kind: s.kind, text: s.text, occurrences: 0,
+      ...('score' in s ? { score: s.score, via: null } : { score: null, via: s.matched_via }),
+    }))
     .sort((a, b) => (b.score ?? Infinity) - (a.score ?? Infinity));
 }
 
 export async function searchEntities(query: string, signal?: AbortSignal): Promise<EntityHit[]> {
-  const res = await postJSON<{ entities?: EntityHit[] }>('/search-entities', { query, k: 6 }, signal);
-  return res.entities || [];
+  const res = await postJSON<{ entities: EntityHit[] }>('/search-entities', { query, k: 6 }, signal);
+  return res.entities;
 }
 
 /* -------------------------- statement edits --------------------------- */

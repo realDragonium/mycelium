@@ -15,7 +15,7 @@ import json as _json
 import sqlite3
 from typing import Any, Literal
 
-from .. import documentation_plan_view, store
+from .. import documentation_plan_view, product_settings, store
 from ..documentation_plan_view import PlanSummary, PlanView
 from ..require import require
 from ..runtime import db, drafts_db, prompts_db
@@ -106,12 +106,11 @@ def request_documentation(
     error}."""
     from .. import auth as _auth
     from .. import doc_runs, docs_store
-    from ..docgen import DocgenConfig
 
     text = prompt.strip()
     if not text:
         raise ValueError("prompt is required")
-    max_chars = DocgenConfig.from_env().limits.max_prompt_chars
+    max_chars = product_settings.get(product_settings.DocgenSettings).max_prompt_chars
     if len(text) > max_chars:
         raise ValueError(
             f"prompt is {len(text)} characters; the limit is {max_chars} "
@@ -159,12 +158,14 @@ def revise_document(
     statements that changed, after any `prompt`, which may then be blank.
     Returns the serialized run row."""
     from .. import auth, doc_runs, docs_store, document_freshness
-    from ..docgen.config import DocgenConfig
 
     text = prompt.strip()
     if not text and not update_sources:
         raise ValueError("prompt is required")
-    if len(text) > DocgenConfig.from_env().limits.max_prompt_chars:
+    if (
+        len(text)
+        > product_settings.get(product_settings.DocgenSettings).max_prompt_chars
+    ):
         raise ValueError(
             "The revision instructions exceed the documentation prompt limit."
         )
@@ -303,12 +304,12 @@ def get_document_revision(document_id: str, revision: int) -> dict[str, object]:
 def list_documentation_models() -> dict[str, object]:
     """List configured documentation providers and safe availability reasons."""
     from .. import model_settings
-    from ..docgen.config import model_choices, resolve_provider
+    from ..docgen.config import model_choices
 
-    agent = model_settings.get("docgen").external_agent
+    selected = model_settings.get("docgen")
     return {
-        "default_provider": "agent" if agent else resolve_provider(),
-        "models": model_choices(),
+        "default_provider": "agent" if selected.external_agent else selected.provider,
+        "models": model_choices(selected),
     }
 
 

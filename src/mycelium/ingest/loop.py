@@ -29,13 +29,13 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 from pydantic import JsonValue
 
 from .. import ai, ai_prompts, link_rules, tracing
-from ..agent_tasks import ReadResult
+from ..agent_tasks import Finding, ReadResult
 from ..agentloop import RunTrace, check_budget, model_turn
 from ..agentloop import append_tool_error as _append_tool_error
 from ..agentloop import append_tool_result as _append_tool_result
@@ -97,35 +97,28 @@ def run_ingest(
     substrate, the in-process draft emitter, and effective saved configuration.
     """
     config = config or IngestConfig.from_env()
-    task, instructions = ingest_task(text, config, system)
     return run(
-        task,
-        instructions,
+        ingest_task(text, config, system),
         client=client,
         substrate=substrate,
         emitter=emitter,
         config=config,
-        label="ingest",
     )
 
 
-def ingest_task(
-    text: str, config: IngestConfig, system: str | None = None
-) -> tuple[Task, ai_prompts.Snapshot]:
-    """The loop's task for ingesting `text`, and the instructions it runs under."""
-    instructions = ai_prompts.resolve(DOCTRINE_NAME, default_path=config.doctrine_path)
+def ingest_task(text: str, config: IngestConfig, system: str | None = None) -> Task:
     guarded, input_note = _guard_input(text, config)
-    task = Task(
+    return Task(
+        action=DOCTRINE_NAME,
         text=guarded,
-        system_prompt=prompts.build_system_prompt(instructions.text),
+        build_system_prompt=prompts.build_system_prompt,
         first_message=lambda vocab, substrate: prompts.initial_user_message(
             guarded, vocab, system=_system_name(substrate, system)
         ),
         title=_draft_title(guarded),
-        notes=tuple(n for n in (instructions.note, input_note) if n),
+        notes=(input_note,) if input_note else (),
         system=system,
     )
-    return task, instructions
 
 
 def _system_name(substrate: SubstrateReader, system: str | None) -> str | None:
@@ -137,13 +130,11 @@ def _system_name(substrate: SubstrateReader, system: str | None) -> str | None:
 
 def run(
     task: Task,
-    instructions: ai_prompts.Snapshot,
     *,
     client: ai.ClaudeClient | httpx.Client | None,
     substrate: SubstrateReader | None,
     emitter: DraftEmitter | None,
     config: IngestConfig,
-    label: str,
     run_id: str | None = None,
 ) -> IngestResult:
     """Run the loop for `task`, recording which `instructions` it ran under."""
@@ -152,11 +143,12 @@ def run(
     if emitter is None:
         emitter = InProcessDraftEmitter()
 
+    instructions = ai_prompts.resolve(task.action, default_path=config.doctrine_path)
     with (
-        tracing.profile_to_html(label, f"{len(task.text)} chars"),
-        ai.usage.attributed(label, run_id=run_id),
+        tracing.profile_to_html(task.action, f"{len(task.text)} chars"),
+        ai.usage.attributed(task.action, run_id=run_id),
     ):
-        result = _execute(task, client, substrate, emitter, config)
+        result = _execute(task, client, substrate, emitter, config, instructions)
 
     if run_id is not None:
         result.trace["run_id"] = run_id
@@ -176,7 +168,8 @@ class Task:
 
     #: The text the run works from; alias evidence without a statement quotes it.
     text: str
-    system_prompt: str
+    action: Literal["ingest", "connect"]
+    build_system_prompt: Callable[[str], str]
     #: The opening message, given the live vocabulary and the substrate reader.
     first_message: Callable[[dict[str, Any], SubstrateReader], str]
     title: str
@@ -205,78 +198,33 @@ class Task:
 # --------------------------------------------------------------------------- #
 
 
-@dataclass
-class _RunContext:
-    """Per-run harness state, so the finalizers/handlers below don't each need
-    ten-plus positional parameters."""
-
+@dataclass(kw_only=True)
+class _DraftContext:
     task: Task
-    client: ai.ClaudeClient | httpx.Client | None
     substrate: SubstrateReader
-    config: IngestConfig
-    tools: list[dict[str, object]]
-    messages: list[dict[str, Any]]
     emitter: DraftEmitter
     trace: TraceBuilder
-    start: float
-    reads_after_vocab: list[str]
-    #: Monotonic times reading turns, and the whole run, must end by.
+    start: float = field(default_factory=time.monotonic)
+    reads_after_vocab: list[str] = field(default_factory=list)
+    floor_blocks: int = 0
+    malformed_retries: int = 0
+
+
+@dataclass(kw_only=True)
+class _RunContext(_DraftContext):
+    client: ai.ClaudeClient | httpx.Client | None
+    config: IngestConfig
+    system_prompt: str
+    tools: list[dict[str, object]]
+    messages: list[dict[str, Any]]
     reading_until: float
     deadline: float
     nudged: bool = False
-    floor_blocks: int = 0
-    malformed_retries: int = 0
     #: Held back from the token cap so the turns that end the run fit
     #: under it: see `_reserve`.
     largest_turn_tokens: int = 0
     largest_output_tokens: int = 0
     history_tokens: int = 0
-    #: An outside agent's emit_draft input, standing in for the model's turns
-    #: (see `external`): a forced finalize keeps it instead of forcing a turn.
-    submitted: dict[str, Any] | None = None
-
-
-def _open(
-    task: Task,
-    client: ai.ClaudeClient | httpx.Client | None,
-    substrate: SubstrateReader,
-    emitter: DraftEmitter,
-    config: IngestConfig,
-) -> _RunContext:
-    """Start a run: fetch the vocabulary and build the opening message."""
-    start = time.monotonic()
-
-    trace = TraceBuilder(run=RunTrace.for_config(config), input_chars=len(task.text))
-    trace.run.notes.extend(task.notes)
-
-    tools = build_tools(substrate.tool_specs())
-
-    # ---- Vocab fetch (deterministic; each counts toward the op cap) ----
-    vocab = _fetch_vocab(substrate, trace)
-
-    messages: list[dict[str, Any]] = [
-        {"role": "user", "content": task.first_message(vocab, substrate)}
-    ]
-
-    reads_after_vocab: list[str] = []  # successful read names, for the floor
-
-    return _RunContext(
-        task=task,
-        client=client,
-        substrate=substrate,
-        config=config,
-        tools=tools,
-        messages=messages,
-        emitter=emitter,
-        trace=trace,
-        start=start,
-        reads_after_vocab=reads_after_vocab,
-        reading_until=start + config.limits.wall_clock_s * (1 - _FINAL_TURN_SHARE),
-        deadline=start + config.limits.wall_clock_s,
-        nudged=False,
-        floor_blocks=0,
-        malformed_retries=0,
-    )
 
 
 def _execute(
@@ -285,10 +233,30 @@ def _execute(
     substrate: SubstrateReader,
     emitter: DraftEmitter,
     config: IngestConfig,
+    instructions: ai_prompts.Snapshot,
 ) -> IngestResult:
-    ctx = _open(task, client, substrate, emitter, config)
-    trace, messages, tools = ctx.trace, ctx.messages, ctx.tools
-    start, reads_after_vocab = ctx.start, ctx.reads_after_vocab
+    start = time.monotonic()
+    trace = TraceBuilder(run=RunTrace.for_config(config), input_chars=len(task.text))
+    trace.run.notes.extend(note for note in (instructions.note, *task.notes) if note)
+    tools = build_tools(substrate.tool_specs())
+    vocab = _fetch_vocab(substrate, trace)
+    messages: list[dict[str, Any]] = [
+        {"role": "user", "content": task.first_message(vocab, substrate)}
+    ]
+    ctx = _RunContext(
+        task=task,
+        client=client,
+        substrate=substrate,
+        config=config,
+        system_prompt=task.build_system_prompt(instructions.text),
+        tools=tools,
+        messages=messages,
+        emitter=emitter,
+        trace=trace,
+        start=start,
+        reading_until=start + config.limits.wall_clock_s * (1 - _FINAL_TURN_SHARE),
+        deadline=start + config.limits.wall_clock_s,
+    )
     max_turns = config.limits.op_cap + _TURN_HEADROOM
 
     while True:
@@ -307,7 +275,7 @@ def _execute(
                 resp = _model_turn(
                     client,
                     config,
-                    task.system_prompt,
+                    ctx.system_prompt,
                     messages,
                     tools,
                     force=False,
@@ -351,7 +319,7 @@ def _execute(
                 messages, tool_use.id, read["content"], is_error=read["error"]
             )
             if not read["error"]:
-                reads_after_vocab.append(tool_use.name)
+                ctx.reads_after_vocab.append(tool_use.name)
 
         # ---- Terminal: emit_draft (gated by the floor + ledger well-formedness) ----
         emits = [t for t in tool_uses if t.name == EMIT_TOOL]
@@ -367,9 +335,24 @@ def _execute(
                     "results of your reads.",
                 )
             continue
-        result = _handle_emit(emits[0], ctx)
+        result = _model_emit(emits[0], ctx)
         if result is not None:
             return result
+
+
+def _model_emit(emit: ai.ToolUse, ctx: _RunContext) -> IngestResult | None:
+    result = _handle_emit(emit.input, ctx)
+    if isinstance(result, Finding):
+        _append_tool_error(ctx.messages, emit.id, result.problem)
+        return None
+    if isinstance(result, _FloorStuck):
+        _append_tool_error(
+            ctx.messages,
+            emit.id,
+            "Floor still unmet after repeated attempts; finalizing with what has been reconciled.",
+        )
+        return _forced_finalize("floor_stuck", ctx)
+    return result
 
 
 def _used(trace: TraceBuilder) -> int:
@@ -399,52 +382,45 @@ def _tokens_reached(
     return "token_cap" if _used(trace) + reserve >= config.max_run_tokens else None
 
 
-def _handle_emit(tool_use: ai.ToolUse, ctx: _RunContext) -> IngestResult | None:
-    """Terminal: emit_draft (gated by the floor + ledger well-formedness).
-    Returns a result to finish, or None to keep looping after a re-prompt."""
-    trace: TraceBuilder = ctx.trace
-    messages: list[dict[str, Any]] = ctx.messages
-    tool_input = dict(tool_use.input or {})
+@dataclass(frozen=True)
+class _FloorStuck:
+    # The model gets a final turn. An outside agent has already sent its final draft.
+    emitted: Emitted
+
+
+def _handle_emit(
+    data: dict[str, JsonValue], ctx: _DraftContext
+) -> IngestResult | Finding | _FloorStuck:
     try:
-        ops, ledger, flagged, skipped = parse_emit_input(tool_input)
+        emitted = parse_emit_input(data)
     except ValueError as exc:
         if ctx.malformed_retries < _MAX_MALFORMED_RETRIES:
             ctx.malformed_retries += 1
-            _append_tool_error(
-                messages, tool_use.id, prompts.malformed_retry_message(str(exc))
+            return Finding(
+                check="shape", problem=prompts.malformed_retry_message(str(exc))
             )
-            return None
-        trace.run.notes.append(f"emit_draft malformed twice: {exc}")
+        ctx.trace.run.notes.append(f"emit_draft malformed twice: {exc}")
         return _degrade_no_draft("degraded: emit_draft malformed twice", ctx)
 
+    ops, ledger, _, _ = emitted
     floor = validation.floor_state(ctx.reads_after_vocab)
     unmet = validation.ledger_unmet(ledger)
     coverage = validation.coverage_unmet(ops, ledger)
     if coverage:
         unmet = [*unmet, coverage]
     if not floor["satisfied"] or unmet:
-        if ctx.floor_blocks < _MAX_FLOOR_BLOCKS:
-            ctx.floor_blocks += 1
-            _append_tool_error(
-                messages,
-                tool_use.id,
-                prompts.floor_block_message(validation.floor_detail(floor, unmet)),
-            )
-            return None
-        # Stuck below the floor: respond to the pending tool_use, then degrade
-        # via a forced finalize rather than accepting a floorless emit.
-        _append_tool_error(
-            messages,
-            tool_use.id,
-            "Floor still unmet after repeated attempts; finalizing with "
-            "what has been reconciled.",
+        if ctx.floor_blocks >= _MAX_FLOOR_BLOCKS:
+            return _FloorStuck(emitted)
+        ctx.floor_blocks += 1
+        return Finding(
+            check="floor",
+            problem=prompts.floor_block_message(validation.floor_detail(floor, unmet)),
         )
-        return _forced_finalize("floor_stuck", ctx)
-    return _assemble_draft(ops, ledger, flagged, skipped, ctx, degraded=False)
+    return _assemble_draft(*emitted, ctx, degraded=False)
 
 
 def _existing_statements(
-    ids: list[str], ctx: _RunContext
+    ids: list[str], ctx: _DraftContext
 ) -> dict[str, directions.Statement]:
     """Kind and text of the existing statements a draft links to; whatever
     cannot be read is left out, so fewer edges get checked."""
@@ -552,8 +528,6 @@ def _forced_finalize(reason: str, ctx: _RunContext) -> IngestResult:
     trace: TraceBuilder = ctx.trace
     trace.run.forced_finalize = reason
     trace.run.degraded = True
-    if ctx.submitted is not None:
-        return _assemble_degraded(parse_emit_input(ctx.submitted), ctx)
     ctx.messages.append(
         {"role": "user", "content": prompts.forced_finalize_message(reason)}
     )
@@ -562,7 +536,7 @@ def _forced_finalize(reason: str, ctx: _RunContext) -> IngestResult:
             resp = _model_turn(
                 ctx.client,
                 ctx.config,
-                ctx.task.system_prompt,
+                ctx.system_prompt,
                 ctx.messages,
                 ctx.tools,
                 force=True,
@@ -610,7 +584,7 @@ def _cut_emit(
     return _assemble_degraded(emitted, ctx)
 
 
-def _assemble_degraded(emitted: Emitted, ctx: _RunContext) -> IngestResult:
+def _assemble_degraded(emitted: Emitted, ctx: _DraftContext) -> IngestResult:
     """The draft of a run that is ending anyway. A registry the emitter cannot
     read closes the run without a draft: there is no later turn to hand it to."""
     try:
@@ -635,7 +609,7 @@ def _assemble_draft(
     ledger: list[LedgerRow],
     flagged: list[str],
     skipped: list[str],
-    ctx: _RunContext,
+    ctx: _DraftContext,
     *,
     degraded: bool,
 ) -> IngestResult:
@@ -648,18 +622,13 @@ def _assemble_draft(
     if degraded:
         trace.run.degraded = True
 
-    # The model's own flags (contradictions, scoped-out mechanisms) are a
-    # review-worthy signal on their own; validation may append more (rejected
-    # ops). Track the model's count so an all-ops-rejected run with no real
-    # contradiction degrades instead of emitting a contentless draft.
-    model_flags = list(flagged)
     flagged = list(flagged)
     ledger = _mark_unprocessed_gaps(ledger, trace)
     trace.candidate_ledger = [validation.normalize_ledger_row(r) for r in ledger]
     trace.skipped_duplicates = list(skipped)
 
     # Nothing to do: no ops, no model flags, and the ledger is empty/all-duplicate.
-    if not ops and not model_flags and validation.ledger_empty_or_all_duplicate(ledger):
+    if not ops and not flagged and validation.ledger_empty_or_all_duplicate(ledger):
         reason = (
             "all candidates were duplicates"
             if any(r.get("classification") == "duplicate" for r in ledger)
@@ -672,10 +641,9 @@ def _assemble_draft(
     ops, flipped = directions.without_flipped(ops, existing, ctx.task.edge_check)
     flagged.extend(f"edge dropped: {f}" for f in flipped)
 
-    valid_kinds = emitter.valid_kinds()
     indexed: list[tuple[int, ProposedOp]] = []
     for idx, op in enumerate(ops):
-        kept = _screen_and_validate(op, idx, valid_kinds, flagged, ctx, existing)
+        kept = _screen_and_validate(op, idx, flagged, ctx, existing)
         if kept is not None:
             indexed.append((idx, kept))
     validated = [p for _, p in indexed]
@@ -691,11 +659,6 @@ def _assemble_draft(
         return _nothing(reason, ctx)
 
     # ---- The ONLY write path: queue ops via the emitter ----
-    # LOW-8 (deferred): a classification<->op cross-check (e.g. detecting a NEW
-    # upsert that duplicates an existing statement the model already classified
-    # as a duplicate) is NOT implemented here — it needs fragile text heuristics
-    # and is a deliberate deferral.
-    #
     # The emitter opens a draft together with its first op, so a draft exists
     # only once something landed in it; flags alone travel in the trace. Once a
     # draft exists its id is never discarded: an op that fails to queue moves
@@ -766,9 +729,8 @@ def _mark_unprocessed_gaps(
 def _screen_and_validate(
     op: EmittedOp,
     idx: int,
-    valid_kinds: set[str],
     flagged: list[str],
-    ctx: _RunContext,
+    ctx: _DraftContext,
     existing: Mapping[str, directions.Statement],
 ) -> ProposedOp | None:
     if ctx.task.screen is not None:
@@ -799,7 +761,7 @@ def _screen_and_validate(
         except ValueError as exc:
             flagged.append(f"op[{idx}] alias suggestion dropped: {exc}")
             return None
-    return validation.validate_op(op, idx, valid_kinds, flagged, ctx.emitter)
+    return validation.validate_op(op, idx, flagged, ctx.emitter)
 
 
 _DRAFT_REFERENCE = re.compile(r"@(\d+):(\d+)")
@@ -809,7 +771,7 @@ def _queue_ops(
     title: str,
     ops: list[tuple[int, ProposedOp]],
     flagged: list[str],
-    ctx: _RunContext,
+    ctx: _DraftContext,
 ) -> tuple[str | None, list[ProposedOp]]:
     """Queue `ops` into a new draft, opened with the first op that lands.
     Returns the draft id (None when nothing landed) and the queued ops."""
@@ -900,21 +862,18 @@ def _renumber_references(
 # --------------------------------------------------------------------------- #
 
 
-def _nothing(reason: str, ctx: _RunContext) -> NothingToIngest:
+def _nothing(reason: str, ctx: _DraftContext) -> NothingToIngest:
     trace_dict = _build_trace(ctx.trace, "nothing_to_ingest", ctx)
     return NothingToIngest(reason=reason, trace=trace_dict)
 
 
-def _degrade_no_draft(reason: str, ctx: _RunContext) -> NothingToIngest:
-    trace: TraceBuilder = ctx.trace
-    trace.run.degraded = True
-    trace.candidate_ledger = trace.candidate_ledger or []
-    trace_dict = _build_trace(trace, "nothing_to_ingest", ctx)
-    return NothingToIngest(reason=reason, trace=trace_dict)
+def _degrade_no_draft(reason: str, ctx: _DraftContext) -> NothingToIngest:
+    ctx.trace.run.degraded = True
+    return _nothing(reason, ctx)
 
 
 def _build_trace(
-    trace: TraceBuilder, outcome: str, ctx: _RunContext
+    trace: TraceBuilder, outcome: str, ctx: _DraftContext
 ) -> dict[str, object]:
     latency_ms = (time.monotonic() - ctx.start) * 1000.0
     record = trace.build(

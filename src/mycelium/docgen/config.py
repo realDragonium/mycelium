@@ -35,15 +35,6 @@ _DEFAULT_DOCTRINE_PATH = str(Path(__file__).resolve().parent / "doctrine.md")
 DOCTRINE_NAME: Final = "docgen"
 
 
-def resolve_provider(value: str | None = None) -> Provider:
-    selected = value if value is not None else model_settings.get("docgen").provider
-    if selected == "claude":
-        return "claude"
-    if selected == "openai":
-        return "openai"
-    raise ValueError("documentation provider must be claude or openai")
-
-
 class ModelChoice(TypedDict):
     provider: Provider | Literal["agent"]
     label: str
@@ -53,26 +44,27 @@ class ModelChoice(TypedDict):
     reason: str | None
 
 
-def model_choices() -> list[ModelChoice]:
+def model_choices(selected: model_settings.Selection) -> list[ModelChoice]:
     choices: list[ModelChoice] = []
-    for provider in ("claude", "openai"):
-        config = DocgenConfig.from_env(provider=resolve_provider(provider))
-        reason = None
-        if not config.model:
-            reason = model_settings.missing_model("docgen", config.provider)
-        else:
-            reason = model_settings.provider_availability(config.provider).reason
+    providers: tuple[Provider, ...] = ("claude", "openai")
+    for provider in providers:
+        model = selected.model_for(provider)
+        reason = (
+            model_settings.provider_availability(provider).reason
+            if model
+            else model_settings.missing_model("docgen", provider)
+        )
         choices.append(
             {
-                "provider": config.provider,
+                "provider": provider,
                 "label": "Claude" if provider == "claude" else "GPT",
-                "model": config.model or None,
-                "reasoning_effort": config.reasoning_effort,
+                "model": model or None,
+                "reasoning_effort": selected.effort_for(provider),
                 "available": reason is None,
                 "reason": reason,
             }
         )
-    if model_settings.get("docgen").external_agent:
+    if selected.external_agent:
         choices.append(
             {
                 "provider": "agent",
@@ -107,26 +99,22 @@ class DocgenConfig:
     trace_log_path: str | None = None
 
     @classmethod
-    def from_env(cls, *, provider: Provider | None = None) -> DocgenConfig:
-        limits = product_settings.get(product_settings.DocgenSettings)
-        selected = model_settings.get("docgen")
-        selected_provider = (
-            selected.provider if provider is None else resolve_provider(provider)
-        )
-        selected_model = (
-            selected.claude_model
-            if selected_provider == "claude"
-            else selected.openai_model
-        )
-
+    def from_env(
+        cls,
+        *,
+        provider: Provider | None = None,
+        selection: model_settings.Selection | None = None,
+    ) -> DocgenConfig:
+        selected = selection or model_settings.get("docgen")
+        selected_provider = provider or selected.provider
         return cls(
             provider=selected_provider,
             reasoning_effort=selected.effort_for(selected_provider),
-            model=selected_model,
+            model=selected.model_for(selected_provider),
             guideline_set=product_settings.get(
                 product_settings.DocumentationSettings
             ).guideline_set,
-            limits=limits,
+            limits=product_settings.get(product_settings.DocgenSettings),
             doctrine_path=ai_prompts.doctrine_path(DOCTRINE_NAME),
             trace_log_path=os.environ.get("MYCELIUM_DOCGEN_TRACE_LOG"),
         )

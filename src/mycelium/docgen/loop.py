@@ -465,7 +465,7 @@ def _open(
         template=template,
         audience=ctx.audience,
     )
-    ctx.tools = build_tools(substrate.tool_specs())
+    ctx.tools = build_tools(ctx.substrate.tool_specs())
 
     anchor = _read_anchor(ctx, anchor_entity_id) if anchor_entity_id else None
     recon = _recon(ctx)

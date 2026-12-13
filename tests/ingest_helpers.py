@@ -26,22 +26,18 @@ class FakeEmitter:
     InProcessDraftEmitter's contract without a DB."""
 
     def __init__(self, valid_kinds: set[str] | None = None):
-        self._valid = valid_kinds if valid_kinds is not None else set(_DEFAULT_KINDS)
+        self._valid = valid_kinds
         self.created: list[str | None] = []
         self.queued: list[tuple[str, str, dict]] = []  # (draft_id, kind, payload)
         self.submitted: list[str] = []
         self._n = 0
 
-    def valid_kinds(self) -> set[str]:
-        return set(self._valid)
-
-    def allowed_keys(self, kind: str) -> set[str]:
-        # The real emitter's answer, so the unexpected-key filter is exercised
-        # against real signatures.
-        from mycelium import server
+    def allowed_keys(self, kind: str) -> set[str] | None:
         from mycelium.ingest.draft import InProcessDraftEmitter
 
-        return InProcessDraftEmitter(server).allowed_keys(kind)
+        if self._valid is not None and kind not in self._valid:
+            return None
+        return InProcessDraftEmitter().allowed_keys(kind)
 
     def create(
         self,
@@ -67,19 +63,6 @@ class FakeEmitter:
 
     def submit_aliases(self, draft_id: str) -> None:
         self.submitted.append(draft_id)
-
-
-_DEFAULT_KINDS = {
-    "upsert_statement",
-    "upsert_statements",
-    "upsert_entity",
-    "add_links",
-    "add_entity_links",
-    "patch_statement",
-    "replace_text",
-    "merge_statements",
-    "search_statements",  # also a registered tool name
-}
 
 
 def _op(op: str, payload: dict, rationale: str = "because", targets=None) -> dict:

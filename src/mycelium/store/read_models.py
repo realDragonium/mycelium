@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from typing import Any, TypedDict
 
@@ -23,79 +24,131 @@ def _like_escape(s: str) -> str:
     return s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def substrate_dump(conn: sqlite3.Connection) -> dict[str, Any]:
-    """Dump the entire substrate in the shape the UI expects.
+GraphData = dict[str, list[dict[str, object]]]
 
-    Returns:
-        - entities: [{id, name, description}] — `name` is one of the
-          entity's preferred name (alphabetical fallback); falls back to the id if
-          the entity has no names.
-        - names: [{id, text, entity}] — `entity` is the entity_id.
-        - statements: [{id, kind, text, system, mentions: [entity_id]}] —
-          `system` is the system's entity_id or null; mention entity_ids
-          are deduplicated from the underlying name_id mentions, since the UI
-          renders mentions as entity chips.
-        - links: [{from, to, link_type}] — with an optional `when` tree when
-          the link is conditional.
-        - entity_links: [{from, to, link_type}].
-    """
-    name_rows = conn.execute("SELECT id, text, entity_id FROM names").fetchall()
-    names = [
-        {"id": r["id"], "text": r["text"], "entity": r["entity_id"]} for r in name_rows
-    ]
 
-    primary_name: dict[str, str] = {}
-    for r in sorted(name_rows, key=lambda r: r["text"]):
-        primary_name.setdefault(r["entity_id"], r["text"])
+def substrate_dump(conn: sqlite3.Connection) -> GraphData:
+    """All records and links in the shape used by the bundled UI."""
+    return _graph_data(conn, None, None)
 
-    entity_rows = conn.execute(
-        "SELECT id, description, preferred_name_id FROM entities"
-    ).fetchall()
-    by_name_id = {r["id"]: r for r in name_rows}
-    for entity in entity_rows:
-        preferred = by_name_id.get(entity["preferred_name_id"])
-        if preferred is not None and preferred["entity_id"] == entity["id"]:
-            primary_name[entity["id"]] = preferred["text"]
-    entities = [
-        {
-            "id": r["id"],
-            "name": primary_name.get(r["id"], r["id"]),
-            "description": r["description"] or "",
-        }
-        for r in entity_rows
-    ]
 
-    statement_rows = conn.execute(
-        "SELECT id, kind, text, system_entity_id FROM statements"
-    ).fetchall()
-    mention_rows = conn.execute(
-        "SELECT bm.statement_id, n.entity_id "
-        "FROM statement_mentions bm "
-        "JOIN names n ON n.id = bm.name_id"
-    ).fetchall()
-    mentions_by_statement: dict[str, list[str]] = {}
-    for r in mention_rows:
-        bucket = mentions_by_statement.setdefault(r["statement_id"], [])
-        if r["entity_id"] not in bucket:
-            bucket.append(r["entity_id"])
-    statements = [
+def dump_neighbourhood(conn: sqlite3.Connection, focus: str) -> GraphData | None:
+    """One hop in either direction, plus every entity the selected statements mention."""
+    if conn.execute("SELECT 1 FROM entities WHERE id = ?", (focus,)).fetchone():
+        statement_ids = [
+            row[0]
+            for row in conn.execute(
+                "SELECT DISTINCT m.statement_id FROM names n "
+                "JOIN statement_mentions m ON m.name_id = n.id WHERE n.entity_id = ?",
+                (focus,),
+            )
+        ]
+        entity_ids = {focus}
+        for row in conn.execute(
+            "SELECT to_entity_id FROM entity_links WHERE from_entity_id = ? "
+            "UNION ALL SELECT from_entity_id FROM entity_links WHERE to_entity_id = ?",
+            (focus, focus),
+        ):
+            entity_ids.add(row[0])
+    else:
+        statement_ids = [
+            row[0]
+            for row in conn.execute(
+                "SELECT id FROM statements WHERE id = :focus "
+                "UNION SELECT to_statement_id FROM statement_links WHERE from_statement_id = :focus "
+                "UNION SELECT from_statement_id FROM statement_links WHERE to_statement_id = :focus",
+                {"focus": focus},
+            )
+        ]
+        if not statement_ids:
+            return None
+        entity_ids = set()
+    return _graph_data(conn, statement_ids, entity_ids)
+
+
+def _graph_data(
+    conn: sqlite3.Connection,
+    statement_ids: list[str] | None,
+    entity_ids: set[str] | None,
+) -> GraphData:
+    def rows(
+        query: str,
+        ids: str | None,
+        key: str,
+        *,
+        order: str = "rowid",
+        target: str | None = None,
+    ) -> sqlite3.Cursor:
+        if ids is None:
+            return conn.execute(query)
+        query += f" WHERE {key} IN (SELECT value FROM json_each(:ids))"
+        if target:
+            # Probe the index by source only. Probing both ends costs one lookup per pair.
+            query += f" AND +{target} IN (SELECT value FROM json_each(:ids))"
+        return conn.execute(f"{query} ORDER BY {order}", {"ids": ids})
+
+    statements_json = json.dumps(statement_ids) if statement_ids is not None else None
+    mentions: dict[str, list[str]] = {}
+    # Keep mention order independent of whether SQLite considers names cheaper to scan.
+    for r in rows(
+        "SELECT m.statement_id, n.entity_id FROM statement_mentions m "
+        "CROSS JOIN names n ON n.id = m.name_id",
+        statements_json,
+        "m.statement_id",
+        order="m.rowid",
+    ):
+        mentions.setdefault(r["statement_id"], []).append(r["entity_id"])
+        if entity_ids is not None:
+            entity_ids.add(r["entity_id"])
+
+    statements: list[dict[str, object]] = [
         {
             "id": r["id"],
             "kind": r["kind"],
             "text": r["text"],
             "system": r["system_entity_id"],
-            "mentions": mentions_by_statement.get(r["id"], []),
+            "mentions": list(dict.fromkeys(mentions.get(r["id"], []))),
         }
-        for r in statement_rows
+        for r in rows(
+            "SELECT id, kind, text, system_entity_id FROM statements",
+            statements_json,
+            "id",
+        )
     ]
+    entities_json = json.dumps(list(entity_ids)) if entity_ids is not None else None
+    names: list[dict[str, object]] = []
+    primary: dict[str, str] = {}
+    for r in rows("SELECT id, text, entity_id FROM names", entities_json, "entity_id"):
+        eid = r["entity_id"]
+        names.append({"id": r["id"], "text": r["text"], "entity": eid})
+        primary[eid] = min(primary.get(eid, r["text"]), r["text"])
 
-    link_rows = conn.execute(
+    entities: list[dict[str, object]] = [
+        {
+            "id": r["id"],
+            "name": r["preferred"]
+            if r["preferred"] is not None
+            else primary.get(r["id"], r["id"]),
+            "description": r["description"] or "",
+        }
+        for r in rows(
+            "SELECT e.id, e.description, n.text AS preferred FROM entities e "
+            "LEFT JOIN names n ON n.id = e.preferred_name_id AND n.entity_id = e.id",
+            entities_json,
+            "e.id",
+            order="e.rowid",
+        )
+    ]
+    links: list[dict[str, object]] = []
+    for r in rows(
         "SELECT link_id, from_statement_id, to_statement_id, link_type, when_hash "
-        "FROM statement_links"
-    ).fetchall()
-    links = []
-    for r in link_rows:
-        entry = {
+        "FROM statement_links",
+        statements_json,
+        "from_statement_id",
+        target="to_statement_id",
+        order="from_statement_id, to_statement_id, link_type, when_hash",
+    ):
+        entry: dict[str, object] = {
             "from": r["from_statement_id"],
             "to": r["to_statement_id"],
             "link_type": r["link_type"],
@@ -106,67 +159,26 @@ def substrate_dump(conn: sqlite3.Connection) -> dict[str, Any]:
                 entry["when"] = tree
         links.append(entry)
 
-    entity_link_rows = conn.execute(
-        "SELECT from_entity_id, to_entity_id, link_type FROM entity_links"
-    ).fetchall()
-    entity_links = [
+    entity_links: list[dict[str, object]] = [
         {
             "from": r["from_entity_id"],
             "to": r["to_entity_id"],
             "link_type": r["link_type"],
         }
-        for r in entity_link_rows
+        for r in rows(
+            "SELECT from_entity_id, to_entity_id, link_type FROM entity_links",
+            entities_json,
+            "from_entity_id",
+            target="to_entity_id",
+            order="from_entity_id, to_entity_id, link_type",
+        )
     ]
-
     return {
         "entities": entities,
         "names": names,
         "statements": statements,
         "links": links,
         "entity_links": entity_links,
-    }
-
-
-def dump_neighbourhood(dump: dict[str, Any], focus: str) -> dict[str, Any] | None:
-    """The part of a `substrate_dump` around one record, in the same shape,
-    or None when `focus` is in neither its entities nor its statements.
-
-    Around an entity: the statements that mention it, the entities linked to
-    it and the entities those statements mention. Around a statement: the
-    statements it links to or from and the entities they mention. Links are
-    kept when both their ends are.
-    """
-    statements = {s["id"]: s for s in dump["statements"]}
-    if any(e["id"] == focus for e in dump["entities"]):
-        kept = {s["id"] for s in dump["statements"] if focus in s["mentions"]}
-        entity_ids = {focus}
-        for link in dump["entity_links"]:
-            if focus in (link["from"], link["to"]):
-                entity_ids.update((link["from"], link["to"]))
-    elif focus in statements:
-        kept = {focus}
-        for link in dump["links"]:
-            if focus in (link["from"], link["to"]):
-                kept.update((link["from"], link["to"]))
-        entity_ids = set()
-    else:
-        return None
-    for statement_id in kept:
-        entity_ids.update(statements[statement_id]["mentions"])
-    return {
-        "entities": [e for e in dump["entities"] if e["id"] in entity_ids],
-        "names": [n for n in dump["names"] if n["entity"] in entity_ids],
-        "statements": [s for s in dump["statements"] if s["id"] in kept],
-        "links": [
-            link
-            for link in dump["links"]
-            if link["from"] in kept and link["to"] in kept
-        ],
-        "entity_links": [
-            link
-            for link in dump["entity_links"]
-            if link["from"] in entity_ids and link["to"] in entity_ids
-        ],
     }
 
 
@@ -177,25 +189,30 @@ class ConceptDegree(TypedDict):
     links: int
 
 
-def concept_degrees(dump: dict[str, Any]) -> list[ConceptDegree]:
-    """Each entity of a `substrate_dump` with how many statements mention it
-    and how many entity links it has, most mentioned first."""
-    statements: dict[str, int] = {}
-    for statement in dump["statements"]:
-        for entity_id in statement["mentions"]:
-            statements[entity_id] = statements.get(entity_id, 0) + 1
-    links: dict[str, int] = {}
-    for link in dump["entity_links"]:
-        for entity_id in (link["from"], link["to"]):
-            links[entity_id] = links.get(entity_id, 0) + 1
+def concept_degrees(conn: sqlite3.Connection) -> list[ConceptDegree]:
+    """Count each mentioning statement once, even when it uses several aliases."""
+    rows = conn.execute("""
+        WITH endpoints AS (
+            SELECT from_entity_id AS entity_id FROM entity_links
+            UNION ALL
+            SELECT to_entity_id FROM entity_links
+        ), links AS (
+            SELECT entity_id, COUNT(*) AS degree FROM endpoints GROUP BY entity_id
+        )
+        SELECT e.id, COALESCE(MAX(CASE WHEN n.id = e.preferred_name_id THEN n.text END),
+                               MIN(n.text), e.id) AS name,
+               COUNT(DISTINCT m.statement_id) AS statements, COALESCE(links.degree, 0) AS links
+        FROM entities e
+        LEFT JOIN names n ON n.entity_id = e.id
+        LEFT JOIN statement_mentions m ON m.name_id = n.id
+        LEFT JOIN links ON links.entity_id = e.id
+        GROUP BY e.id
+    """)
     degrees = [
         ConceptDegree(
-            id=e["id"],
-            name=e["name"],
-            statements=statements.get(e["id"], 0),
-            links=links.get(e["id"], 0),
+            id=r["id"], name=r["name"], statements=r["statements"], links=r["links"]
         )
-        for e in dump["entities"]
+        for r in rows
     ]
     degrees.sort(key=lambda d: (-d["statements"], -d["links"], d["name"].lower()))
     return degrees

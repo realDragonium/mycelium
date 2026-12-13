@@ -1,11 +1,6 @@
 // The substrate as the app holds it: the /api/data dump in its wire shape,
 // the adjacency index built from it, and the vocabularies.
 //
-// Every screen that still reads the whole dump goes through here, and loads
-// it on first use with `ensureSubstrate`; screens that have their own
-// endpoint (Home, Find, drafts, gaps, settings, activity) fetch through
-// api.ts instead.
-
 import { getJSON, postJSON } from './api';
 
 export interface Entity { id: string; name: string; description: string }
@@ -31,9 +26,6 @@ export interface SubstrateData {
 export type KindLayer = 'descriptive' | 'prescriptive';
 const PRESCRIPTIVE_KINDS = new Set(['procedure', 'action', 'check', 'cause']);
 export const layerOf = (kind: string): KindLayer => PRESCRIPTIVE_KINDS.has(kind) ? 'prescriptive' : 'descriptive';
-
-export interface StatementKind { name: string; layer: KindLayer; gloss: string }
-export interface Vocabulary { statementKinds: StatementKind[] }
 
 // Graph nodes are entities or statements. A statement's own kind becomes claimKind.
 export type IndexedRecord =
@@ -109,12 +101,12 @@ export function buildIndex(data: SubstrateData): SubstrateIndex {
 const EMPTY: SubstrateData = { entities: [], names: [], statements: [], links: [], entity_links: [] };
 
 // The loaded dump, its adjacency index and the vocabularies. Screens read
-// these directly; the shell bumps a version after `loadSubstrate` replaces
+// these directly; the shell bumps a version after `refreshSubstrate` replaces
 // them so memos notice the swap.
-export const substrate: { data: SubstrateData; index: SubstrateIndex; vocab: Vocabulary } = {
+export const substrate: { data: SubstrateData; index: SubstrateIndex; glosses: Map<string, string> } = {
   data: EMPTY,
   index: buildIndex(EMPTY),
-  vocab: { statementKinds: [] },
+  glosses: new Map(),
 };
 
 // Backend records have no title; the first sentence is the human handle.
@@ -141,33 +133,16 @@ export async function loadNeighbourhood(focus: string): Promise<{ data: Substrat
 export interface ConceptDegree { id: string; name: string; statements: number; links: number }
 export const loadGraphConcepts = () => getJSON<{ concepts: ConceptDegree[]; statements: number }>('/api/graph/concepts');
 
-export async function loadSubstrate(): Promise<SubstrateData> {
-  const [raw, kinds] = await Promise.all([
-    getJSON<RawDump>('/api/data'),
-    postJSON<RawStatementKind[]>('/list-statement-kinds', {}).catch((): RawStatementKind[] => []),
-  ]);
-  const data = fromWire(raw);
-  const { statements } = data;
-
-  // Every kind a statement uses gets a vocabulary entry, so tag and layer
-  // lookups never fall through.
-  const statementKinds: StatementKind[] = kinds.map(k => ({ name: k.kind, layer: layerOf(k.kind), gloss: k.description || k.when_to_use || '' }));
-  const known = new Set(statementKinds.map(k => k.name));
-  for (const s of statements) {
-    if (s.kind && !known.has(s.kind)) { known.add(s.kind); statementKinds.push({ name: s.kind, layer: layerOf(s.kind), gloss: '' }); }
-  }
-
-  substrate.data = data;
-  substrate.index = buildIndex(data);
-  substrate.vocab = { statementKinds };
-  loaded = true;
-  return data;
+export async function loadKindGlosses(): Promise<void> {
+  const kinds = await postJSON<RawStatementKind[]>('/list-statement-kinds', {}).catch((): RawStatementKind[] => []);
+  substrate.glosses = new Map(kinds.map(k => [k.kind, k.description || k.when_to_use || '']));
 }
 
-let loaded = false;
-let first: Promise<SubstrateData> | null = null;
-
-export const substrateLoaded = () => loaded;
+async function loadSubstrate(): Promise<void> {
+  const [raw] = await Promise.all([getJSON<RawDump>('/api/data'), loadKindGlosses()]);
+  substrate.data = fromWire(raw);
+  substrate.index = buildIndex(substrate.data);
+}
 
 // Entities any of whose names contains the query, case-insensitively.
 export function matchEntities(query: string, limit = 8): Entity[] {
@@ -177,9 +152,18 @@ export function matchEntities(query: string, limit = 8): Entity[] {
     e.name.toLowerCase().includes(q) || (idx.namesByEntity[e.id] || []).some(n => n.text.toLowerCase().includes(q))).slice(0, limit);
 }
 
+let first: Promise<void> | null = null;
+export const substrateLoaded = () => substrate.data !== EMPTY;
+
+export async function refreshSubstrate(): Promise<void> {
+  if (!first) return;
+  await first;
+  await loadSubstrate();
+}
+
 // The first load, shared by every screen that needs the dump. A failed load
 // is forgotten so the next caller retries it.
-export function ensureSubstrate(): Promise<SubstrateData> {
+export function ensureSubstrate(): Promise<void> {
   first ??= loadSubstrate().catch((error: unknown) => { first = null; throw error; });
   return first;
 }

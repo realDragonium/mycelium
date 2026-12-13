@@ -55,7 +55,6 @@ _CLASSIFICATIONS = frozenset(
 def validate_op(
     op: EmittedOp,
     idx: int,
-    valid_kinds: set[str],
     flagged: list[str],
     emitter: DraftEmitter,
 ) -> ProposedOp | None:
@@ -68,7 +67,8 @@ def validate_op(
     if kind not in _OP_KINDS:
         flagged.append(f"op[{idx}] dropped: '{kind}' is not a known draft op kind")
         return None
-    if kind not in valid_kinds:
+    allowed = emitter.allowed_keys(kind)
+    if allowed is None:
         flagged.append(
             f"op[{idx}] dropped: '{kind}' is not a registered substrate tool "
             "(curator replay could never run it)"
@@ -85,28 +85,18 @@ def validate_op(
         flagged.append(f"op[{idx}] ({kind}) dropped: missing required key(s) {missing}")
         return None
 
-    # Inner-shape validation + replay-safe normalization. The real tools do NO
-    # validation at curator replay (the curator's all-or-nothing replay calls
-    # wrapper(**payload) directly), so this is the only guard against a payload
-    # that explodes at replay.
     payload, rationale, dropped = _normalize_and_check(
         kind, payload, rationale, flagged, idx
     )
     if dropped:
         return None
 
-    # Unexpected top-level keys the real tool does not accept. The curator
-    # replays as wrapper(**payload) with ZERO key filtering, so a plausible-but-
-    # wrong key (e.g. patch_statement with 'links', merge_statements with
-    # 'reason') would raise "unexpected keyword argument" and abort the whole
-    # all-or-nothing draft. allowed_keys() comes through the emitter seam (the
-    # real tool's PRE-draft-splice signature, draft_id already excluded). Flag-
-    # and-skip the WHOLE op rather than silently strip a half-understood payload.
-    extra = set(payload) - emitter.allowed_keys(kind)
+    # Flag unknown keys now. Replay drops obsolete keys on old drafts.
+    extra = set(payload) - allowed
     if extra:
         flagged.append(
             f"op[{idx}] ({kind}) dropped: unexpected key(s) {sorted(extra)} "
-            "the tool does not accept (would TypeError at replay)"
+            "the tool does not accept"
         )
         return None
 

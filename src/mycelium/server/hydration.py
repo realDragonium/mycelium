@@ -8,6 +8,7 @@ edges per hit; a targeted `get_statements` does not.
 
 from __future__ import annotations
 
+import sqlite3
 from typing import Any
 
 from .. import store
@@ -39,8 +40,25 @@ def _link_dict(
     return out
 
 
-def _hydrate_statement(statement_id: str, score: float | None) -> dict[str, Any]:
+#: Per-hit cap on reverse-graph edges (incoming_links + when_references) when a
+#: statement is hydrated by a wide surface such as search. Bounds the
+#: convergence-hub blowup `search_statements` warns about: a hub with hundreds
+#: of incoming `configures` / `governed-by` edges would otherwise dominate the
+#: result. When capped, a `*_truncated` count tells the caller to
+#: `get_statements([id])` for the complete set. `get_statements` is uncapped —
+#: it is an explicit, targeted fetch.
+_REVERSE_EDGE_CAP = 25
+
+
+def _hydrate_hit(statement_id: str, score: float | None) -> dict[str, Any]:
     row = require(store.get_statement(db(), statement_id), "statement to hydrate")
+    return _hydrate_statement_full(row, score, reverse_cap=_REVERSE_EDGE_CAP)
+
+
+def _hydrate_statement_full(
+    row: sqlite3.Row, score: float | None = None, *, reverse_cap: int | None = None
+) -> dict[str, Any]:
+    statement_id = row["id"]
     mentions = [
         {"name_id": m["name_id"], "name": m["name"], "entity_id": m["entity_id"]}
         for m in store.get_mentions(db(), statement_id)
@@ -66,31 +84,6 @@ def _hydrate_statement(statement_id: str, score: float | None) -> dict[str, Any]
     }
     if score is not None:
         out["score"] = score
-    return out
-
-
-#: Per-hit cap on reverse-graph edges (incoming_links + when_references) when a
-#: statement is hydrated by a wide surface such as search. Bounds the
-#: convergence-hub blowup `search_statements` warns about: a hub with hundreds
-#: of incoming `configures` / `governed-by` edges would otherwise dominate the
-#: result. When capped, a `*_truncated` count tells the caller to
-#: `get_statements([id])` for the complete set. `get_statements` is uncapped —
-#: it is an explicit, targeted fetch.
-_REVERSE_EDGE_CAP = 25
-
-
-def _hydrate_statement_full(
-    statement_id: str, score: float | None, *, reverse_cap: int | None = None
-) -> dict[str, Any]:
-    """`_hydrate_statement` plus the reverse-graph edges (`incoming_links` and
-    `when_references`) — the full shape `get_statements` returns.
-
-    The single hydration path shared by `get_statements` and
-    `search_statements`, so a search hit arrives fully hydrated and needs no
-    follow-up `get_statements` on the same id just to learn what points at it.
-    `reverse_cap` bounds each reverse-edge list (search passes it;
-    `get_statements` passes None)."""
-    out = _hydrate_statement(statement_id, score=score)
 
     incoming = [
         _link_dict(from_id=from_id, link_type=lt, when=when)
@@ -136,9 +129,7 @@ def _expand_graph(seen: set[str], depth: int, direction: str) -> list[dict[str, 
                         seen.add(from_id)
                         next_frontier.add(from_id)
         for bid in next_frontier:
-            expanded.append(
-                _hydrate_statement_full(bid, score=None, reverse_cap=_REVERSE_EDGE_CAP)
-            )
+            expanded.append(_hydrate_hit(bid, score=None))
         if not next_frontier:
             break
         frontier = next_frontier

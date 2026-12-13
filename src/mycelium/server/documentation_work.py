@@ -17,6 +17,7 @@ from .. import (
     auth,
     document_maintenance,
     documentation_planning,
+    documentation_profiles,
     product_settings,
 )
 from ..docgen import site
@@ -33,11 +34,10 @@ from .documentation import (
 from .registry import tool
 
 
-def _profile_audiences() -> dict[str, dict[str, str] | None]:
+def _profile_audiences(
+    snapshot: documentation_profiles.CatalogueSnapshot,
+) -> dict[str, dict[str, str] | None]:
     """Which audience each profile writes for, so the generate form can say."""
-    from .. import documentation_profiles
-
-    snapshot = documentation_profiles.capture()
     return {
         profile.name: (
             {"id": audience.id, "name": audience.name, "scope": audience.scope}
@@ -49,15 +49,16 @@ def _profile_audiences() -> dict[str, dict[str, str] | None]:
 
 
 def documentation_options(principal: auth.Principal) -> dict[str, object]:
-    from .. import guidelines, prompt_store
-    from ..docgen.config import DocgenConfig
+    snapshot = documentation_profiles.capture()
 
     return {
         **list_documentation_models(),
         "can_generate": auth.principal_has_real_role(principal, "writer"),
-        "guideline_sets": guidelines.catalogue(prompt_store.connection()),
-        "profile_audiences": _profile_audiences(),
-        "max_prompt_chars": DocgenConfig.from_env().limits.max_prompt_chars,
+        "guideline_sets": snapshot.catalogue(),
+        "profile_audiences": _profile_audiences(snapshot),
+        "max_prompt_chars": product_settings.get(
+            product_settings.DocgenSettings
+        ).max_prompt_chars,
     }
 
 

@@ -5,23 +5,20 @@ With External agent selected for ingest or connect, the call queues an
 `agent_tasks` task rather than running the loop. The agent gets what the
 loop's model would: its system prompt, the opening message with the live
 vocabulary, the read tools and the `emit_draft` schema, all from the loop's
-own `_open`. Reads go through `read` and count toward the reading floor as
-the model's do. A submission is the `emit_draft` input and goes through the
-loop's `_handle_emit`: the floor, ledger and coverage checks, then the same
-draft assembly, screening and validation. A refusal is the re-prompt the
-model would get, returned as findings, as often as the loop allows.
+own task definition. Submissions share the model's validation and draft
+assembly. Only the initial brief needs prompts, tool schemas and vocabulary.
 """
 
 from __future__ import annotations
 
-import dataclasses
 import sqlite3
 from typing import Literal
 
 from pydantic import BaseModel, JsonValue, TypeAdapter
 
-from .. import agent_tasks, ai, model_settings
+from .. import agent_tasks, ai_prompts, model_settings
 from ..agent_tasks import Finding, Kind, ReadResult, Submitted, Task
+from ..agentloop import RunTrace, read_tool_defs
 from ..ask.substrate import InProcessSubstrate
 from ..runtime import db
 from . import loop
@@ -30,6 +27,7 @@ from .connect import Target, config_from_settings, connect_task
 from .draft import InProcessDraftEmitter
 from .schema import DraftCreated, IngestResult, NothingToIngest
 from .tools import _EMIT_SCHEMA, EMIT_TOOL, emit_tool_def
+from .trace import TraceBuilder
 
 _json = TypeAdapter(dict[str, JsonValue])
 Action = Literal["ingest", "connect"]
@@ -88,18 +86,27 @@ def _targets(state: LoopState) -> list[Target]:
     return knowledge_health.targets(db(), state.statement_ids)
 
 
-def _open(kind: Kind, state: LoopState, claimant: str) -> loop._RunContext:
+def _context(kind: Kind, state: LoopState, claimant: str) -> loop._DraftContext:
     from ..server.model_loops import _known_name
 
     if kind == "connect":
         config = config_from_settings()
-        task, _ = connect_task(_targets(state), _known_name)
+        task = connect_task(_targets(state), _known_name)
     else:
         config = IngestConfig.from_env()
-        task, _ = loop.ingest_task(state.text or "", config, state.system)
-    # No model runs, so the run has no token cap.
-    config = dataclasses.replace(config, model=f"agent:{claimant}", max_run_tokens=None)
-    return loop._open(task, None, InProcessSubstrate(), InProcessDraftEmitter(), config)
+        task = loop.ingest_task(state.text or "", config, state.system)
+    trace = RunTrace.for_config(config)
+    trace.model = f"agent:{claimant}"
+    trace.notes.extend(task.notes)
+    return loop._DraftContext(
+        task=task,
+        substrate=InProcessSubstrate(),
+        emitter=InProcessDraftEmitter(),
+        trace=TraceBuilder(run=trace, input_chars=len(task.text)),
+        reads_after_vocab=state.reads,
+        floor_blocks=state.floor_blocks,
+        malformed_retries=state.malformed,
+    )
 
 
 def prepare(task: Task, claimant: str) -> Task | None:
@@ -112,18 +119,19 @@ def prepare(task: Task, claimant: str) -> Task | None:
     brief = task.brief
     if brief is None:
         try:
-            ctx = _open(task.kind, state, claimant)
+            ctx = _context(task.kind, state, claimant)
+            instructions = ai_prompts.resolve(ctx.task.action)
+            vocab = loop._fetch_vocab(ctx.substrate, ctx.trace)
+            opening = ctx.task.first_message(vocab, ctx.substrate)
         except ValueError as exc:
             agent_tasks.closed(conn, task, str(exc), failed=True)
             return None
-        opening = ctx.messages[0]["content"]
-        assert isinstance(opening, str)
         brief = _json.validate_python(
             {
                 "protocol": agent_tasks.PROTOCOL,
-                "instructions": ctx.task.system_prompt,
+                "instructions": ctx.task.build_system_prompt(instructions.text),
                 "input": opening,
-                "read_tools": [t for t in ctx.tools if t["name"] != EMIT_TOOL],
+                "read_tools": read_tool_defs(ctx.substrate.tool_specs()),
                 "result": emit_tool_def()["description"],
                 "result_schema": _EMIT_SCHEMA,
             }
@@ -160,42 +168,28 @@ def submit(task: Task, claimant: str, result: dict[str, JsonValue]) -> Submitted
     conn = drafts_store.connection()
     state = LoopState.model_validate(task.state)
     try:
-        ctx = _open(task.kind, state, claimant)
+        ctx = _context(task.kind, state, claimant)
     except ValueError as exc:
         return agent_tasks.closed(conn, task, str(exc), failed=True)
-    ctx.reads_after_vocab.extend(state.reads)
-    ctx.floor_blocks, ctx.malformed_retries = state.floor_blocks, state.malformed
-    ctx.submitted = dict(result)
-    outcome = loop._handle_emit(
-        ai.ToolUse(id="submit", name=EMIT_TOOL, input=result), ctx
-    )
-    if outcome is None:
-        return _refused(task, state, ctx)
+    outcome = loop._handle_emit(result, ctx)
+    if isinstance(outcome, Finding):
+        state.floor_blocks, state.malformed = ctx.floor_blocks, ctx.malformed_retries
+        left = (
+            loop._MAX_MALFORMED_RETRIES - state.malformed
+            if outcome.check == "shape"
+            else loop._MAX_FLOOR_BLOCKS - state.floor_blocks
+        )
+        return agent_tasks.refused(
+            conn,
+            task,
+            [outcome],
+            left + 1,
+            state=_json.validate_python(state.model_dump()),
+        )
+    if isinstance(outcome, loop._FloorStuck):
+        ctx.trace.run.forced_finalize = "floor_stuck"
+        outcome = loop._assemble_degraded(outcome.emitted, ctx)
     return _close(task, state, outcome)
-
-
-def _refused(task: Task, state: LoopState, ctx: loop._RunContext) -> Submitted:
-    from .. import drafts_store
-
-    malformed = ctx.malformed_retries > state.malformed
-    state.floor_blocks, state.malformed = ctx.floor_blocks, ctx.malformed_retries
-    reply = ctx.messages[-1]["content"]
-    assert isinstance(reply, list)
-    finding = Finding(
-        check="shape" if malformed else "floor", problem=str(reply[-1]["content"])
-    )
-    left = (
-        loop._MAX_MALFORMED_RETRIES - state.malformed
-        if malformed
-        else loop._MAX_FLOOR_BLOCKS - state.floor_blocks
-    )
-    return agent_tasks.refused(
-        drafts_store.connection(),
-        task,
-        [finding],
-        left + 1,
-        state=_json.validate_python(state.model_dump()),
-    )
 
 
 def _close(task: Task, state: LoopState, outcome: IngestResult) -> Submitted:

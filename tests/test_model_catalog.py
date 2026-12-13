@@ -42,7 +42,7 @@ def test_a_fresh_instance_has_no_models_and_says_what_to_choose(settings_db):
     )
     with pytest.raises(ValueError, match="Choose a Claude model for Ask"):
         model_settings.require("ask")
-    claude, openai = model_choices()
+    claude, openai = model_choices(model_settings.get("docgen"))
     assert (claude["available"], claude["reason"]) == (
         False,
         "Choose a Claude model for document generation in AI settings.",
