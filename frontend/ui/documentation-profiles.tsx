@@ -2,7 +2,8 @@
 // documentation writing profiles (guidance, disclosure rules, templates).
 import { useCallback, useState, type FormEvent } from 'react';
 import { Card, LoadError, Loading, Notice, formatDate } from './lib';
-import { HttpError, deleteJSON, enc, errorMessage, getJSON, postJSON, putJSON } from './api';
+import { useUnsavedChanges } from './router';
+import { HttpError, sessionFetch, deleteJSON, enc, errorMessage, getJSON, postJSON, putJSON } from './api';
 import { useAsync } from './use-async';
 import { AudienceIdentity, type AudiencesResponse, type AudienceView } from './audiences';
 
@@ -115,6 +116,7 @@ function PromptForm({ editor, name, title, canWrite, onDirty, onSaved, onReload 
   const [history, setHistory] = useState(false);
   const [compare, setCompare] = useState(false);
   const dirty = text !== head.text;
+  useUnsavedChanges(dirty);
   const edit = (value: string) => { setText(value); setPreview(null); setMessage(null); onDirty(value !== head.text); };
 
   const save = async (e: FormEvent) => {
@@ -229,6 +231,7 @@ export function DocumentationProfiles() {
   const [history, setHistory] = useState<string | null>(null);
   const [showRetired, setShowRetired] = useState(false);
   const dirty = !!form && JSON.stringify(form) !== JSON.stringify(original);
+  useUnsavedChanges(dirty);
   const data = state.status === 'ready' ? state.data : null;
   const defaultAudience = data?.audiences.find(audience => audience.default);
   const effectiveAudienceId = form && data
@@ -383,7 +386,7 @@ function SiteDownload({ profile, unsaved }: { profile: string; unsaved: boolean 
       const query = new URLSearchParams();
       if (title.trim()) query.set('title', title.trim());
       if (feedback.trim()) query.set('feedback_url', feedback.trim());
-      const response = await fetch(`/api/documentation/sites/${encodeURIComponent(profile)}?${query}`);
+      const response = await sessionFetch(`/api/documentation/sites/${encodeURIComponent(profile)}?${query}`);
       if (!response.ok) {
         const body: unknown = await response.json().catch(() => null);
         const detail = body && typeof body === 'object' && 'detail' in body ? body.detail : null;

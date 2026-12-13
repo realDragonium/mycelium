@@ -22,7 +22,7 @@ import { NamesWorkspace } from './names-workspace';
 import { SettingsScreen } from './settings';
 import { AskExternalProvider, DataCtx, ErrorBoundary, I, LoadError, Loading, MeCtx, type IconName } from './lib';
 import { Link, RouterCtx, routeToHash, useHashRouter, useRouter, type Route, type View } from './router';
-import { getJSON, getServerInfo, type Me, type QueueSummary } from './api';
+import { getJSON, getServerInfo, SESSION_EXPIRED, resumeSession, errorMessage, type Me, type QueueSummary } from './api';
 import { ensureSubstrate, loadKindGlosses, refreshSubstrate, substrate, substrateLoaded } from './data';
 import { usePrefs } from './prefs';
 import { ProposalBanner, ProposeToggle, useProposeMode } from './propose';
@@ -226,6 +226,30 @@ const FULL_BLEED: View[] = ['graph', 'entities'];
 const fullBleed = (route: Route) => FULL_BLEED.includes(route.view)
   && !((route.view === 'graph' || route.view === 'entities') && !route.all && !route.focus);
 
+function SessionRecovery({ me }: { me: Me }) {
+  const [expired, setExpired] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const show = () => setExpired(true);
+    window.addEventListener(SESSION_EXPIRED, show);
+    return () => window.removeEventListener(SESSION_EXPIRED, show);
+  }, []);
+  const resume = async () => {
+    try {
+      await resumeSession(me);
+      setError('');
+      setExpired(false);
+    } catch (e) { setError(errorMessage(e)); }
+  };
+  if (!expired) return null;
+  return <div className="restore-banner session-recovery notice warn" role="alert">
+    <strong>Session expired.</strong> Sign in as {me.name} in a new tab, then return here. Your edits are still open.
+    <a className="btn sm" href="/auth/login?next=%2Fui%2F" target="_blank" rel="noopener noreferrer">Sign in</a>
+    <button className="btn sm" onClick={resume}>Resume session</button>
+    {error && <span>{error}</span>}
+  </div>;
+}
+
 export function App({ me }: { me: Me }) {
   const router = useHashRouter();
   const { route } = router;
@@ -260,6 +284,7 @@ export function App({ me }: { me: Me }) {
                   <ProposeToggle me={me} on={proposing} onChange={setProposing} />
                   {me.role !== 'reader' && <button className="ingest-btn" onClick={() => router.go({ view: 'ingest' })}><I.ingest width="15" height="15" />{ingestion.busy ? 'Starting…' : ingestion.submitted ? 'View ingest' : 'Ingest'}</button>}
                 </header>
+                <SessionRecovery me={me} />
                 <ErrorBoundary key={`${routeToHash(route)}:${proposing}`}>
                   <Screen route={route} queue={counts} refreshQueue={refreshQueue} ingestion={ingestion} refresh={refresh} />
                 </ErrorBoundary>

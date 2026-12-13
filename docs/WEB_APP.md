@@ -10,6 +10,14 @@ change it.
 keeps the `#…` part across the redirect, and the app maps both former apps'
 addresses to the current ones (table below).
 
+## Recovering an edit
+
+If a session expires, leave the editor open. Sign in in the new tab and choose
+**Resume session** in the original tab with the same account and role. A
+permission denial leaves you signed in. If the connection drops during a save,
+check the saved record before retrying. The app never replays the write for you.
+A refresh error after a confirmed save only requires reloading the record.
+
 ## Where things are
 
 The sidebar groups screens by what you are doing. Ask and Find are not in the

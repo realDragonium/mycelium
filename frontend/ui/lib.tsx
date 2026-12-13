@@ -1,6 +1,6 @@
 // Shared primitives: icons, tags, statement text, page chrome, error boundary.
 import { Component, createContext, useContext, useCallback, useEffect, useState, type ErrorInfo, type ReactNode, type SVGProps } from 'react';
-import { searchEntities, HttpError, editStatement, errorMessage, getAskExternal, isAuthError, type Me } from './api';
+import { searchEntities, HttpError, editStatement, errorMessage, getAskExternal, forbidden, type Me } from './api';
 import { invalidateSubstrate, layerOf, refreshStatement, substrate, type SubstrateIndex, type Entity, type Statement } from './data';
 import { Link, useRouter, useUnsavedChanges } from './router';
 import { dataOf, useAsync, useOnSettingsSaved } from './use-async';
@@ -259,7 +259,7 @@ export function EditableStatementText({ statement, className, onSaved, compact, 
       if (e instanceof HttpError && e.status === 409) {
         setConflict(true); setViolations(null); await reload(); return;
       }
-      setErr(isAuthError(e) ? 'You need write access to edit statements.' : errorMessage(e, 'Save failed.'));
+      setErr(forbidden(e) ? 'You need write access to edit statements.' : errorMessage(e, 'Save failed.'));
     } finally {
       setBusy(false);
     }
@@ -355,11 +355,11 @@ export function Notice({ tone = 'info', children }: { tone?: 'info' | 'success' 
 }
 
 export function LoadError({ error, what, onRetry }: { error: unknown; what: string; onRetry?: () => void }) {
-  const unauth = isAuthError(error);
+  const denied = forbidden(error);
   return (
     <Notice tone="error">
-      <span>{unauth ? `Your account cannot load ${what}.` : `Could not load ${what}: ${errorMessage(error)}`}</span>
-      {onRetry && !unauth && <button className="btn sm" onClick={onRetry}>Retry</button>}
+      <span>{denied ? `Your account cannot load ${what}.` : `Could not load ${what}: ${errorMessage(error)}`}</span>
+      {onRetry && !denied && <button className="btn sm" onClick={onRetry}>Retry</button>}
     </Notice>
   );
 }

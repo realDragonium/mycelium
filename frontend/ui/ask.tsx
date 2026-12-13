@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { I, useAskExternal } from './lib';
 import { Link, useRouter } from './router';
-import { ask, postJSON, errorMessage, isAuthError, knowledgeGaps, type AskEvent, type AskTrace, type Confidence, type RawAnswered, type RawClarification } from './api';
+import { ask, postJSON, errorMessage, knowledgeGaps, type AskEvent, type AskTrace, type Confidence, type RawAnswered, type RawClarification } from './api';
 import { titleOf, type Statement } from './data';
 import { dataOf, useAsync } from './use-async';
 
@@ -305,7 +305,6 @@ export function AskSurface({ query }: { query: string }) {
       setState({
         phase: 'error', cancelled,
         detail: cancelled ? 'The request was cancelled. Any text shown is incomplete.'
-          : isAuthError(err) ? 'You need an authenticated session to ask.'
           : errorMessage(err, 'The knowledge base did not respond.'),
       });
     });

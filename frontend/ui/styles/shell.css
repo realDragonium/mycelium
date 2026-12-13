@@ -30,6 +30,7 @@
 
 /* ---------- partial-restore banner ---------- */
 .restore-banner { margin: 0; border-radius: 0; border-width: 0 0 1px; padding: 12px 22px; color: var(--ink); }
+.session-recovery { position: sticky; top: var(--topbar-h); z-index: 49; flex-wrap: wrap; background: var(--bg-1); }
 .restore-banner > svg { color: var(--danger); }
 
 /* ---------- top bar ---------- */
