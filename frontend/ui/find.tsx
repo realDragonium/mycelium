@@ -80,6 +80,8 @@ export function FindResults({ query, mode, page = 1, kind = '', system = '' }: E
   const m = MODES[mode];
   const q = query.trim();
   const filters = useAsync(statementFilters);
+  const kinds = Object.keys(filters.state.status === 'ready' ? filters.state.data.kinds : {});
+  const systems = filters.state.status === 'ready' ? filters.state.data.systems : [];
   const change = (next: { mode?: FindMode; kind?: string; system?: string; page?: number }) =>
     go({ view: 'find', query, mode, kind, system, ...next });
   const load = useCallback(async (signal: AbortSignal) => {
@@ -115,11 +117,13 @@ export function FindResults({ query, mode, page = 1, kind = '', system = '' }: E
       <div className="filter-row">
         <select className="input" aria-label="Statement kind" value={kind} onChange={e => change({ kind: e.target.value })}>
           <option value="">All kinds</option>
-          {Object.keys(filters.state.status === 'ready' ? filters.state.data.kinds : {}).map(k => <option key={k}>{k}</option>)}
+          {kind && !kinds.includes(kind) && <option>{kind}</option>}
+          {kinds.map(k => <option key={k}>{k}</option>)}
         </select>
         <select className="input" aria-label="Statement system" value={system} onChange={e => change({ system: e.target.value })}>
           <option value="">All systems</option><option value="main">Our product</option>
-          {filters.state.status === 'ready' && filters.state.data.systems.map(s => s.id && <option key={s.id} value={s.id}>{s.name || s.id}</option>)}
+          {system && system !== 'main' && !systems.some(s => s.id === system) && <option>{system}</option>}
+          {systems.map(s => s.id && <option key={s.id} value={s.id}>{s.name || s.id}</option>)}
         </select>
         {(kind || system) && <button className="btn sm" onClick={() => change({ kind: '', system: '' })}>Clear filters</button>}
       </div>
