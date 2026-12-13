@@ -612,20 +612,28 @@ It also does not hold anything outside the data dir: back up
 `/etc/mycelium.env` (session secret, OIDC and GitHub App secrets), the
 GitHub App private key, and your nginx and systemd edits separately.
 
-To check a backup, restore it into a scratch directory. Run the check
-without `MYCELIUM_MEDIA_STORE` set, so the restored media bytes land in the
-scratch directory and not in the instance's bucket. `import` prints the
-row counts recorded in the archive, not what it restored, so count a few
-tables in the restored copy and compare them with the counts `export`
-printed:
+### Verify an export
+
+Run the following command on a host with enough temporary space for the
+unpacked archive and a restored copy.
 
 ```bash
 sudo -u mycelium /opt/mycelium/.local/bin/uv --project /opt/mycelium run \
-  mycelium --data-dir /tmp/restore-check import /var/lib/mycelium-backups/<archive>
-sudo -u mycelium sqlite3 /tmp/restore-check/mycelium.db \
-  'SELECT (SELECT COUNT(*) FROM statements), (SELECT COUNT(*) FROM entities)'
-sudo rm -rf /tmp/restore-check
+  mycelium verify-backup /var/lib/mycelium-backups/move.tar.gz
 ```
+
+Verification restores the archive into temporary local storage, checks each
+SQLite database for integrity and broken references, compares restored row
+counts with the manifest, and reads back every included media file to check
+its size and SHA-256 digest. It exits nonzero on failure and removes the
+temporary copy. It ignores the configured instance and media bucket. It runs
+without a server, background workers or model calls.
+
+A successful check covers what the export includes. An export made with
+`--no-media` can pass with “media omitted”. A media record with missing bytes
+fails verification even when an ordinary import would warn and continue.
+Vector indexes are rebuildable. This check does not exercise a live service
+or verify external configuration, credentials or separate database replicas.
 
 ### Opening a copy of production data
 

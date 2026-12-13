@@ -16,6 +16,9 @@ download a profile's pages as a static website (`mycelium docs-site`).
 See [internal draft review](docs/DRAFT_REVIEW.md) for configurable Claude/GPT assessment and
 automatic application configuration.
 
+Check an export locally with `mycelium verify-backup snapshot.tar.gz`.
+See [Verify an export](docs/DEPLOYMENT.md#verify-an-export) for coverage and disk space needs.
+
 ## Requirements
 
 - Python 3.11.4+

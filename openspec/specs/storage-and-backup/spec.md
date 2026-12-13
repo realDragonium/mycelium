@@ -356,3 +356,18 @@ The system SHALL archive and restore an item without its bytes, with a warning n
 #### Scenario: File lost from the store
 - **WHEN** an item's file is missing from the byte store and the instance is exported and imported elsewhere
 - **THEN** the item is restored without bytes and both steps name it in a warning
+
+### Requirement: Offline export verification
+The system SHALL provide `mycelium verify-backup <archive>` to restore a portable export in temporary local storage, check SQLite integrity and foreign keys, compare restored counts with the manifest, and verify the size and SHA-256 of restored media. Verification SHALL leave the configured instance and byte store untouched and require no server or model calls.
+
+#### Scenario: An operator verifies a complete archive
+- **WHEN** the archive restores successfully and all checks pass
+- **THEN** the command reports the database, table, row and media totals, removes the temporary copy and exits successfully
+
+#### Scenario: An included record or file is missing
+- **WHEN** a declared section is missing, a restored count differs from the manifest or an included media item lacks valid bytes
+- **THEN** verification reports the failure and exits unsuccessfully
+
+#### Scenario: Media intentionally omitted
+- **WHEN** the export excluded media and the remaining checks pass
+- **THEN** verification succeeds and reports that media was omitted

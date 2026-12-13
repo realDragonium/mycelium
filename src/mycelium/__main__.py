@@ -4,6 +4,7 @@ Subcommands:
     serve              (default) run the MCP server over stdio; --quarantine
                        opens a copy of production data safely
     export             write a .tar.gz snapshot of the whole instance
+    verify-backup      check an archive in an isolated local restore
     import             restore a snapshot into the data dir
     databases          print the database files a deployment must restore
     snapshot-indexes   copy the vector indexes consistently, for a restore
@@ -172,6 +173,33 @@ def _cmd_users_set_role(args: argparse.Namespace) -> None:
     print(f"{args.email}: {row['role']} → {args.role}")
 
 
+def _cmd_verify_backup(args: argparse.Namespace) -> None:
+    import tarfile
+
+    from . import backup
+
+    try:
+        result = backup.verify_backup(args.archive)
+    except (
+        OSError,
+        EOFError,
+        ValueError,
+        RuntimeError,
+        sqlite3.Error,
+        tarfile.TarError,
+    ) as exc:
+        sys.exit(f"Backup verification failed: {exc}")
+    media = (
+        "media omitted"
+        if result.media is None
+        else f"{result.media} media file{'s' if result.media != 1 else ''}"
+    )
+    print(
+        f"Verified {args.archive}: {result.databases} databases, "
+        f"{result.rows} rows across {result.tables} tables, {media}."
+    )
+
+
 def _cmd_import(args: argparse.Namespace) -> None:
     from . import backup
 
@@ -212,6 +240,12 @@ def main() -> None:
         "draft review or GitHub delivery (mycelium-http takes the same flag)",
     )
     p_serve.set_defaults(func=_cmd_serve)
+
+    verify = sub.add_parser(
+        "verify-backup", help="restore and check an archive in temporary local storage"
+    )
+    verify.add_argument("archive", type=Path, help="export archive to verify")
+    verify.set_defaults(func=_cmd_verify_backup)
 
     p_export = sub.add_parser("export", help="snapshot the whole instance to a .tar.gz")
     p_export.add_argument("archive", type=Path, help="output archive path")

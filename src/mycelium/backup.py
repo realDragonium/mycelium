@@ -786,9 +786,16 @@ def import_substrate(
 
     Returns the manifest read from the archive.
     """
-    archive_path = Path(archive_path)
-    data_dir = Path(data_dir)
+    return _restore_archive(Path(archive_path), Path(data_dir), force=force)
 
+
+def _restore_archive(
+    archive_path: Path,
+    data_dir: Path,
+    *,
+    force: bool,
+    verification_store: Blobs | None = None,
+) -> dict[str, Any]:
     db_path = data_dir / "mycelium.db"
     with tempfile.TemporaryDirectory() as staging_str:
         staging = Path(staging_str)
@@ -829,6 +836,8 @@ def import_substrate(
                 f"this build's schema_version {SCHEMA_VERSION}; this build is too "
                 "old for the archive"
             )
+        if verification_store is not None:
+            _check_archive_members(staging, manifest)
         _check_restore_target(data_dir, force=force)
         review_settings = _archived_review_settings(
             staging, bool(manifest.get("includes_draft_review_settings"))
@@ -852,7 +861,7 @@ def import_substrate(
         }
         media_restore = next(
             (
-                _prepare_media_restore(staging, rows, data_dir)
+                _prepare_media_restore(staging, rows, data_dir, verification_store)
                 for section, rows in sections.items()
                 if section.manifest_flag == MEDIA_FLAG
             ),
@@ -908,6 +917,124 @@ def import_substrate(
                         shutil.copy2(metadata, data_dir / metadata.name)
 
         return manifest
+
+
+def _check_archive_members(staging: Path, manifest: dict[str, object]) -> None:
+    members = {
+        **{section.manifest_flag: section.member for section in _SECTIONS},
+        "includes_history": "history.jsonl",
+        "includes_prompts": "prompts.jsonl",
+        "includes_documentation": documentation_archive.FILE_NAME,
+        "includes_model_settings": "model-settings.json",
+        "includes_product_settings": "product-settings.json",
+        "includes_draft_review_settings": "draft-review-settings.json",
+    }
+    for flag, member in members.items():
+        present = (staging / member).is_file()
+        if manifest.get(flag, False) is not present:
+            raise ArchiveRefused(
+                f"{member} is {'unexpected' if present else 'missing'} according to {flag}"
+            )
+
+
+def _verify_media(conn: sqlite3.Connection, blobs: Blobs) -> int:
+    verified = 0
+    for media_id, sha256, size in conn.execute(
+        "SELECT id, sha256, byte_size FROM media_items"
+    ):
+        chunks = blobs.open(BlobKey(media_id, sha256))
+        if chunks is None:
+            raise ArchiveRefused(f"missing restored bytes for media {media_id}")
+        digest = hashlib.sha256()
+        length = 0
+        for chunk in chunks:
+            digest.update(chunk)
+            length += len(chunk)
+        if length != size or digest.hexdigest() != sha256:
+            raise ArchiveRefused(
+                f"restored media {media_id} has the wrong size or content hash"
+            )
+        verified += 1
+    return verified
+
+
+@dataclass(frozen=True)
+class Verification:
+    databases: int
+    tables: int
+    rows: int
+    media: int | None
+
+
+def _archive_tables(manifest: dict[str, object]) -> dict[str, list[str]]:
+    tables = {databases.SUBSTRATE: list(_DATA_TABLES)}
+    if manifest.get("includes_vectors"):
+        tables[databases.SUBSTRATE].extend(_VECTOR_ID_TABLES)
+    if manifest.get("includes_history"):
+        tables["mycelium-history.db"] = ["history_events"]
+    for section in _SECTIONS:
+        if manifest.get(section.manifest_flag):
+            tables.setdefault(section.db_name, []).extend(section.tables)
+    if manifest.get("includes_documentation"):
+        tables.setdefault(documentation_archive.DB_NAME, []).extend(
+            documentation_archive.TABLES
+        )
+    tables.setdefault(PROMPTS_DB_NAME, [])
+    if manifest.get("includes_prompts"):
+        tables[PROMPTS_DB_NAME].append("prompt_texts")
+    return tables
+
+
+def verify_backup(archive_path: Path) -> Verification:
+    """Exercise the importer offline, then check what actually landed on disk."""
+    from . import media_bytes, media_store
+
+    with tempfile.TemporaryDirectory(prefix="mycelium-verify-") as root:
+        data_dir = Path(root)
+        blobs = media_bytes.DirectoryBlobs(data_dir / media_bytes.DIRECTORY)
+        manifest = _restore_archive(
+            archive_path, data_dir, force=False, verification_store=blobs
+        )
+        counts = manifest.get("row_counts")
+        if not isinstance(counts, dict) or not counts:
+            raise ArchiveRefused("manifest has no row_counts")
+
+        tables = _archive_tables(manifest)
+        actual: dict[str, int] = {}
+        media = None
+        for filename, names in tables.items():
+            with closing(databases.read_only(data_dir / filename)) as conn:
+                integrity = conn.execute("PRAGMA integrity_check").fetchone()[0]
+                if integrity != "ok":
+                    raise ArchiveRefused(
+                        f"{filename} failed integrity check: {integrity}"
+                    )
+                orphan = conn.execute("PRAGMA foreign_key_check").fetchone()
+                if orphan:
+                    raise ArchiveRefused(
+                        f"{filename} has a broken reference in {orphan[0]} row {orphan[1]}"
+                    )
+                for name in names:
+                    actual[name] = conn.execute(
+                        f"SELECT count(*) FROM {name}"
+                    ).fetchone()[0]
+                if filename == media_store.DB_NAME:
+                    media = _verify_media(conn, blobs)
+                    if "media_blobs" in counts:
+                        # Earlier exports counted the bytes as rows in the media DB.
+                        actual["media_blobs"] = media
+        for name, expected in counts.items():
+            if name not in actual:
+                raise ArchiveRefused(f"no restored table for {name}")
+            if type(expected) is not int or expected != actual[name]:
+                raise ArchiveRefused(
+                    f"{name}: expected {expected} rows, restored {actual[name]}"
+                )
+        for name, count in actual.items():
+            # New tables added since the export can be empty on restore.
+            if name not in counts and (count or name in _DATA_TABLES):
+                raise ArchiveRefused(f"manifest missing row count for {name}")
+        return Verification(len(tables), len(counts), sum(actual.values()), media)
 
 
 def _load_substrate(conn: sqlite3.Connection, staging: Path, *, history: bool) -> None:
@@ -1069,14 +1196,18 @@ class _MediaRestore:
 
 
 def _prepare_media_restore(
-    staging: Path, rows: dict[str, list[dict[str, Any]]], data_dir: Path
+    staging: Path,
+    rows: dict[str, list[dict[str, Any]]],
+    data_dir: Path,
+    blobs: Blobs | None,
 ) -> _MediaRestore:
     """Check every item's bytes against its content hash, and the target's
     byte store against the one the target already uses, before a restore
     changes anything."""
     from . import media_bytes, media_store
 
-    blobs = media_bytes.configured(data_dir)
+    if blobs is None:
+        blobs = media_bytes.configured(data_dir)
     existing = data_dir / media_store.DB_NAME
     if existing.exists():
         with closing(databases.read_only(existing)) as conn:
