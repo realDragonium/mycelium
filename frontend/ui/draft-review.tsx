@@ -7,7 +7,7 @@ import { GraphView } from './graph';
 import { EmptyState, I, KindTag, LinkTag, LoadError, Loading, Notice, PageHeader, formatDate, relTime, useGoIngest } from './lib';
 import { Link, useRouter, type Route } from './router';
 import { HttpError, deleteJSON, enc, errorMessage, getJSON, patchJSON, postJSON } from './api';
-import { buildIndex, substrate, type Entity, type EntityLink, type Link as SubstrateLink, type Name, type Statement, type SubstrateData } from './data';
+import { buildIndex, invalidateSubstrate, substrate, type Entity, type EntityLink, type Link as SubstrateLink, type Name, type Statement, type SubstrateData } from './data';
 import { dataOf, useAsync, useOnSettingsSaved } from './use-async';
 
 /* ============================ wire shapes ============================ */
@@ -58,6 +58,7 @@ interface Decision {
   reason: string | null; evidence: Evidence[]; corrections: unknown[];
 }
 type Draft = Omit<DraftSummary, 'review_assessment'> & {
+  revision: number;
   ops: DraftOp[]; review_assessment: Assessment | null; source: DraftSource | null; decided_by: string | null; decisions: Decision[];
 };
 // Statements the server refused while applying a draft by hand; nothing was applied.
@@ -72,12 +73,13 @@ interface ReviewSettings { mode: string; can_review: boolean; provider?: string 
 const drafts = {
   list: () => getJSON<{ drafts: DraftSummary[] }>('/api/drafts?status=all').then(r => r.drafts),
   get: (id: string) => getJSON<{ draft: Draft }>(`/api/drafts/${enc(id)}`).then(r => r.draft),
-  act: (id: string, action: 'submit' | 'withdraw' | 'approve' | 'reject' | 'review') => postJSON<unknown>(`/api/drafts/${enc(id)}/${action}`),
+  act: (draft: Draft, action: 'submit' | 'withdraw' | 'approve' | 'reject' | 'review') =>
+    postJSON<unknown>(`/api/drafts/${enc(draft.id)}/${action}${action === 'review' ? '' : '?expected_revision=' + draft.revision}`),
   reopen: (id: string, reason: string) => postJSON<unknown>(`/api/drafts/${enc(id)}/reopen`, { reason }),
   answer: (id: string, runId: string, answer: string) => postJSON<unknown>(`/api/drafts/${enc(id)}/review/answer`, { run_id: runId, answer }),
   accept: (id: string, runId: string, corrections: Correction[]) => postJSON<unknown>(`/api/drafts/${enc(id)}/review/accept`, { run_id: runId, corrections }),
-  discardOp: (id: string, ref: string) => deleteJSON<unknown>(`/api/drafts/${enc(id)}/ops/${enc(ref)}`),
-  editOp: (id: string, ref: string, payload: Payload) => patchJSON<unknown>(`/api/drafts/${enc(id)}/ops/${enc(ref)}`, { payload }),
+  discardOp: (id: string, ref: string, revision: number) => deleteJSON<unknown>(`/api/drafts/${enc(id)}/ops/${enc(ref)}?expected_revision=${revision}`),
+  editOp: (id: string, ref: string, payload: Payload, revision: number) => patchJSON<unknown>(`/api/drafts/${enc(id)}/ops/${enc(ref)}`, { payload, expected_revision: revision }),
   reviewSettings: () => getJSON<ReviewSettings>('/api/draft-review/settings'),
 };
 
@@ -511,7 +513,7 @@ function PastAnswers({ answers }: { answers: Answer[] }) {
 }
 
 /* ============================ review ============================ */
-export function DraftReview({ id }: { id: string }) {
+export function DraftReview({ id, refreshQueue }: { id: string; refreshQueue: () => void }) {
   const { go } = useRouter();
   const draftQ = useAsync(useCallback(() => drafts.get(id), [id]));
   const settingsQ = useAsync(useCallback(() => drafts.reviewSettings(), []));
@@ -542,19 +544,33 @@ export function DraftReview({ id }: { id: string }) {
     return () => clearInterval(t);
   }, [running, busy, reloadDraft]);
 
+  useEffect(() => {
+    if (draft?.status === 'approved') invalidateSubstrate();
+    if (draft?.decided_at) refreshQueue();
+  }, [draft?.status, draft?.decided_at, refreshQueue]);
+
   if (!draft) {
     if (draftQ.state.status === 'error') return <main className="page narrow"><LoadError error={draftQ.state.error} what="this draft" onRetry={reloadDraft} /></main>;
     return <main className="page narrow"><Loading what={`draft ${id}`} /></main>;
   }
 
   const run = async (label: string, action: () => Promise<unknown>, after?: () => void) => {
-    setBusy(true); setError(null); setRejections([]);
+    setBusy(true); setError(null); setMoved(null); setRejections([]);
     try { await action(); reloadDraft(); after?.(); return true; }
-    catch (e) { setError(`${label} failed: ${errorMessage(e)}`); setRejections(rejectionsOf(e)); return false; }
+    catch (e) {
+      if (e instanceof HttpError && e.status === 409) {
+        setMoved('The draft changed or is being applied. Review the latest version before trying again.');
+        reloadDraft();
+      } else {
+        setError(label + ' failed. ' + errorMessage(e));
+        setRejections(rejectionsOf(e));
+      }
+      return false;
+    }
     finally { setBusy(false); }
   };
   const decide = (action: 'approve' | 'reject' | 'withdraw', question: string) => {
-    if (window.confirm(question)) void run(action[0].toUpperCase() + action.slice(1), () => drafts.act(id, action));
+    if (window.confirm(question)) void run(action, () => drafts.act(draft, action), action === 'approve' ? invalidateSubstrate : undefined);
   };
   const reopen = () => {
     const reason = window.prompt('Reopen this rejected draft so it can be decided again. Why?')?.trim();
@@ -588,6 +604,7 @@ export function DraftReview({ id }: { id: string }) {
           <li key={`${r.seq}-${i}`}><span className="mono">op {String(r.seq).padStart(2, '0')}</span>{r.text && <> “{r.text}”</>}: {r.reasons.join('; ')}</li>
         ))}</ul>
       )}</div></Notice>}
+      {draftQ.state.status === 'error' && <LoadError error={draftQ.state.error} what="the latest draft" onRetry={reloadDraft} />}
       {moved && <Notice tone="warn">{moved}</Notice>}
       {asksPerson(draft.review_assessment) && draft.review_assessment && draft.status === 'submitted' && (
         <ReviewerQuestion draftId={id} assessment={draft.review_assessment}
@@ -595,7 +612,7 @@ export function DraftReview({ id }: { id: string }) {
       )}
       {heldForCurator(draft.review_assessment) && draft.review_assessment && !draft.review_assessment.stale && draft.status === 'submitted' && (
         <HeldCorrections key={draft.review_assessment.run_id} draftId={id} assessment={draft.review_assessment}
-          onApplied={() => { setMoved(null); reloadDraft(); }} onMoved={m => { setMoved(m); reloadDraft(); }} />
+          onApplied={() => { invalidateSubstrate(); setMoved(null); reloadDraft(); }} onMoved={m => { setMoved(m); reloadDraft(); }} />
       )}
       {!!draft.review_assessment?.answers?.length && <PastAnswers answers={draft.review_assessment.answers} />}
 
@@ -614,9 +631,9 @@ export function DraftReview({ id }: { id: string }) {
           {ops.length === 0 ? <EmptyState title="This draft is empty" blurb="Every operation was discarded." />
             : shown.length === 0 ? <p className="muted mono small">No operations match this filter.</p>
             : <div className="ops">{shown.map(op => (
-              <OpCard key={op.seq} op={op} busy={busy} editable={active && op.kind !== 'alias_suggestion'}
-                onDiscard={() => void run('Discard', () => drafts.discardOp(id, op.operation_ref))}
-                onSave={payload => run('Save', () => drafts.editOp(id, op.operation_ref, payload))} />
+              <OpCard key={op.operation_ref + ':' + JSON.stringify(op.payload)} op={op} busy={busy} editable={active && op.kind !== 'alias_suggestion'}
+                onDiscard={() => void run('Discard', () => drafts.discardOp(id, op.operation_ref, draft.revision))}
+                onSave={payload => run('Save', () => drafts.editOp(id, op.operation_ref, payload, draft.revision))} />
             ))}</div>}
         </div>
 
@@ -625,7 +642,7 @@ export function DraftReview({ id }: { id: string }) {
             <div className="rail-sec">
               <div className="rs-label">Decide</div>
               <div className="stack-sm">
-                {draft.status === 'open' && <button className="btn write" disabled={busy || !ops.length} onClick={() => void run('Submit', () => drafts.act(id, 'submit'))}><I.check width="15" height="15" />Submit for review</button>}
+                {draft.status === 'open' && <button className="btn write" disabled={busy || !ops.length} onClick={() => void run('Submit', () => drafts.act(draft, 'submit'))}><I.check width="15" height="15" />Submit for review</button>}
                 <button className="btn primary" disabled={busy || pendingAliases} onClick={() => decide('approve', 'Approve this draft and apply its operations to the knowledge base?')}>Approve and apply</button>
                 <button className="btn danger" disabled={busy || pendingAliases} onClick={() => decide('reject', 'Reject this draft? Its operations will not be applied.')}>Reject</button>
                 <button className="btn ghost" disabled={busy || pendingAliases} onClick={() => decide('withdraw', 'Withdraw this draft? It closes without applying anything.')}>Withdraw</button>
@@ -646,7 +663,7 @@ export function DraftReview({ id }: { id: string }) {
             {draft.review_assessment ? <AssessmentBadge assessment={draft.review_assessment} /> : <p className="muted small">Not reviewed yet.</p>}
             {draft.status === 'submitted' && (
               <div className="stack-sm">
-                <button className="btn sm" disabled={busy || !canRunReview} onClick={() => void run('Review', () => drafts.act(id, 'review'))}>
+                <button className="btn sm" disabled={busy || !canRunReview} onClick={() => void run('Review', () => drafts.act(draft, 'review'))}>
                   {running ? 'Review running…' : draft.review_assessment ? 'Run review again' : 'Run review'}
                 </button>
                 <p className="hint">

@@ -99,32 +99,30 @@ def submit_draft(draft_id: str | None = None) -> dict[str, Any]:
         if row is None:
             raise ValueError("no open draft to submit for this caller")
         draft_id = row["id"]
-        _submit_for_review(draft_id)
-    else:
-        submit(draft_id, principal)
+    submit(draft_id, principal)
     ops = drafts_store.list_ops(drafts_db(), draft_id)
     return {"draft_id": draft_id, "op_count": len(ops)}
 
 
-def submit(draft_id: str, principal: AuthPrincipal | None) -> None:
+def submit(
+    draft_id: str, principal: AuthPrincipal | None, expected_revision: int | None = None
+) -> None:
     """Submit `principal`'s open draft, or any open draft for a curator."""
-    row = drafts_store.get_draft(drafts_db(), draft_id)
-    if row is None:
-        raise LookupError(f"draft '{draft_id}' not found")
-    _require_draft_owner(principal, row)
-    if drafts_store.status_for(row) != "open":
-        raise ValueError(
-            f"draft '{draft_id}' is {drafts_store.status_for(row)}; "
-            f"only open drafts can be submitted"
-        )
-    _submit_for_review(draft_id)
-
-
-def _submit_for_review(draft_id: str) -> None:
     from .. import draft_review_runs
 
-    with store.transaction(drafts_db()):
-        drafts_store.set_submitted(drafts_db(), draft_id)
+    conn = drafts_db()
+    with store.transaction(conn):
+        row = drafts_store.get_draft(conn, draft_id)
+        if row is None:
+            raise LookupError(f"draft '{draft_id}' not found")
+        _require_draft_owner(principal, row)
+        drafts_store._check_revision(row, expected_revision)
+        if drafts_store.status_for(row) != "open":
+            raise ValueError(
+                f"draft '{draft_id}' is {drafts_store.status_for(row)}; "
+                f"only open drafts can be submitted"
+            )
+        drafts_store.set_submitted(conn, draft_id)
     draft_review_runs.on_submitted(draft_id)
 
 
@@ -144,7 +142,7 @@ def _auto_submit(draft_id: str) -> bool:
         return False
     if not drafts_store.list_ops(drafts_db(), draft_id):
         return False
-    _submit_for_review(draft_id)
+    submit(draft_id, None)
     return True
 
 
@@ -484,15 +482,18 @@ def withdraw_draft(draft_id: str) -> dict[str, Any]:
     return {"ok": True}
 
 
-def withdraw(draft_id: str, principal: AuthPrincipal | None) -> None:
+def withdraw(
+    draft_id: str, principal: AuthPrincipal | None, expected_revision: int | None = None
+) -> None:
     conn = drafts_db()
-    row = drafts_store.get_draft(conn, draft_id)
-    if row is None:
-        raise LookupError("draft not found")
-    _require_draft_owner(principal, row)
-    if drafts_store.status_for(row) not in ("open", "submitted"):
-        raise ValueError("only open or submitted drafts can be withdrawn")
     with store.transaction(conn):
+        row = drafts_store.get_draft(conn, draft_id)
+        if row is None:
+            raise LookupError("draft not found")
+        _require_draft_owner(principal, row)
+        drafts_store._check_revision(row, expected_revision)
+        if drafts_store.status_for(row) not in ("open", "submitted"):
+            raise ValueError("only open or submitted drafts can be withdrawn")
         drafts_store.set_decision(
             conn,
             draft_id,

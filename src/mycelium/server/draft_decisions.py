@@ -55,11 +55,14 @@ def _text(value: str | None, name: str, limit: int) -> str:
     return text
 
 
-def reject(draft_id: str, note: DecisionNote) -> None:
+def reject(
+    draft_id: str, note: DecisionNote, expected_revision: int | None = None
+) -> None:
     """Close an open or submitted draft without applying it."""
     conn = drafts_db()
     with store.transaction(conn):
         row = _draft(draft_id)
+        drafts_store._check_revision(row, expected_revision)
         if drafts_store.status_for(row) not in ("open", "submitted"):
             raise ValueError("only open or submitted drafts can be rejected")
         drafts_store.set_decision(conn, draft_id, decision="rejected", by=note["by"])

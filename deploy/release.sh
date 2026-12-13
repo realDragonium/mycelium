@@ -112,12 +112,21 @@ fi
 
 echo "==> start $SERVICE"
 sudo systemctl restart "$SERVICE"
-# A refused or failed migration exits within seconds; catch it here rather
-# than report a deploy that systemd is already restarting in a loop.
-sleep 3
-if ! sudo systemctl is-active --quiet "$SERVICE"; then
-    sudo journalctl -u "$SERVICE" -n 50 --no-pager
-    echo "!! $SERVICE is not running; see docs/DEPLOYMENT.md, \"Rolling back a deploy\"" >&2
-    exit 1
-fi
-echo "active"
+url="http://127.0.0.1:${MYC_HTTP_PORT:-8765}/api/server-info"
+deadline=$((SECONDS + 600))
+while (( SECONDS < deadline )); do
+    sudo systemctl is-active --quiet "$SERVICE" || break
+    # The liveness probe also returns HTTP 200 during migrations and indexing.
+    if info=$(curl --noproxy '*' --max-time 5 -s "$url"); then
+        state=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["state"])' <<<"$info") || break
+        case "$state" in
+            ready) echo "ready"; exit 0 ;;
+            starting|migrating|indexing) echo "==> $state" ;;
+            *) echo "!! $info" >&2; break ;;
+        esac
+    fi
+    sleep 2
+done
+sudo journalctl -u "$SERVICE" -n 50 --no-pager
+echo "!! $SERVICE did not report ready. Check $url and docs/DEPLOYMENT.md before retrying." >&2
+exit 1

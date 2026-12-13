@@ -143,12 +143,6 @@ export async function loadKindGlosses(): Promise<void> {
   substrate.glosses = new Map(kinds.map(k => [k.kind, k.description || k.when_to_use || '']));
 }
 
-async function loadSubstrate(): Promise<void> {
-  const [raw] = await Promise.all([getJSON<RawDump>('/api/data'), loadKindGlosses()]);
-  substrate.data = fromWire(raw);
-  substrate.index = buildIndex(substrate.data);
-}
-
 // Entities any of whose names contains the query, case-insensitively.
 export function matchEntities(query: string, limit = 8): Entity[] {
   const q = query.trim().toLowerCase();
@@ -158,19 +152,39 @@ export function matchEntities(query: string, limit = 8): Entity[] {
 }
 
 let first: Promise<void> | null = null;
-export const substrateLoaded = () => substrate.data !== EMPTY;
+let loaded = false;
+export function invalidateSubstrate() {
+  first = null;
+  loaded = false;
+}
+
+export const substrateLoaded = () => loaded;
 
 export async function refreshSubstrate(): Promise<void> {
-  if (!first) return;
+  if (!first && substrate.data === EMPTY) return;
   await first;
-  await loadSubstrate();
+  invalidateSubstrate();
+  await ensureSubstrate();
 }
 
 // The first load, shared by every screen that needs the dump. A failed load
 // is forgotten so the next caller retries it.
 export function ensureSubstrate(): Promise<void> {
-  first ??= loadSubstrate().catch((error: unknown) => { first = null; throw error; });
-  return first;
+  if (first) return first;
+  const request: Promise<void> = Promise.all([getJSON<RawDump>('/api/data'), loadKindGlosses()])
+    .then(([raw]) => {
+      // An approval may have invalidated this request while it was in flight.
+      if (first !== request) return ensureSubstrate();
+      substrate.data = fromWire(raw);
+      substrate.index = buildIndex(substrate.data);
+      loaded = true;
+    })
+    .catch((error: unknown) => {
+      if (first === request) first = null;
+      throw error;
+    });
+  first = request;
+  return request;
 }
 
 // After a live edit, patch the cached statement so open views reflect it

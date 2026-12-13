@@ -11,6 +11,7 @@
 #   MYC_DATA_DIR        — defaults to /var/lib/mycelium
 #   MYC_SNAPSHOT_DIR    — defaults to /var/lib/mycelium-snapshots
 #   MYC_KEEP_SNAPSHOTS  — defaults to 5
+#   MYC_HTTP_PORT       — loopback port for the readiness check (8765)
 #
 # Usage:
 #   MYC_SSH_HOST=root@1.2.3.4 deploy/deploy.sh
@@ -40,6 +41,11 @@ SERVICE="${MYC_SERVICE:-mycelium}"
 DATA_DIR="${MYC_DATA_DIR:-/var/lib/mycelium}"
 SNAPSHOT_DIR="${MYC_SNAPSHOT_DIR:-/var/lib/mycelium-snapshots}"
 KEEP_SNAPSHOTS="${MYC_KEEP_SNAPSHOTS:-5}"
+HTTP_PORT="${MYC_HTTP_PORT:-8765}"
+if ! [[ "$HTTP_PORT" =~ ^[0-9]{1,5}$ ]] || (( 10#$HTTP_PORT < 1 || 10#$HTTP_PORT > 65535 )); then
+    echo "MYC_HTTP_PORT must be a valid port" >&2
+    exit 1
+fi
 SKIP_RESTART=
 
 for arg in "$@"; do
@@ -96,7 +102,7 @@ rsync -avz --delete -e "ssh${SSH_PORT:+ -p $SSH_PORT}" \
 
 echo "==> remote: snapshot, install $BUILD, restart (will prompt for sudo password)"
 ssh -t ${SSH_PORT:+-p "$SSH_PORT"} "$SSH_HOST" \
-    "MYC_REMOTE_DIR='$REMOTE_DIR' MYC_SERVICE='$SERVICE' MYC_DATA_DIR='$DATA_DIR'" \
+    "MYC_REMOTE_DIR='$REMOTE_DIR' MYC_SERVICE='$SERVICE' MYC_HTTP_PORT='$HTTP_PORT' MYC_DATA_DIR='$DATA_DIR'" \
     "MYC_SNAPSHOT_DIR='$SNAPSHOT_DIR' MYC_KEEP_SNAPSHOTS='$KEEP_SNAPSHOTS'" \
     "bash .mycelium-staging/deploy/release.sh \"\$HOME/.mycelium-staging\" '$BUILD'" \
     "${SKIP_RESTART:+--skip-restart}"

@@ -456,7 +456,11 @@ def substrate_application_result(
 
 
 def approve_draft(
-    draft_id: str, *, decided_by: str, note: DecisionNote | None = None
+    draft_id: str,
+    *,
+    decided_by: str,
+    note: DecisionNote | None = None,
+    expected_revision: int | None = None,
 ) -> DraftReplay:
     """Record a curator's acceptance and apply it with durable replay recovery.
 
@@ -475,6 +479,7 @@ def approve_draft(
             draft = drafts_store.get_draft(conn, draft_id)
             if draft is None:
                 raise ValueError(f"draft '{draft_id}' not found")
+            drafts_store._check_revision(draft, expected_revision)
             status = drafts_store.status_for(draft)
             if status not in ("open", "submitted"):
                 raise ValueError(

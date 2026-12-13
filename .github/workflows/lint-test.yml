@@ -90,3 +90,10 @@ jobs:
           git add --intent-to-add ../src/mycelium/webui
           git diff --exit-code --stat -- ../src/mycelium/webui \
             || { echo "::error::src/mycelium/webui is stale. Run 'npm run build' in frontend/ and commit the result."; exit 1; }
+      - uses: astral-sh/setup-uv@v5
+        with:
+          cache-suffix: hnswlib-portable-v1
+      - run: npx playwright install --with-deps chromium --only-shell
+      - name: Browser journeys with isolated local data
+        run: uv run --locked python tests/browser.py
+        working-directory: .

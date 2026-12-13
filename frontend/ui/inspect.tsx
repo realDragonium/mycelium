@@ -277,6 +277,13 @@ function AddMention() {
     finally { setBusy(false); }
   };
 
+  const reload = async () => {
+    setBusy(true); setErr(null);
+    try { await refresh(); }
+    catch (e) { setErr('Could not reload data. ' + errorMessage(e)); }
+    finally { setBusy(false); }
+  };
+
   if (done) {
     return (
       <div className="notice success">
@@ -285,8 +292,9 @@ function AddMention() {
           ? <span>Proposed <b>“{done.label}”</b> in <Link to={{ view: 'draft', id: done.draftId }}>your draft</Link>. It reaches the knowledge base once the draft is approved.</span>
           : <span>Added <b>“{done.label}”</b>. The matcher links it to every statement containing it on its next scan.</span>}
         <span className="spacer" />
-        {!done.draftId && <button className="btn sm" onClick={() => void refresh()}>Reload data</button>}
-        <button className="btn ghost sm" onClick={() => { setDone(null); setOpen(true); }}>Add another</button>
+        {err && <span className="form-error" role="alert">{err}</span>}
+        {!done.draftId && <button className="btn sm" disabled={busy} onClick={reload}>Reload data</button>}
+        <button className="btn ghost sm" disabled={busy} onClick={() => { reset(); setDone(null); setOpen(true); }}>Add another</button>
       </div>
     );
   }
