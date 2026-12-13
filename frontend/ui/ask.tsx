@@ -1,11 +1,12 @@
 // Ask: the agentic answer. Honest working state, one of two result shapes
 // (answered or needs clarification), real errors with retry, and a way to
 // report what the knowledge base could not answer.
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { I, useAskExternal } from './lib';
 import { Link, useRouter } from './router';
-import { ask, errorMessage, isAuthError, knowledgeGaps, type AskEvent, type AskTrace, type Confidence, type RawAnswered, type RawClarification } from './api';
-import { substrate } from './data';
+import { ask, postJSON, errorMessage, isAuthError, knowledgeGaps, type AskEvent, type AskTrace, type Confidence, type RawAnswered, type RawClarification } from './api';
+import { titleOf, type Statement } from './data';
+import { dataOf, useAsync } from './use-async';
 
 /* ---- view shapes ---- */
 const CONF_VALUE: Record<Confidence, number> = { high: 0.85, medium: 0.6, low: 0.35 };
@@ -141,19 +142,30 @@ function ReportGap({ question, detail }: { question: string; detail: string }) {
   );
 }
 
-function StatementRef({ id, index, role }: { id: string; index: number; role: string }) {
-  const s = substrate.index.statements[id];
-  if (!s) return null;
+type Citation = Pick<Statement, 'id' | 'text' | 'kind'>;
+
+function useCitations(result: Answered | Clarification) {
+  const { state } = useAsync(useCallback(async (signal: AbortSignal) => {
+    const ids = new Set(result.outcome === 'answered' ? result.provenance : result.interpretations.flatMap(option => option.wouldRetrieve));
+    if (!ids.size) return new Map<string, Citation>();
+    const { statements } = await postJSON<{ statements: Citation[] }>('/get-statements', { ids: [...ids] }, signal);
+    return new Map(statements.map(s => [s.id, s]));
+  }, [result]));
+  return dataOf(state);
+}
+
+function StatementRef({ id, index, citation }: { id: string; index: number; citation?: Citation }) {
   return (
     <Link to={{ view: 'statement', id }} className="prov-item">
       <span className="pv-num">[{index}]</span>
-      <span className="pv-body"><span className="pv-title">{s.title || s.text}</span><span className="pv-role"><span>{id}</span> · {role}</span></span>
+      <span className="pv-body"><span className="pv-title">{citation ? titleOf(citation.text) : id}</span><span className="pv-role"><span>{id}</span> · {citation?.kind || 'statement'}</span></span>
       <I.arrow className="pv-arrow" width="15" height="15" />
     </Link>
   );
 }
 
 function AnsweredView({ r }: { r: Answered }) {
+  const citations = useCitations(r);
   return (
     <div className="answer-card reveal">
       <div className="answer-top">
@@ -179,7 +191,7 @@ function AnsweredView({ r }: { r: Answered }) {
           {r.gaps.length > 0 && <ReportGap question={r.question} detail={`Gaps: ${r.gaps.join('; ')}`} />}
         </Panel>
         <Panel icon={<I.prov width="16" height="16" />} title="Provenance" count={`${r.provenance.length} statement${r.provenance.length === 1 ? '' : 's'}`} cls="reveal-3">
-          {r.provenance.map((id, i) => <StatementRef key={id} id={id} index={i + 1} role={substrate.index.statements[id]?.kind || 'statement'} />)}
+          {r.provenance.map((id, i) => <StatementRef key={id} id={id} index={i + 1} citation={citations?.get(id)} />)}
         </Panel>
         <Panel icon={<I.trace width="16" height="16" />} title="Retrieval trace" count={`${r.trace.length} steps`} cls="trace reveal-3" collapsible openDefault={false}>
           {r.trace.map((st, i) => (
@@ -198,6 +210,7 @@ function AnsweredView({ r }: { r: Answered }) {
 }
 
 function ClarificationView({ r, onPick }: { r: Clarification; onPick: (io: Clarification['interpretations'][number]) => void }) {
+  const citations = useCitations(r);
   return (
     <div className="clarify-card reveal">
       <div className="clarify-top">
@@ -213,7 +226,7 @@ function ClarificationView({ r, onPick }: { r: Clarification; onPick: (io: Clari
               <span className="io-note">{io.note}</span>
               <span className="io-retrieve">
                 <span className="io-rlabel">would retrieve</span>
-                {io.wouldRetrieve.map(id => <span key={id} className="lt" title={substrate.index.statements[id]?.title || id}>{id}</span>)}
+                {io.wouldRetrieve.map(id => <span key={id} className="lt" title={citations?.get(id)?.text || id}>{id}</span>)}
               </span>
             </button>
           ))}

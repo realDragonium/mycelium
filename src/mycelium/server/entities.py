@@ -274,11 +274,24 @@ def list_entities(
     }
 
 
+def _literal_matches(
+    query: str, k: int, min_score: float
+) -> dict[str, tuple[float, str]]:
+    best: dict[str, tuple[float, str]] = {}
+    for row in store.find_names_containing(db(), query, max(k * 3, 20)):
+        score = 1.0 if row["text"].casefold() == query.casefold() else 0.5
+        if score >= min_score:
+            # The query returns exact matches first.
+            best.setdefault(row["entity_id"], (score, row["text"]))
+    return best
+
+
 @tool(role="reader")
 def search_entities(
     query: str,
     k: int = 10,
     min_score: float | None = None,
+    literal: bool = False,
 ) -> dict[str, Any]:
     """Semantic search over entity names and aliases.
 
@@ -296,27 +309,25 @@ def search_entities(
     matched. The configured embedding model supplies the default score
     (0.3 for nomic-embed-text). Follow up with `get_entity(id)` for all aliases.
 
-    If embedding is unavailable, case-insensitive name substrings are returned.
+    Set literal=true to match name substrings without embedding. This
+    also serves as the fallback when embedding is unavailable. Exact
+    names score 1.0 and other substring matches score 0.5.
     """
     if not query:
         raise ValueError("query must be a non-empty string")
-    min_score = embed.thresholds().entity_search if min_score is None else min_score
     best: dict[str, tuple[float, str]] = {}
-    keyword_fallback = False
-    try:
-        vec = embed.embed(query)
-    except embed.EmbeddingError as exc:
-        search_logger.warning(
-            "entity embedding search failed; using keyword retrieval: %s", exc
-        )
-        keyword_fallback = True
-        for row in store.find_names_containing(db(), query, max(k * 3, 20)):
-            score = 1.0 if row["text"].casefold() == query.casefold() else 0.5
-            if score < min_score:
-                continue
-            entity_id = str(row["entity_id"])
-            if entity_id not in best or score > best[entity_id][0]:
-                best[entity_id] = (score, str(row["text"]))
+    vec = None
+    if not literal:
+        try:
+            vec = embed.embed(query)
+        except embed.EmbeddingError as exc:
+            search_logger.warning(
+                "entity embedding search failed; using keyword retrieval: %s", exc
+            )
+    if min_score is None:
+        min_score = 0.0 if literal else embed.thresholds().entity_search
+    if vec is None:
+        best = _literal_matches(query, k, min_score)
     else:
         # Over-fetch: several aliases of one entity can occupy top slots,
         # and dedup-to-entity may otherwise leave fewer than k results.
@@ -349,7 +360,7 @@ def search_entities(
             "score": score,
             "description": entity["description"] or "",
         }
-        if keyword_fallback:
+        if vec is None:
             item["retrieval"] = "keyword"
         entities.append(item)
     return {"entities": entities}

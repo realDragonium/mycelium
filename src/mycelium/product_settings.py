@@ -272,6 +272,15 @@ class ConnectSettings(LoopLimits):
     #: ran out, before it stops until it changes or an admin retries it.
     skip_retries: int = Field(default=2, ge=0)
 
+    @property
+    def automatic(self) -> bool:
+        return (
+            self.connect_automatically
+            or self.decide_duplicates
+            or self.describe_concepts
+            or self.act_on_gaps
+        )
+
 
 class AutomationSettings(SettingsModel):
     """Bounds on work the server hands out or repeats by itself."""

@@ -744,14 +744,7 @@ def curation_pass(_state: None = None, *, call: Call = _call) -> None:
     if (
         selected.external_agent
         or model_settings.credentials_error("connect", selected) is not None
-        or not any(
-            (
-                settings.connect_automatically,
-                settings.decide_duplicates,
-                settings.describe_concepts,
-                settings.act_on_gaps,
-            )
-        )
+        or not settings.automatic
     ):
         return
     claimant = f"model:{selected.model}"

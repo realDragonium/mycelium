@@ -4,7 +4,6 @@ import { useCallback, type ReactNode } from 'react';
 import { EditableStatementText, EmptyState, I, KindTag, LoadError, PageHeader, ScoreMeter, type IconName } from './lib';
 import { Link, useRouter } from './router';
 import { findStatements, isAuthError, searchEntities, type EntityHit, type FindMode, type FindRow } from './api';
-import { substrate } from './data';
 import { useAsync } from './use-async';
 
 const MODES: Record<FindMode, { name: string; icon: IconName; desc: string; note: ReactNode }> = {
@@ -37,7 +36,7 @@ export function FindLanes({ mode, onMode }: { mode: FindMode; onMode: (mode: Fin
 function ResultRow({ r, rank, mode, query, tail }: { r: FindRow; rank: number; mode: FindMode; query: string; tail?: boolean }) {
   const { go } = useRouter();
   const grep = mode === 'grep';
-  const statement = substrate.index.statements[r.id] || { id: r.id, text: r.text, mentions: [] };
+  const statement = { id: r.id, text: r.text, mentions: [] };
   return (
     <div className={`res${tail ? ' tail' : ''}`} onClick={() => go({ view: 'statement', id: r.id })}>
       <div className="r-rank">{String(rank).padStart(2, '0')}</div>
@@ -59,20 +58,6 @@ function ResultRow({ r, rank, mode, query, tail }: { r: FindRow; rank: number; m
       </div>
     </div>
   );
-}
-
-// Entities whose names match: semantically for semantic and survey, as a
-// literal name match for grep.
-function grepEntities(query: string): EntityHit[] {
-  const q = query.trim().toLowerCase();
-  const idx = substrate.index;
-  const hits: EntityHit[] = [];
-  for (const e of substrate.data.entities) {
-    const names = [e.name, ...(idx.namesByEntity[e.id] || []).map(n => n.text)];
-    const matched = names.find(n => n.toLowerCase().includes(q));
-    if (matched) hits.push({ id: e.id, name: e.name, matched_name: matched, description: e.description, score: null });
-  }
-  return hits.slice(0, 8);
 }
 
 function EntityStrip({ hits }: { hits: EntityHit[] }) {
@@ -97,7 +82,7 @@ export function FindResults({ query, mode }: { query: string; mode: FindMode }) 
     if (!q) return { rows: [], entities: [] };
     const [rows, entities] = await Promise.all([
       findStatements(mode, q, signal),
-      mode === 'grep' ? grepEntities(q) : searchEntities(q, signal).catch((): EntityHit[] => []),
+      searchEntities(q, signal, mode === 'grep').catch((): EntityHit[] => []),
     ]);
     return { rows, entities };
   }, [mode, q]);

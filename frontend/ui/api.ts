@@ -232,8 +232,8 @@ export async function findStatements(mode: FindMode, query: string, signal?: Abo
     .sort((a, b) => (b.score ?? Infinity) - (a.score ?? Infinity));
 }
 
-export async function searchEntities(query: string, signal?: AbortSignal): Promise<EntityHit[]> {
-  const res = await postJSON<{ entities: EntityHit[] }>('/search-entities', { query, k: 6 }, signal);
+export async function searchEntities(query: string, signal?: AbortSignal, literal = false): Promise<EntityHit[]> {
+  const res = await postJSON<{ entities: EntityHit[] }>('/search-entities', { query, k: literal ? 8 : 6, literal }, signal);
   return res.entities;
 }
 
@@ -501,7 +501,16 @@ export interface AutomationStop { kind: AutomationKind; item_id: string; failure
 // Statements per system, most first; `main_statements` counts those of the
 // knowledge base's own product.
 export interface SystemCount { entity_id: string; name: string; statements: number }
-export interface HealthView { systems: SystemCount[]; main_statements: number; counts: HealthCounts; connect: ConnectLimits | null; connect_error: string | null; curation: CurationSummary[]; uncovered_by_profile: Record<string, number>; stopped: AutomationStop[] }
+export interface BackgroundJob {
+  id: string; kind: string; updated_at: string; reason: string | null; agent_id: string | null;
+  status: 'queued' | 'running' | 'waiting' | 'claimed' | 'in_review' | 'nothing_written' | 'failed' | 'delivery_failed';
+  target: 'draft' | 'run' | 'plan' | null; target_id: string | null;
+}
+export interface Operations {
+  blocked: { worker: string; reason: string }[]; quarantine: boolean;
+  active_count: number; active: BackgroundJob[]; recent: BackgroundJob[];
+}
+export interface HealthView { operations: Operations | null; systems: SystemCount[]; main_statements: number; counts: HealthCounts; connect: ConnectLimits | null; connect_error: string | null; curation: CurationSummary[]; uncovered_by_profile: Record<string, number>; stopped: AutomationStop[] }
 export interface HealthStatement {
   id: string; kind: string; text: string; links: number; mentions: string[];
   label_error: string | null; in_pending_draft: boolean; settled_at: string | null;

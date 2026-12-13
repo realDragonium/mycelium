@@ -167,11 +167,18 @@ The system SHALL provide the reader tool `discover_facts(texts, exists_threshold
 - **THEN** `discover_facts` fails with an error rather than guessing by keywords
 
 ### Requirement: Semantic entity search
-The system SHALL provide the reader tool `search_entities(query, k=10, min_score)` that searches the entity-name index, keeps names scoring at or above `min_score` (default: the embedding model's entity-search threshold), reports each entity once under its best-scoring name, and returns `{entities: [{id, name, matched_name, score, description}]}` sorted by score descending and capped at `k`. An empty `query` MUST be rejected.
+The system SHALL provide the reader tool `search_entities(query, k=10, min_score, literal=false)` that searches the entity-name index, keeps names scoring at or above `min_score` (default: the embedding model's entity-search threshold), reports each entity once under its best-scoring name, and returns `{entities: [{id, name, matched_name, score, description}]}` sorted by score descending and capped at `k`. An empty `query` MUST be rejected.
 
 #### Scenario: Conceptual entity lookup
 - **WHEN** a reader searches entities for "billing document"
 - **THEN** the invoice entity can be returned with `name` set to its preferred name and `matched_name` to whichever of its names scored best
+
+### Requirement: Literal entity search
+With `literal=true` the system SHALL use keyword matching without invoking the embedding provider. The default score threshold for literal matches is zero.
+
+#### Scenario: Find by a partial alias
+- **WHEN** a reader searches for "gn-i" in literal mode
+- **THEN** the entity with alias "sign-in" is returned with that matched name and keyword retrieval
 
 ### Requirement: Entity search keyword fallback
 When the embedding provider cannot embed the query, `search_entities` SHALL return entities with a name containing the query case-insensitively, scoring an exactly equal name 1.0 and any other match 0.5, still applying `min_score` and `k`, and marking each result `retrieval: "keyword"`.

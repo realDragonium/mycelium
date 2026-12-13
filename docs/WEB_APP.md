@@ -154,15 +154,19 @@ counts come from `GET /api/substrate-counts`. Neither graph opens on the whole
 substrate, which on a real knowledge base is an unreadable clump: without a
 focus both show a concept picker from `GET /api/graph/concepts`, and the
 statement graph around a focus loads only that neighbourhood from
-`GET /api/graph/neighbourhood?focus=<id>`. The first other screen opened
-loads the whole substrate from `GET /api/data` and builds an index in memory,
-which every later screen reuses. Find, Ask, drafts, gaps, activity, documents,
-names and settings use their own endpoints, and so does Knowledge health, which
-counts on the server. These screens still read the in-memory dump: Browse,
-statement and entity detail, either graph showing everything, the entity map,
-the draft graph, activity's context
-panel, Find's grep entity strip, Ask's provenance titles and the Documents
-concept picker.
+`GET /api/graph/neighbourhood?focus=<id>`. Find uses statement search and server-side
+entity search, including literal alias matches in grep mode. Ask loads citation
+titles in one batch from `POST /get-statements`. Both work without the full
+knowledge base. Browse, record details, the full graphs, the focused entity map,
+draft details, activity and documents still share the in-memory index loaded
+from `GET /api/data`. Approval invalidates it for the next screen that needs it.
+
+Knowledge health counts on the server. Admins can refresh Background work to
+see up to 50 active jobs and 10 recent failures or unsaved runs. The overview
+combines document generation and planning, draft review and external agent
+tasks. Follow a run to review the error and retry, or open a draft to request
+review. Stopped automations have their own Retry action. Configuration problems
+link to model settings. Retrying an ingestion requires its original input.
 
 The build's bundles under `/ui/assets/` are named after their content, so
 they are served without a session and cached for a year

@@ -7,7 +7,7 @@ import { Card, Elapsed, EmptyState, KindTag, LoadError, Loading, Notice, PageHea
 import { Link, type Route } from './router';
 import {
   errorMessage, getReviewMode, isStatementFilter, knowledgeHealth,
-  type AutomationKind, type AutomationStop, type ConnectLimits, type ConnectResult, type CurationSummary, type EntityFilter, type HealthCounts, type HealthEntity,
+  type AutomationKind, type AutomationStop, type BackgroundJob, type Operations, type ConnectLimits, type ConnectResult, type CurationSummary, type EntityFilter, type HealthCounts, type HealthEntity,
   type HealthList, type HealthStatement, type StatementFilter, type SystemCount,
 } from './api';
 import { dataOf, useAsync } from './use-async';
@@ -199,6 +199,41 @@ function AgentWork({ work, isAdmin, onChange }: { work: CurationSummary[]; isAdm
   );
 }
 
+const JOB_STATUS: Record<BackgroundJob['status'], string> = {
+  queued: 'Queued', running: 'Running', waiting: 'Waiting for an agent', claimed: 'Agent working',
+  in_review: 'Checking agent submission', failed: 'Failed', nothing_written: 'No document saved', delivery_failed: 'Publication failed',
+};
+
+function JobAction({ job }: { job: BackgroundJob }) {
+  const id = job.target_id;
+  if (id && job.target === 'draft') return <Link to={{ view: 'draft', id }}>Open draft</Link>;
+  if (id && job.target === 'run') return <a href={'#/documentation?run=' + encodeURIComponent(id)}>
+    {job.status === 'failed' || job.status === 'nothing_written' ? 'Review and retry' : 'View run'}
+  </a>;
+  if (id && job.target === 'plan') return <a href={'#/documentation?tab=plan&profile=' + encodeURIComponent(id)}>View plan</a>;
+  if (job.status === 'failed' && job.kind === 'ingest') return <Link to={{ view: 'ingest' }}>Start a new ingestion</Link>;
+  return job.status === 'failed' ? 'No direct retry' : null;
+}
+
+function BackgroundWork({ jobs }: { jobs: Operations }) {
+  const rows = [...jobs.active, ...jobs.recent];
+  return <section className="card health-agents" aria-labelledby="background-work">
+    <h2 id="background-work">Background work</h2>
+    {jobs.quarantine && <Notice tone="warn">Background workers are paused in quarantine.</Notice>}
+    {jobs.blocked.map(b => <Notice key={b.worker} tone="warn"><strong>{b.worker}</strong> · {b.reason} <Link to={{ view: 'settings', section: 'models' }}>Check models</Link></Notice>)}
+    <p>{jobs.active_count} active jobs{jobs.active_count > jobs.active.length && ' (showing the latest 50)'}. {jobs.recent.length ? 'Recent failures and unsaved runs follow active jobs.' : 'No recent failures.'} Use Refresh for the latest status.</p>
+    {!!rows.length && <table className="tbl"><thead><tr><th>Job</th><th>Status</th><th>Updated</th><th>Action</th></tr></thead>
+      <tbody>{rows.map(job => <tr key={job.agent_id || job.id}>
+        <td>{job.kind.replaceAll('_', ' ')}<div className="mono small">{job.id}</div>
+          {job.agent_id && job.agent_id !== job.id && <div className="mono small">{job.agent_id}</div>}</td>
+        <td>{JOB_STATUS[job.status]}{job.reason && <div className="small">{job.reason}</div>}</td>
+        <td>{new Date(job.updated_at).toLocaleString()}</td>
+        <td><JobAction job={job} /></td>
+      </tr>)}</tbody>
+    </table>}
+  </section>;
+}
+
 const STOP_KIND: Record<AutomationKind, string> = {
   audience_review: 'Audience decision',
   connect: 'Connect pass',
@@ -345,6 +380,8 @@ export function KnowledgeHealthScreen({ list }: { list: HealthList | null }) {
       {state.status === 'loading' && !view && <Loading what="knowledge health" />}
       {state.status === 'error' && <LoadError error={state.error} what="knowledge health" onRetry={reload} />}
       {view && <>
+        {view.operations && <BackgroundWork jobs={view.operations} />}
+        {!!view.stopped.length && <StoppedAutomations items={view.stopped} isAdmin={me?.role === 'admin'} onChange={reload} />}
         <div className="attention-grid health-grid">
           {tiles(view.counts, view.uncovered_by_profile).map(t => (
             <Link key={t.label} to={t.to} className={`attention-card${t.n && t.tone ? ` ${t.tone}` : ''}`}>
@@ -357,7 +394,6 @@ export function KnowledgeHealthScreen({ list }: { list: HealthList | null }) {
           ? <ConnectPanel limits={view.connect} onDone={reload} />
           : <Notice tone="warn">Connecting statements is unavailable: {view.connect_error}</Notice>)}
         <AgentWork work={view.curation} isAdmin={me?.role === 'admin'} onChange={reload} />
-        {!!view.stopped.length && <StoppedAutomations items={view.stopped} isAdmin={me?.role === 'admin'} onChange={reload} />}
       </>}
     </main>
   );

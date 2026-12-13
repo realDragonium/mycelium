@@ -63,6 +63,39 @@ async function ingestAndReview() {
   await page.getByRole('heading', { name: 'Next draft' }).waitFor();
 }
 
+async function focusedReads() {
+  const { statement_id } = await post('/upsert-statement', { kind: 'event', text: 'Workspace exports include invoices.', links: [] });
+  assert(statement_id);
+  const dumps = [];
+  const check = request => { if (new URL(request.url()).pathname === '/api/data') dumps.push(request.url()); };
+  page.on('request', check);
+  await go('find?mode=grep&q=export');
+  await page.reload();
+  await page.locator('.entity-strip').getByText('Workspace export', { exact: true }).waitFor();
+  await page.locator('.r-text').filter({ hasText: /invoices/ }).first().waitFor();
+  await page.route('**/ask', route => route.fulfill({ json: {
+    outcome: 'answered', answer: 'Yes, invoices are included.', confidence: 'high',
+    interpretation: { as_asked: 'Do exports include invoices?' }, provenance: [statement_id], gaps: [],
+  } }));
+  await go('ask?q=Do+exports+include+invoices');
+  await page.locator('.pv-title').filter({ hasText: /Workspace exports/ }).waitFor();
+  page.off('request', check);
+  assert.deepEqual(dumps, []);
+}
+
+async function generateAndRecover() {
+  await go('documentation?tab=generate');
+  await page.getByLabel('What should be documented?').fill('Write an invoice export guide.');
+  await button('Generate document').click();
+  await page.getByText(/The writer was unavailable/).first().waitFor();
+  await go('health');
+  await page.getByRole('heading', { name: 'Background work' }).waitFor();
+  await page.getByRole('link', { name: 'Review and retry' }).click();
+  await button('Retry').click();
+  await button('Read saved revision 1').click();
+  await page.getByRole('heading', { name: 'Invoice export guide' }).first().waitFor();
+}
+
 async function editTwoOperations() {
   const { draft_id } = await post('/open-draft', { title: 'Two changes' });
   for (const name of ['First', 'Second']) await post('/upsert-entity', { draft_id, name, description: name });
@@ -111,6 +144,8 @@ try {
   await homeRetry();
   await reviewDraft();
   await ingestAndReview();
+  await focusedReads();
+  await generateAndRecover();
   await editTwoOperations();
   await retryDataRefresh();
   assert.deepEqual(errors, []);
