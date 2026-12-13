@@ -32,7 +32,11 @@ from ..runtime import (
     name_idx_path,
     prompts_db,
 )
-from .draft_review import _draft_operation_findings, _review_knowledge_preconditions
+from .draft_review import (
+    _draft_operation_findings,
+    _review_knowledge_preconditions,
+    check_knowledge,
+)
 from .drafts import _identified_principal
 from .indexes import _persisted_index_write, _restore_index_snapshots
 from .names import _embed_name_ahead
@@ -474,6 +478,7 @@ def approve_draft(
     decided_by: str,
     note: DecisionNote | None = None,
     expected_revision: int | None = None,
+    expected_knowledge: str | None = None,
 ) -> DraftReplay:
     """Record a curator's acceptance and apply it with durable replay recovery.
 
@@ -508,6 +513,7 @@ def approve_draft(
                     )
                 application_id = str(active["id"])
             else:
+                check_knowledge(draft_id, expected_knowledge)
                 review_id = drafts_store.create_review(
                     conn,
                     draft_id=draft_id,

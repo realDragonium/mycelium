@@ -91,6 +91,7 @@ def answer_draft_review_http(
 
 
 class DraftReviewAcceptBody(BaseModel):
+    expected_knowledge: str | None = None
     run_id: str
     #: The corrections to apply; the reviewer's own when omitted.
     corrections: list[Correction] | None = None
@@ -106,9 +107,14 @@ def accept_draft_review_http(
 
     principal = _enforce_curator(request, action="approving a reviewed draft")
     try:
-        run = draft_review_runs.accept_corrections(
-            draft_id, body.run_id, body.corrections, principal
-        )
+        from .. import store
+        from ..server.draft_review import check_knowledge
+
+        with store.write_lock():
+            check_knowledge(draft_id, body.expected_knowledge)
+            run = draft_review_runs.accept_corrections(
+                draft_id, body.run_id, body.corrections, principal
+            )
     except drafts_store.ActiveApplicationError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except server.DraftOpsRejectedError as exc:

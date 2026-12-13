@@ -171,7 +171,7 @@ function BlockedWorkBanner() {
 /* ---------------- Screen for a route ---------------- */
 type ScreenProps = { route: Route; queue: Async<QueueSummary>; refreshQueue: () => void; ingestion: ReturnType<typeof useIngestion>; refresh: () => Promise<void> };
 
-const FULL_DATA: View[] = ['browse', 'draft', 'activity'];
+const FULL_DATA: View[] = ['browse', 'activity'];
 
 function Screen(props: ScreenProps) {
   const { route } = props;
@@ -180,7 +180,7 @@ function Screen(props: ScreenProps) {
     || (route.view === 'graph' && route.all)
     || (route.view === 'entities' && (route.all || route.focus));
   if (needsDump) return <NeedsData load={ensureSubstrate}>{screen}</NeedsData>;
-  if (route.view === 'statement' || route.view === 'entity' || route.view === 'find' || route.view === 'health' || (route.view === 'settings' && route.section === 'audiences')) {
+  if (route.view === 'draft' || route.view === 'statement' || route.view === 'entity' || route.view === 'find' || route.view === 'health' || (route.view === 'settings' && route.section === 'audiences')) {
     return <NeedsData load={loadKindGlosses}>{screen}</NeedsData>;
   }
   return screen;

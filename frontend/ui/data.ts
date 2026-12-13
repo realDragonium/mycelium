@@ -116,9 +116,9 @@ export function titleOf(text: string): string {
 }
 
 interface RawStatementKind { kind: string; description?: string | null; when_to_use?: string | null }
-type RawDump = Omit<SubstrateData, 'statements'> & { statements: Omit<Statement, 'title'>[] };
+export type RawDump = Omit<SubstrateData, 'statements'> & { statements: Omit<Statement, 'title'>[] };
 
-function fromWire(raw: RawDump): SubstrateData {
+export function fromWire(raw: RawDump): SubstrateData {
   const statements = raw.statements.map((s): Statement => ({ ...s, title: titleOf(s.text) }));
   return { ...raw, statements };
 }

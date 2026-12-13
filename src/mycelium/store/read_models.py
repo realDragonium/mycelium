@@ -111,6 +111,32 @@ def dump_neighbourhood(
     return _graph_data(conn, statement_ids, entity_ids)
 
 
+def review_graph(
+    conn: sqlite3.Connection, statements: set[str], entities: set[str]
+) -> GraphData:
+    """Load both endpoints of each link incident on a draft target."""
+    ids = json.dumps(sorted(statements))
+    statements.update(
+        row[0]
+        for row in conn.execute(
+            """SELECT to_statement_id FROM statement_links WHERE from_statement_id IN (SELECT value FROM json_each(:ids))
+           UNION SELECT from_statement_id FROM statement_links WHERE to_statement_id IN (SELECT value FROM json_each(:ids))""",
+            {"ids": ids},
+        )
+    )
+    entities.update(
+        row[0]
+        for row in conn.execute(
+            """SELECT to_entity_id FROM entity_links WHERE from_entity_id IN (SELECT value FROM json_each(:ids))
+           UNION SELECT from_entity_id FROM entity_links WHERE to_entity_id IN (SELECT value FROM json_each(:ids))
+           UNION SELECT system_entity_id FROM statements WHERE system_entity_id IS NOT NULL
+              AND id IN (SELECT value FROM json_each(:statements))""",
+            {"ids": json.dumps(sorted(entities)), "statements": ids},
+        )
+    )
+    return _graph_data(conn, sorted(statements), entities)
+
+
 def _graph_data(
     conn: sqlite3.Connection,
     statement_ids: list[str] | None,
