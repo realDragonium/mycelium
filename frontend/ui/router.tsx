@@ -181,8 +181,8 @@ export function useHashRouter(): Router {
   }, []);
   const go = useCallback((next: Route, options?: { replace?: boolean }) => {
     const hash = routeToHash(next);
-    if (hash === window.location.hash) setRoute(next);
-    else if (options?.replace) { window.history.replaceState(null, '', hash); setRoute(next); }
+    if (hash === window.location.hash) return;
+    if (options?.replace) { window.history.replaceState(null, '', hash); setRoute(next); }
     else window.location.hash = hash;
     window.scrollTo({ top: 0, behavior: 'instant' });
   }, []);
