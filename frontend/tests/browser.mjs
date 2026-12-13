@@ -112,6 +112,20 @@ async function editTwoOperations() {
   const { draft_id } = await post('/open-draft', { title: 'Two changes' });
   for (const name of ['First', 'Second']) await post('/upsert-entity', { draft_id, name, description: name });
   await post('/api/drafts/' + draft_id + '/submit', {});
+  await page.route('**/api/drafts/' + draft_id, async route => {
+    const response = await route.fetch();
+    const data = await response.json();
+    data.draft.review_assessment = {
+      run_id: 'held', status: 'completed', application: 'held', label: 'changes_suggested', questions: [],
+      corrections: [{ operation_ref: data.draft.ops[0].operation_ref, action: 'edit', description: 'Corrected' }],
+    };
+    await route.fulfill({ response, json: data });
+  }, { times: 1 });
+  let accepted = 0;
+  await page.route('**/api/drafts/' + draft_id + '/review/accept', route => {
+    accepted++;
+    return route.fulfill({ json: {} });
+  });
   await go('drafts/' + draft_id);
   const ops = page.locator('.ops .op');
   for (const index of [0, 1]) {
@@ -121,8 +135,9 @@ async function editTwoOperations() {
     const payload = JSON.parse(await editor.inputValue());
     await editor.fill(JSON.stringify({ ...payload, description: 'Changed ' + index }));
   }
-  await button('Approve and apply').click();
+  await button('Apply 1 correction and approve').click();
   await page.getByText(/Save or cancel your operation edits/).waitFor();
+  assert.equal(accepted, 0);
   discard = false;
   await page.getByRole('button', { name: /^entities/ }).click();
   const confirmFilter = page.waitForEvent('dialog');
@@ -131,8 +146,9 @@ async function editTwoOperations() {
   discard = true;
   await ops.first().getByRole('button', { name: 'Save payload' }).click();
   await ops.first().getByText('Changed 0', { exact: true }).waitFor();
-  await button('Approve and next →').click();
+  await button('Approve and apply').click();
   await page.getByText(/Save or cancel your operation edits/).waitFor();
+  await button('Approve and next →').click();
   assert.equal(JSON.parse(await ops.nth(1).getByRole('textbox').inputValue()).description, 'Changed 1');
   await ops.nth(1).getByRole('button', { name: 'Cancel' }).click();
   await button('Approve and apply').click();
@@ -173,10 +189,20 @@ async function browseAndReturn() {
 
 async function safeEditing() {
   const { statement_id: id } = await post('/upsert-statement', { kind: 'event', text: 'Reports include fees.', links: [] });
+  await go('find?mode=grep&q=Reports');
+  const input = page.getByLabel('Statement text', { exact: true });
+  await page.locator('.res').filter({ hasText: 'Reports include fees.' }).locator('.stmt-edit-btn').click();
+  await input.fill('My unsaved edit.');
+  discard = false;
+  const leaveSearch = page.waitForEvent('dialog');
+  await page.locator('.res').filter({ hasText: 'Reports include totals.' }).locator('.r-id a').click();
+  assert.match((await leaveSearch).message(), /Discard unsaved/);
+  assert.equal(await input.inputValue(), 'My unsaved edit.');
+  discard = true;
+  await button('Cancel').click();
   await go('s/' + id);
   await page.reload();
   await page.locator('.stmt-head .stmt-edit-btn').click();
-  const input = page.getByLabel('Statement text', { exact: true });
   await input.fill('Reports include discounts.');
   discard = false;
   const dialog = page.waitForEvent('dialog');
