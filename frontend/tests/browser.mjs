@@ -111,6 +111,7 @@ async function generateAndRecover() {
 async function editTwoOperations() {
   const { draft_id } = await post('/open-draft', { title: 'Two changes' });
   for (const name of ['First', 'Second']) await post('/upsert-entity', { draft_id, name, description: name });
+  await post('/api/drafts/' + draft_id + '/submit', {});
   await go('drafts/' + draft_id);
   const ops = page.locator('.ops .op');
   for (const index of [0, 1]) {
@@ -120,6 +121,8 @@ async function editTwoOperations() {
     const payload = JSON.parse(await editor.inputValue());
     await editor.fill(JSON.stringify({ ...payload, description: 'Changed ' + index }));
   }
+  await button('Approve and apply').click();
+  await page.getByText(/Save or cancel your operation edits/).waitFor();
   discard = false;
   await page.getByRole('button', { name: /^entities/ }).click();
   const confirmFilter = page.waitForEvent('dialog');
@@ -128,7 +131,12 @@ async function editTwoOperations() {
   discard = true;
   await ops.first().getByRole('button', { name: 'Save payload' }).click();
   await ops.first().getByText('Changed 0', { exact: true }).waitFor();
+  await button('Approve and next →').click();
+  await page.getByText(/Save or cancel your operation edits/).waitFor();
   assert.equal(JSON.parse(await ops.nth(1).getByRole('textbox').inputValue()).description, 'Changed 1');
+  await ops.nth(1).getByRole('button', { name: 'Cancel' }).click();
+  await button('Approve and apply').click();
+  await page.getByText(/The operations were applied/).waitFor();
 }
 
 async function retryDataRefresh() {

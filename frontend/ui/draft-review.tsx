@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNo
 import { draftReviewProviderName } from './ai-settings';
 import { GraphView } from './graph';
 import { EmptyState, useCanWrite, useMe, I, KindTag, LinkTag, LoadError, Loading, Notice, PageHeader, formatDate, relTime } from './lib';
-import { canLeave, Link, useRouter, useUnsavedChanges, type DraftFilter, type Route } from './router';
+import { canLeave, hasUnsavedChanges, Link, useRouter, useUnsavedChanges, type DraftFilter, type Route } from './router';
 import { HttpError, deleteJSON, enc, errorMessage, getJSON, patchJSON, postJSON } from './api';
 import { buildIndex, invalidateSubstrate, substrate, type Entity, type EntityLink, type Link as SubstrateLink, type Name, type Statement, type SubstrateData } from './data';
 import { dataOf, useAsync, useOnSettingsSaved } from './use-async';
@@ -605,6 +605,10 @@ export function DraftReview({ id, queueFilter = 'active', refreshQueue }: { id: 
     finally { setBusy(false); }
   };
   const decide = async (action: 'approve' | 'reject' | 'withdraw', question: string, next = false) => {
+    if (action === 'approve' && hasUnsavedChanges(new Set(draft.ops.map(op => op.operation_ref)))) {
+      setError('Save or cancel your operation edits before approving this draft.');
+      return;
+    }
     if (!window.confirm(question)) return;
     if (!await run(action, () => drafts.act(draft, action), action === 'approve' ? invalidateSubstrate : undefined)) return;
     if (next) {
