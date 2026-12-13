@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { getMyDraft, PROPOSAL_CHANGED, setProposing, type Me } from './api';
 import { I } from './lib';
-import { Link } from './router';
+import { canLeave, Link } from './router';
 import { dataOf, useAsync } from './use-async';
 
 const KEY = 'mycelium.proposeAsDraft';
@@ -30,7 +30,7 @@ export function useProposeMode(me: Me): [boolean, (on: boolean) => void] {
 export function ProposeToggle({ me, on, onChange }: { me: Me; on: boolean; onChange: (on: boolean) => void }) {
   if (!mayPropose(me)) return null;
   return (
-    <button className={`propose-btn btn sm${on ? ' write' : ' ghost'}`} aria-pressed={on} onClick={() => onChange(!on)}
+    <button className={`propose-btn btn sm${on ? ' write' : ' ghost'}`} aria-pressed={on} onClick={() => { if (canLeave()) onChange(!on); }}
       title={on ? 'Your edits stage on your draft. Click to write live again.' : 'Stage your edits on a draft for review instead of writing live.'}>
       <I.edit width="14" height="14" />Propose as draft
     </button>

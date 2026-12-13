@@ -43,6 +43,12 @@ Statement writes SHALL check, before changing anything, that every statement ref
 ### Requirement: Text-only statement edits
 `replace_text(id, text)` SHALL change only a statement's text, phrasing-checked under its current kind, and MUST leave its kind and links untouched. It MUST fail on an unknown id.
 
+When supplied, `expected_text` MUST match the current text at write time. A mismatch SHALL leave the statement unchanged and report a conflict.
+
+#### Scenario: A second editor saved first
+- **WHEN** a writer sends the earlier text as the expected value
+- **THEN** the HTTP request returns 409 and preserves the newer text
+
 #### Scenario: Fix wording without re-listing links
 - **WHEN** a writer calls `replace_text` on a statement with three outgoing links
 - **THEN** the text changes and all three links remain

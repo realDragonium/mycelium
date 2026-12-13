@@ -146,12 +146,33 @@ function readLocation(): Route {
   return route;
 }
 
+let dirtyEditors = 0;
+
+export function useUnsavedChanges(dirty: boolean) {
+  useEffect(() => {
+    if (!dirty) return;
+    dirtyEditors++;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => { dirtyEditors--; window.removeEventListener('beforeunload', warn); };
+  }, [dirty]);
+}
+
+export const canLeave = () => !dirtyEditors || window.confirm('Discard unsaved changes?');
+
 export function useHashRouter(): Router {
   const [route, setRoute] = useState(readLocation);
   useEffect(() => {
-    const onHash = () => setRoute(readLocation());
-    window.addEventListener('hashchange', onHash);
-    return () => window.removeEventListener('hashchange', onHash);
+    const onHash = (event: HashChangeEvent) => {
+      if (!canLeave()) {
+        event.stopImmediatePropagation();
+        window.history.replaceState(null, '', event.oldURL);
+        return;
+      }
+      setRoute(readLocation());
+    };
+    window.addEventListener('hashchange', onHash, true);
+    return () => window.removeEventListener('hashchange', onHash, true);
   }, []);
   const go = useCallback((next: Route, options?: { replace?: boolean }) => {
     const hash = routeToHash(next);

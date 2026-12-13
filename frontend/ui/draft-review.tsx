@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNo
 import { draftReviewProviderName } from './ai-settings';
 import { GraphView } from './graph';
 import { EmptyState, I, KindTag, LinkTag, LoadError, Loading, Notice, PageHeader, formatDate, relTime } from './lib';
-import { Link, useRouter, type DraftFilter, type Route } from './router';
+import { Link, useRouter, useUnsavedChanges, type DraftFilter, type Route } from './router';
 import { HttpError, deleteJSON, enc, errorMessage, getJSON, patchJSON, postJSON } from './api';
 import { buildIndex, invalidateSubstrate, substrate, type Entity, type EntityLink, type Link as SubstrateLink, type Name, type Statement, type SubstrateData } from './data';
 import { dataOf, useAsync, useOnSettingsSaved } from './use-async';
@@ -300,6 +300,7 @@ function OpCard({ op, editable, busy, onDiscard, onSave }: {
   op: DraftOp; editable: boolean; busy: boolean; onDiscard: () => void; onSave: (payload: Payload) => Promise<boolean>;
 }) {
   const [json, setJson] = useState<string | null>(null);
+  useUnsavedChanges(json !== null && json !== JSON.stringify(op.payload, null, 2));
   const [parseErr, setParseErr] = useState<string | null>(null);
   const save = async () => {
     let parsed: unknown;
@@ -422,6 +423,7 @@ function ReviewerQuestion({ draftId, assessment, onAnswered, onMoved }: {
   draftId: string; assessment: Assessment; onAnswered: () => void; onMoved: (message: string) => void;
 }) {
   const [answer, setAnswer] = useState('');
+  useUnsavedChanges(!!answer.trim());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const send = async (e: FormEvent) => {

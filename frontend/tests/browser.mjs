@@ -7,7 +7,8 @@ const page = await browser.newPage({ baseURL: url });
 page.setDefaultTimeout(8000);
 const errors = [];
 page.on('pageerror', e => errors.push(e.message));
-page.on('dialog', dialog => dialog.accept());
+let discard = true;
+page.on('dialog', dialog => discard ? dialog.accept() : dialog.dismiss());
 const go = path => page.goto('/ui/#/' + path);
 const button = name => page.getByRole('button', { name, exact: true });
 const post = async (path, data) => {
@@ -131,6 +132,33 @@ async function retryDataRefresh() {
   await error.waitFor({ state: 'hidden' });
 }
 
+async function safeEditing() {
+  const { statement_id: id } = await post('/upsert-statement', { kind: 'event', text: 'Reports include fees.', links: [] });
+  await go('s/' + id);
+  await page.reload();
+  await page.locator('.stmt-head .stmt-edit-btn').click();
+  const input = page.getByLabel('Statement text', { exact: true });
+  await input.fill('Reports include discounts.');
+  discard = false;
+  const dialog = page.waitForEvent('dialog');
+  await page.evaluate(() => { location.hash = '/browse'; });
+  assert.match((await dialog).message(), /Discard unsaved/);
+  discard = true;
+  await page.waitForURL('**/s/' + id);
+  await post('/replace-text', { id, text: 'Reports include taxes.' });
+  await button('Save').click();
+  await page.getByText(/Current text · Reports include taxes/).waitFor();
+  assert.equal(await input.inputValue(), 'Reports include discounts.');
+  await input.fill('Reports include taxes and discounts.');
+  await page.route('**/get-statements', route => route.fulfill({ status: 503 }), { times: 1 });
+  await button('Save over current text').click();
+  await button('Retry reload').waitFor();
+  assert.equal((await post('/get-statements', { ids: [id] })).statements[0].text, 'Reports include taxes and discounts.');
+  await post('/replace-text', { id, text: 'Another update arrived.' });
+  await button('Retry reload').click();
+  await page.locator('.stmt-text').filter({ hasText: 'Another update arrived.' }).waitFor();
+}
+
 async function homeRetry() {
   await page.route('**/api/queue-summary*', route => route.fulfill({ status: 503 }), { times: 1 });
   await go('');
@@ -148,6 +176,7 @@ try {
   await generateAndRecover();
   await editTwoOperations();
   await retryDataRefresh();
+  await safeEditing();
   assert.deepEqual(errors, []);
   console.log('Browser journeys passed');
 } catch (error) {

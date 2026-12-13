@@ -242,16 +242,16 @@ export async function searchEntities(query: string, signal?: AbortSignal, litera
 // drafters and for anyone proposing; `force` retries past a phrasing-catalog
 // rejection.
 export type EditResult =
-  | { status: 'saved' }
+  | { status: 'saved'; pending: boolean }
   | { status: 'staged'; draftId: string }
   | { status: 'rejected'; violations: unknown[] };
 
-interface RawReplaceText { rejected?: boolean; violations?: unknown[]; draft_id?: string; queued?: boolean }
-export async function editStatement(id: string, text: string, force: boolean): Promise<EditResult> {
-  const raw = await postJSON<RawReplaceText | null>('/replace-text', { id, text, allow_phrasing_violations: force });
+interface RawReplaceText { embedding_pending?: boolean; rejected?: boolean; violations?: unknown[]; draft_id?: string; queued?: boolean }
+export async function editStatement(id: string, text: string, expectedText: string, force: boolean): Promise<EditResult> {
+  const raw = await postJSON<RawReplaceText | null>('/replace-text', { id, text, expected_text: expectedText, allow_phrasing_violations: force });
   if (raw?.rejected) return { status: 'rejected', violations: raw.violations || [] };
   if (raw?.draft_id && raw.queued) return { status: 'staged', draftId: raw.draft_id };
-  return { status: 'saved' };
+  return { status: 'saved', pending: !!raw?.embedding_pending };
 }
 
 // A statement's system is set or cleared (null) through patch_statement; a

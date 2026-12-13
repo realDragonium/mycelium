@@ -2,7 +2,7 @@ import React from 'react';
 import { errorMessage, getJSON, postJSON } from './api';
 import { substrate } from './data';
 import { PageHeader } from './lib';
-import { Link } from './router';
+import { Link, useUnsavedChanges } from './router';
 import { AudienceIdentity, type AudienceRef } from './audiences';
 
 interface DocumentationRoute { tab: string; document: string | null; revision: string | null; run: string | null; profile: string | null }
@@ -186,6 +186,7 @@ function DocumentationGenerator({ options, document, documents = [], onStarted }
   options: DocumentationOptions; document?: DocumentationDocument; documents?: DocumentationSummary[]; onStarted: (run: DocumentationRun) => void;
 }) {
   const [prompt, setPrompt] = React.useState('');
+  useUnsavedChanges(!!prompt.trim());
   const [provider, setProvider] = React.useState(options.default_provider);
   const providerChosen = React.useRef(false);
   React.useEffect(() => { if (!providerChosen.current) setProvider(options.default_provider); }, [options.default_provider]);
@@ -211,6 +212,7 @@ function DocumentationGenerator({ options, document, documents = [], onStarted }
       const run = await docPost<DocumentationRun>(document ? `documents/${encodeURIComponent(document.id)}/revisions` : 'runs', document
         ? { prompt: prompt.trim(), provider, expected_revision: document.current_revision }
         : { prompt: prompt.trim(), provider, guideline_set: profile || null, document_type: type || null, anchor_entity_id: anchorEntity?.id || null });
+      setPrompt('');
       onStarted(run);
     } catch (error) { setError(errorMessage(error)); }
     finally { submitting.current = false; setBusy(false); }
