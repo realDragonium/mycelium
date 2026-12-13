@@ -37,6 +37,11 @@ focuses it.
 | | Activity | `#/activity` | The audit log of every change |
 | | Settings | `#/settings/<section>` | Everything configured, below |
 
+Statement edits compare the original wording at save time. If another edit
+wins, compare both versions before saving over it. Retry reload fetches the
+latest text without repeating a successful write. The browser asks before
+leaving changed text, draft payloads, reviewer answers or document prompts.
+
 Draft actions carry the revision you saw. If another person or an agent
 changed the operations, review the updated draft before trying again.
 Approval invalidates the browser's cached knowledge. If Home cannot load

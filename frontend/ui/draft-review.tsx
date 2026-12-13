@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNo
 import { draftReviewProviderName } from './ai-settings';
 import { GraphView } from './graph';
 import { EmptyState, I, KindTag, LinkTag, LoadError, Loading, Notice, PageHeader, formatDate, relTime } from './lib';
-import { Link, useRouter, type DraftFilter, type Route } from './router';
+import { canLeave, hasUnsavedChanges, Link, useRouter, useUnsavedChanges, type DraftFilter, type Route } from './router';
 import { HttpError, deleteJSON, enc, errorMessage, getJSON, patchJSON, postJSON } from './api';
 import { buildIndex, invalidateSubstrate, substrate, type Entity, type EntityLink, type Link as SubstrateLink, type Name, type Statement, type SubstrateData } from './data';
 import { dataOf, useAsync, useOnSettingsSaved } from './use-async';
@@ -300,6 +300,7 @@ function OpCard({ op, editable, busy, onDiscard, onSave }: {
   op: DraftOp; editable: boolean; busy: boolean; onDiscard: () => void; onSave: (payload: Payload) => Promise<boolean>;
 }) {
   const [json, setJson] = useState<string | null>(null);
+  useUnsavedChanges(json !== null && json !== JSON.stringify(op.payload, null, 2), op.operation_ref);
   const [parseErr, setParseErr] = useState<string | null>(null);
   const save = async () => {
     let parsed: unknown;
@@ -422,6 +423,7 @@ function ReviewerQuestion({ draftId, assessment, onAnswered, onMoved }: {
   draftId: string; assessment: Assessment; onAnswered: () => void; onMoved: (message: string) => void;
 }) {
   const [answer, setAnswer] = useState('');
+  useUnsavedChanges(!!answer.trim());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const send = async (e: FormEvent) => {
@@ -463,7 +465,8 @@ function ReviewerQuestion({ draftId, assessment, onAnswered, onMoved }: {
 }
 
 /* ============================ corrections held for a curator ============================ */
-function HeldCorrections({ draftId, assessment, onApplied, onMoved }: {
+function HeldCorrections({ draftId, assessment, canApprove, onApplied, onMoved }: {
+  canApprove: () => boolean;
   draftId: string; assessment: Assessment; onApplied: () => void; onMoved: (message: string) => void;
 }) {
   const [chosen, setChosen] = useState<{ on: boolean; c: Correction }[]>(() => assessment.corrections.map(c => ({ on: true, c })));
@@ -472,7 +475,7 @@ function HeldCorrections({ draftId, assessment, onApplied, onMoved }: {
   const edit = (i: number, change: Partial<Correction>) => setChosen(cs => cs.map((x, j) => j === i ? { ...x, c: { ...x.c, ...change } } : x));
   const picked = chosen.filter(x => x.on).map(x => x.c);
   const apply = async () => {
-    if (busy || !picked.length) return;
+    if (busy || !picked.length || !canApprove()) return;
     setBusy(true); setError(null);
     try { await drafts.accept(draftId, assessment.run_id, picked); onApplied(); }
     catch (ex) {
@@ -600,7 +603,13 @@ export function DraftReview({ id, queueFilter = 'active', refreshQueue }: { id: 
     }
     finally { setBusy(false); }
   };
+  const canApprove = () => {
+    if (!hasUnsavedChanges(new Set(draft.ops.map(op => op.operation_ref)))) return true;
+    setError('Save or cancel your operation edits before approving this draft.');
+    return false;
+  };
   const decide = async (action: 'approve' | 'reject' | 'withdraw', question: string, next = false) => {
+    if (action === 'approve' && !canApprove()) return;
     if (!window.confirm(question)) return;
     if (!await run(action, () => drafts.act(draft, action), action === 'approve' ? invalidateSubstrate : undefined)) return;
     if (next) {
@@ -621,6 +630,11 @@ export function DraftReview({ id, queueFilter = 'active', refreshQueue }: { id: 
   const counts: Record<'all' | Category, number> = { all: ops.length, statements: 0, entities: 0, names: 0, links: 0 };
   ops.forEach(o => { const category = categoryOf(o); if (category) counts[category]++; });
   const shown = ops.filter(o => filter === 'all' || categoryOf(o) === filter);
+  const changeFilter = (next: typeof filter) => {
+    if (next === 'all' || canLeave(new Set(shown.filter(op => categoryOf(op) !== next).map(op => op.operation_ref)))) {
+      setFilter(next);
+    }
+  };
   const canRunReview = draft.status === 'submitted' && !!settings?.can_review && settings.mode !== 'off' && !running;
   const source = draft.source;
   const sourceRepositoryPath = source?.repository.split('/').map(segment => encodeURIComponent(segment)).join('/');
@@ -656,7 +670,7 @@ export function DraftReview({ id, queueFilter = 'active', refreshQueue }: { id: 
           onAnswered={() => { setMoved(null); reloadDraft(); }} onMoved={m => { setMoved(m); reloadDraft(); }} />
       )}
       {heldForCurator(draft.review_assessment) && draft.review_assessment && !draft.review_assessment.stale && draft.status === 'submitted' && (
-        <HeldCorrections key={draft.review_assessment.run_id} draftId={id} assessment={draft.review_assessment}
+        <HeldCorrections canApprove={canApprove} key={draft.review_assessment.run_id} draftId={id} assessment={draft.review_assessment}
           onApplied={() => { invalidateSubstrate(); setMoved(null); reloadDraft(); }} onMoved={m => { setMoved(m); reloadDraft(); }} />
       )}
       {!!draft.review_assessment?.answers?.length && <PastAnswers answers={draft.review_assessment.answers} />}
@@ -665,7 +679,7 @@ export function DraftReview({ id, queueFilter = 'active', refreshQueue }: { id: 
         <div>
           <div className="filter-row" role="group" aria-label="Filter operations">
             {(['all', 'statements', 'entities', 'names', 'links'] as const).map(f => (
-              <button key={f} className={`fchip${filter === f ? ' on' : ''}`} aria-pressed={filter === f} onClick={() => setFilter(f)}>
+              <button key={f} className={`fchip${filter === f ? ' on' : ''}`} aria-pressed={filter === f} onClick={() => changeFilter(f)}>
                 {f}<span className="fc-ct">{counts[f]}</span>
               </button>
             ))}

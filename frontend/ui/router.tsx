@@ -146,17 +146,43 @@ function readLocation(): Route {
   return route;
 }
 
+const dirtyEditors = new Set<{ id?: string }>();
+
+export function useUnsavedChanges(dirty: boolean, id?: string) {
+  useEffect(() => {
+    if (!dirty) return;
+    const editor = { id };
+    dirtyEditors.add(editor);
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => { dirtyEditors.delete(editor); window.removeEventListener('beforeunload', warn); };
+  }, [dirty, id]);
+}
+
+export const hasUnsavedChanges = (ids?: Set<string>) =>
+  [...dirtyEditors].some(editor => !ids || (editor.id !== undefined && ids.has(editor.id)));
+
+export const canLeave = (removed?: Set<string>) =>
+  !hasUnsavedChanges(removed) || window.confirm('Discard unsaved changes?');
+
 export function useHashRouter(): Router {
   const [route, setRoute] = useState(readLocation);
   useEffect(() => {
-    const onHash = () => setRoute(readLocation());
-    window.addEventListener('hashchange', onHash);
-    return () => window.removeEventListener('hashchange', onHash);
+    const onHash = (event: HashChangeEvent) => {
+      if (!canLeave()) {
+        event.stopImmediatePropagation();
+        window.history.replaceState(null, '', event.oldURL);
+        return;
+      }
+      setRoute(readLocation());
+    };
+    window.addEventListener('hashchange', onHash, true);
+    return () => window.removeEventListener('hashchange', onHash, true);
   }, []);
   const go = useCallback((next: Route, options?: { replace?: boolean }) => {
     const hash = routeToHash(next);
-    if (hash === window.location.hash) setRoute(next);
-    else if (options?.replace) { window.history.replaceState(null, '', hash); setRoute(next); }
+    if (hash === window.location.hash) return;
+    if (options?.replace) { window.history.replaceState(null, '', hash); setRoute(next); }
     else window.location.hash = hash;
     window.scrollTo({ top: 0, behavior: 'instant' });
   }, []);

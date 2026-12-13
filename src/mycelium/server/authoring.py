@@ -15,6 +15,7 @@ from typing import Any
 from pydantic.experimental.missing_sentinel import MISSING
 
 from .. import media, phrasing, store
+from ..errors import Conflict
 from ..runtime import db, idx
 from ..when_expression import WhenExpression
 from . import systems
@@ -367,9 +368,14 @@ def upsert_statements(
 
 @draftable_tool(role="writer")
 def replace_text(
-    id: str, text: str, allow_phrasing_violations: bool = False
+    id: str,
+    text: str,
+    allow_phrasing_violations: bool = False,
+    expected_text: str | None = None,
 ) -> dict[str, Any]:
-    """Update a statement's text without touching its mentions or links.
+    """Update a statement's text and derived mentions, preserving links.
+
+    Pass expected_text to refuse a stale edit if the text changed while editing.
 
     Re-embeds the new text and replaces the vector at the same numeric
     label in hnswlib. Faster and safer than `upsert_statement(id=…)` when
@@ -396,11 +402,15 @@ def replace_text(
         return reject
 
     vec = _try_embed(text)
-    with _persisted_index_write(statements=True):
-        store.update_statement_text(db(), id, text)
-        _set_statement_vector(id, vec)
-        # Text changed → re-derive mentions.
-        _derive_statement_mentions(id, text)
+    with store.write_lock():
+        if expected_text is not None:
+            current = store.get_statement(db(), id)
+            if current is None or current["text"] != expected_text:
+                raise Conflict("The statement changed while you were editing.")
+        with _persisted_index_write(statements=True):
+            store.update_statement_text(db(), id, text)
+            _set_statement_vector(id, vec)
+            _derive_statement_mentions(id, text)
     response: dict[str, Any] = {"statement_id": id}
     if vec is None:
         response["embedding_pending"] = True

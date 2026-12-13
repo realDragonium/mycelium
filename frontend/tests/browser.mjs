@@ -7,7 +7,8 @@ const page = await browser.newPage({ baseURL: url });
 page.setDefaultTimeout(8000);
 const errors = [];
 page.on('pageerror', e => errors.push(e.message));
-page.on('dialog', dialog => dialog.accept());
+let discard = true;
+page.on('dialog', dialog => discard ? dialog.accept() : dialog.dismiss());
 const go = path => page.goto('/ui/#/' + path);
 const button = name => page.getByRole('button', { name, exact: true });
 const post = async (path, data) => {
@@ -99,6 +100,21 @@ async function generateAndRecover() {
 async function editTwoOperations() {
   const { draft_id } = await post('/open-draft', { title: 'Two changes' });
   for (const name of ['First', 'Second']) await post('/upsert-entity', { draft_id, name, description: name });
+  await post('/api/drafts/' + draft_id + '/submit', {});
+  await page.route('**/api/drafts/' + draft_id, async route => {
+    const response = await route.fetch();
+    const data = await response.json();
+    data.draft.review_assessment = {
+      run_id: 'held', status: 'completed', application: 'held', label: 'changes_suggested', questions: [],
+      corrections: [{ operation_ref: data.draft.ops[0].operation_ref, action: 'edit', description: 'Corrected' }],
+    };
+    await route.fulfill({ response, json: data });
+  }, { times: 1 });
+  let accepted = 0;
+  await page.route('**/api/drafts/' + draft_id + '/review/accept', route => {
+    accepted++;
+    return route.fulfill({ json: {} });
+  });
   await go('drafts/' + draft_id);
   const ops = page.locator('.ops .op');
   for (const index of [0, 1]) {
@@ -108,9 +124,24 @@ async function editTwoOperations() {
     const payload = JSON.parse(await editor.inputValue());
     await editor.fill(JSON.stringify({ ...payload, description: 'Changed ' + index }));
   }
+  await button('Apply 1 correction and approve').click();
+  await page.getByText(/Save or cancel your operation edits/).waitFor();
+  assert.equal(accepted, 0);
+  discard = false;
+  await page.getByRole('button', { name: /^entities/ }).click();
+  const confirmFilter = page.waitForEvent('dialog');
+  await page.getByRole('button', { name: /^names/ }).click();
+  assert.match((await confirmFilter).message(), /Discard unsaved/);
+  discard = true;
   await ops.first().getByRole('button', { name: 'Save payload' }).click();
   await ops.first().getByText('Changed 0', { exact: true }).waitFor();
+  await button('Approve and apply').click();
+  await page.getByText(/Save or cancel your operation edits/).waitFor();
+  await button('Approve and next →').click();
   assert.equal(JSON.parse(await ops.nth(1).getByRole('textbox').inputValue()).description, 'Changed 1');
+  await ops.nth(1).getByRole('button', { name: 'Cancel' }).click();
+  await button('Approve and apply').click();
+  await page.getByText(/The operations were applied/).waitFor();
 }
 
 async function retryDataRefresh() {
@@ -131,6 +162,63 @@ async function retryDataRefresh() {
   await error.waitFor({ state: 'hidden' });
 }
 
+async function safeEditing() {
+  const { statement_id: id } = await post('/upsert-statement', { kind: 'event', text: 'Reports include fees.', links: [] });
+  await go('find?mode=grep&q=Reports');
+  const input = page.getByLabel('Statement text', { exact: true });
+  await page.locator('.res').filter({ hasText: 'Reports include fees.' }).locator('.stmt-edit-btn').click();
+  await input.fill('My unsaved edit.');
+  discard = false;
+  const leaveSearch = page.waitForEvent('dialog');
+  await page.locator('.res').filter({ hasText: 'Reports include totals.' }).locator('.r-id a').click();
+  assert.match((await leaveSearch).message(), /Discard unsaved/);
+  assert.equal(await input.inputValue(), 'My unsaved edit.');
+  discard = true;
+  await button('Cancel').click();
+  await go('s/' + id);
+  await page.reload();
+  await page.locator('.stmt-head .stmt-edit-btn').click();
+  await input.fill('Reports include discounts.');
+  discard = false;
+  const dialog = page.waitForEvent('dialog');
+  await page.evaluate(() => { location.hash = '/browse'; });
+  assert.match((await dialog).message(), /Discard unsaved/);
+  discard = true;
+  await page.waitForURL('**/s/' + id);
+  await post('/replace-text', { id, text: 'Reports include taxes.' });
+  await button('Save').click();
+  await page.getByText(/Current text · Reports include taxes/).waitFor();
+  assert.equal(await input.inputValue(), 'Reports include discounts.');
+  await input.fill('Reports include taxes and discounts.');
+  await page.route('**/get-statements', route => route.fulfill({ status: 503 }), { times: 1 });
+  await button('Save over current text').click();
+  await button('Retry reload').waitFor();
+  assert.equal((await post('/get-statements', { ids: [id] })).statements[0].text, 'Reports include taxes and discounts.');
+  await post('/replace-text', { id, text: 'Another update arrived.' });
+  await button('Retry reload').click();
+  await page.locator('.stmt-text').filter({ hasText: 'Another update arrived.' }).waitFor();
+
+  await button('Propose as draft').click();
+  await page.locator('.stmt-head .stmt-edit-btn').click();
+  await input.fill('My proposal.');
+  discard = false;
+  const confirmMode = page.waitForEvent('dialog');
+  await button('Write live').click();
+  assert.match((await confirmMode).message(), /Discard unsaved/);
+  assert.equal(await input.inputValue(), 'My proposal.');
+  discard = true;
+  await button('Cancel').click();
+  await button('Write live').click();
+  const { draft_id } = await post('/open-draft', { title: 'Revised proposal' });
+  for (const text of ['First proposal.', 'Revised proposal.']) {
+    await post('/replace-text', { id, draft_id, text, expected_text: 'Another update arrived.' });
+  }
+  await go('drafts/' + draft_id);
+  await button('Approve and apply').click();
+  await page.getByText(/The operations were applied/).waitFor();
+  assert.equal((await post('/get-statements', { ids: [id] })).statements[0].text, 'Revised proposal.');
+}
+
 async function homeRetry() {
   await page.route('**/api/queue-summary*', route => route.fulfill({ status: 503 }), { times: 1 });
   await go('');
@@ -148,6 +236,7 @@ try {
   await generateAndRecover();
   await editTwoOperations();
   await retryDataRefresh();
+  await safeEditing();
   assert.deepEqual(errors, []);
   console.log('Browser journeys passed');
 } catch (error) {

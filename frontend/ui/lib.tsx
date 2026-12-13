@@ -1,8 +1,8 @@
 // Shared primitives: icons, tags, statement text, page chrome, error boundary.
 import { Component, createContext, useContext, useEffect, useState, type ErrorInfo, type ReactNode, type SVGProps } from 'react';
-import { editStatement, errorMessage, getAskExternal, isAuthError, type Me } from './api';
-import { layerOf, refreshStatement, substrate, type Entity, type Statement } from './data';
-import { Link, useRouter } from './router';
+import { HttpError, editStatement, errorMessage, getAskExternal, isAuthError, type Me } from './api';
+import { invalidateSubstrate, layerOf, refreshStatement, substrate, type Entity, type Statement } from './data';
+import { Link, useRouter, useUnsavedChanges } from './router';
 import { dataOf, useAsync, useOnSettingsSaved } from './use-async';
 
 /* ---------------- Substrate reload ----------------
@@ -184,7 +184,7 @@ export function StatementText({ statement, className }: { statement: Pick<Statem
 /* ---------------- Editable statement text ----------------
    Saves through replace_text: writers and admins write live, drafters stage a
    draft op, and the result says which happened. */
-type EditNote = { kind: 'saved' } | { kind: 'staged'; draftId: string };
+type EditNote = { kind: 'saved'; pending: boolean } | { kind: 'staged'; draftId: string };
 
 function violationText(v: unknown): string {
   if (typeof v === 'string') return v;
@@ -207,33 +207,56 @@ export function EditableStatementText({ statement, className, onSaved, compact, 
   const [violations, setViolations] = useState<unknown[] | null>(null);
   const [note, setNote] = useState<EditNote | null>(null);
   const [shown, setShown] = useState(statement);
+  const [conflict, setConflict] = useState(false);
+  const [reloadFailed, setReloadFailed] = useState(false);
+  useUnsavedChanges(editing && val !== shown.text);
   if (shown.id !== statement.id) { setShown(statement); setNote(null); setEditing(false); }
 
-  const begin = () => { setVal(shown.text); setEditing(true); setErr(null); setViolations(null); setNote(null); };
+  const begin = () => { setConflict(false); setVal(shown.text); setEditing(true); setErr(null); setViolations(null); setNote(null); };
   const cancel = () => { setEditing(false); setErr(null); setViolations(null); };
+
+  const reload = async () => {
+    setBusy(true);
+    try {
+      const fresh = await refreshStatement(statement.id);
+      if (!fresh) throw new Error('Statement no longer exists.');
+      setShown(fresh);
+      setReloadFailed(false);
+      onSaved?.();
+    } catch {
+      invalidateSubstrate();
+      setReloadFailed(true);
+    } finally { setBusy(false); }
+  };
 
   const save = async (force: boolean) => {
     const text = val.trim();
     if (!text || busy) return;
     setBusy(true); setErr(null); setViolations(null);
     try {
-      const res = await editStatement(statement.id, text, force);
+      const res = await editStatement(statement.id, text, shown.text, force);
       if (res.status === 'rejected') { setViolations(res.violations); return; }
       if (res.status === 'staged') { setEditing(false); setNote({ kind: 'staged', draftId: res.draftId }); onSaved?.(); return; }
-      const fresh = await refreshStatement(statement.id);
-      setShown(fresh || { ...shown, text });
-      setEditing(false); setNote({ kind: 'saved' }); onSaved?.();
+      setShown({ ...shown, text });
+      setEditing(false); setNote({ kind: 'saved', pending: res.pending });
+      await reload();
     } catch (e) {
+      if (e instanceof HttpError && e.status === 409) {
+        setConflict(true); setViolations(null); await reload(); return;
+      }
       setErr(isAuthError(e) ? 'You need write access to edit statements.' : errorMessage(e, 'Save failed.'));
     } finally {
       setBusy(false);
     }
   };
 
+  const retry = reloadFailed && <span role="alert">Could not reload the statement. <button className="btn sm" disabled={busy} onClick={reload}>Retry reload</button></span>;
   if (editing) {
     return (
       <div className="stmt-edit" onClick={e => e.stopPropagation()}>
-        <textarea className="stmt-edit-area" value={val} autoFocus spellCheck={false} aria-label="Statement text"
+        {conflict && <Notice tone="warn">This statement changed. Your edit is still below.
+          {reloadFailed ? retry : <p>Current text · {shown.text}</p>}</Notice>}
+        <textarea disabled={busy} className="stmt-edit-area" value={val} autoFocus spellCheck={false} aria-label="Statement text"
           rows={compact ? 3 : 4} onChange={e => setVal(e.target.value)} />
         {violations && (
           <div className="notice warn">
@@ -246,8 +269,8 @@ export function EditableStatementText({ statement, className, onSaved, compact, 
         )}
         {err && <p className="form-error" role="alert">{err}</p>}
         <div className="row gap-sm">
-          <button className="btn primary sm" disabled={busy || !val.trim()} onClick={() => save(false)}>
-            <I.check width="14" height="14" />{busy ? 'Saving…' : 'Save'}
+          <button className="btn primary sm" disabled={busy || reloadFailed || !val.trim()} onClick={() => save(false)}>
+            <I.check width="14" height="14" />{busy ? 'Saving…' : conflict ? 'Save over current text' : 'Save'}
           </button>
           {violations && <button className="btn sm" disabled={busy} onClick={() => save(true)} title="Save despite the phrasing-catalog warnings">Save anyway</button>}
           <button className="btn ghost sm" disabled={busy} onClick={cancel}>Cancel</button>
@@ -262,8 +285,9 @@ export function EditableStatementText({ statement, className, onSaved, compact, 
         ? <p className={className}>{highlight(shown.text, highlightQuery)}</p>
         : <StatementText statement={shown} className={className} />}
       <div className="stmt-editable-foot" onClick={e => e.stopPropagation()}>
-        <button className="stmt-edit-btn" onClick={begin} title="Edit this statement's text"><I.edit width="13" height="13" />edit</button>
-        {note?.kind === 'saved' && <span className="stmt-edit-tag saved"><I.check width="12" height="12" />saved · re-embedded</span>}
+        <button className="stmt-edit-btn" disabled={busy || reloadFailed} onClick={begin} title="Edit this statement's text"><I.edit width="13" height="13" />edit</button>
+        {note?.kind === 'saved' && <span className="stmt-edit-tag saved"><I.check width="12" height="12" />saved · {note.pending ? 'indexing pending' : 're-embedded'}</span>}
+        {retry}
         {note?.kind === 'staged' && (
           <button className="stmt-edit-tag staged" onClick={() => go({ view: 'draft', id: note.draftId })}>
             <I.prov width="12" height="12" />staged in a draft → review

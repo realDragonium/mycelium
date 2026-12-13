@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { getMyDraft, PROPOSAL_CHANGED, setProposing, type Me } from './api';
 import { I } from './lib';
-import { Link } from './router';
+import { canLeave, Link } from './router';
 import { dataOf, useAsync } from './use-async';
 
 const KEY = 'mycelium.proposeAsDraft';
@@ -21,6 +21,7 @@ export function useProposeMode(me: Me): [boolean, (on: boolean) => void] {
   const on = stored && mayPropose(me);
   setProposing(on);
   const set = useCallback((next: boolean) => {
+    if (!canLeave()) return;
     try { localStorage.setItem(KEY, next ? 'on' : 'off'); } catch { /* storage blocked: keep in memory */ }
     setStored(next);
   }, []);
