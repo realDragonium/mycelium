@@ -161,9 +161,13 @@ focus both show a concept picker from `GET /api/graph/concepts`, and the
 statement graph around a focus loads only that neighbourhood from
 `GET /api/graph/neighbourhood?focus=<id>`. Find uses statement search and server-side
 entity search, including literal alias matches in grep mode. Ask loads citation
-titles in one batch from `POST /get-statements`. Both work without the full
-knowledge base. Browse, record details, the full graphs, the focused entity map,
-draft details, activity and documents still share the in-memory index loaded
+titles in one batch from `POST /get-statements`. Following a citation and going Back restores the
+answer from this tab's last 20 answers. Ask again starts a fresh request.
+Browse remembers the selected table, filters and scroll position per history
+entry. Record pages request a fresh neighbourhood including context such as
+containment, systems and conditions. Documents load their own sources and
+concept suggestions. Browse, the full graphs, the focused entity map,
+draft details and activity still share the in-memory index loaded
 from `GET /api/data`. Approval invalidates it for the next screen that needs it.
 
 Knowledge health counts on the server. Admins can refresh Background work to

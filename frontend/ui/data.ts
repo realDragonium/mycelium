@@ -125,8 +125,8 @@ function fromWire(raw: RawDump): SubstrateData {
 
 // The part of the dump around one entity or statement, for a graph that
 // opens on it without loading everything.
-export async function loadNeighbourhood(focus: string): Promise<{ data: SubstrateData; index: SubstrateIndex }> {
-  const data = fromWire(await getJSON<RawDump>(`/api/graph/neighbourhood?focus=${encodeURIComponent(focus)}`));
+export async function loadNeighbourhood(focus: string, detail = false, signal?: AbortSignal): Promise<{ data: SubstrateData; index: SubstrateIndex }> {
+  const data = fromWire(await getJSON<RawDump>(`/api/graph/neighbourhood?focus=${encodeURIComponent(focus)}` + (detail ? '&detail=true' : ''), signal));
   return { data, index: buildIndex(data) };
 }
 
@@ -141,14 +141,6 @@ export const loadGraphConcepts = () => getJSON<{ concepts: ConceptDegree[]; stat
 export async function loadKindGlosses(): Promise<void> {
   const kinds = await postJSON<RawStatementKind[]>('/list-statement-kinds', {}).catch((): RawStatementKind[] => []);
   substrate.glosses = new Map(kinds.map(k => [k.kind, k.description || k.when_to_use || '']));
-}
-
-// Entities any of whose names contains the query, case-insensitively.
-export function matchEntities(query: string, limit = 8): Entity[] {
-  const q = query.trim().toLowerCase();
-  const idx = substrate.index;
-  return !q ? [] : substrate.data.entities.filter(e =>
-    e.name.toLowerCase().includes(q) || (idx.namesByEntity[e.id] || []).some(n => n.text.toLowerCase().includes(q))).slice(0, limit);
 }
 
 let first: Promise<void> | null = null;
@@ -196,6 +188,7 @@ export async function refreshStatement(id: string): Promise<Statement | null> {
   if (!rec) return null;
   const mentions = [...new Set(rec.mentions.map(m => m.entity_id))];
   const next: Statement = { id, kind: rec.kind, text: rec.text, system: rec.system?.entity_id ?? null, title: titleOf(rec.text), mentions };
+  if (!loaded) return next;
   substrate.data = { ...substrate.data, statements: substrate.data.statements.map(s => s.id === id ? next : s) };
   substrate.index = buildIndex(substrate.data);
   return next;

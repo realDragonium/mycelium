@@ -1,7 +1,7 @@
 // Shared primitives: icons, tags, statement text, page chrome, error boundary.
-import { Component, createContext, useContext, useEffect, useState, type ErrorInfo, type ReactNode, type SVGProps } from 'react';
-import { HttpError, editStatement, errorMessage, getAskExternal, isAuthError, type Me } from './api';
-import { invalidateSubstrate, layerOf, refreshStatement, substrate, type Entity, type Statement } from './data';
+import { Component, createContext, useContext, useCallback, useEffect, useState, type ErrorInfo, type ReactNode, type SVGProps } from 'react';
+import { searchEntities, HttpError, editStatement, errorMessage, getAskExternal, isAuthError, type Me } from './api';
+import { invalidateSubstrate, layerOf, refreshStatement, substrate, type SubstrateIndex, type Entity, type Statement } from './data';
 import { Link, useRouter, useUnsavedChanges } from './router';
 import { dataOf, useAsync, useOnSettingsSaved } from './use-async';
 
@@ -146,9 +146,19 @@ export function ScoreMeter({ score }: { score: number | null }) {
   );
 }
 
+export const RecordIndex = createContext<SubstrateIndex | null>(null);
+export const useRecordIndex = () => useContext(RecordIndex) ?? substrate.index;
+
+export function useEntityMatches(query: string) {
+  const q = query.trim();
+  const { state } = useAsync(useCallback((signal: AbortSignal) =>
+    q ? searchEntities(q, signal, true) : Promise.resolve([]), [q]));
+  return state.status === 'ready' ? state.data : [];
+}
+
 /* ---------------- Statement text with inline entity mentions ---------------- */
 export function StatementText({ statement, className }: { statement: Pick<Statement, 'text' | 'mentions'>; className?: string }) {
-  const idx = substrate.index;
+  const idx = useRecordIndex();
   const { text } = statement;
   const surfaces: { surface: string; entity: Entity }[] = [];
   for (const id of statement.mentions) {

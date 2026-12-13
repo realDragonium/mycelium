@@ -7,7 +7,7 @@ import { BrowseScreen } from './browse';
 import { DocumentationWorkspace, UPDATES_SEEN } from './documentation-workspace';
 import { DraftReview, DraftsList } from './draft-review';
 import { EntitiesGraph } from './entities-graph';
-import { EntityDetail, StatementDetail } from './inspect';
+import { RecordDetail } from './inspect';
 import { FindResults } from './find';
 import { CommandBar } from './command-bar';
 import { GlossaryScreen } from './glossary';
@@ -170,7 +170,7 @@ function BlockedWorkBanner() {
 /* ---------------- Screen for a route ---------------- */
 type ScreenProps = { route: Route; queue: Async<QueueSummary>; refreshQueue: () => void; ingestion: ReturnType<typeof useIngestion>; refresh: () => Promise<void> };
 
-const FULL_DATA: View[] = ['browse', 'statement', 'entity', 'documentation', 'draft', 'activity'];
+const FULL_DATA: View[] = ['browse', 'draft', 'activity'];
 
 function Screen(props: ScreenProps) {
   const { route } = props;
@@ -179,7 +179,7 @@ function Screen(props: ScreenProps) {
     || (route.view === 'graph' && route.all)
     || (route.view === 'entities' && (route.all || route.focus));
   if (needsDump) return <NeedsData load={ensureSubstrate}>{screen}</NeedsData>;
-  if (route.view === 'find' || route.view === 'health' || (route.view === 'settings' && route.section === 'audiences')) {
+  if (route.view === 'statement' || route.view === 'entity' || route.view === 'find' || route.view === 'health' || (route.view === 'settings' && route.section === 'audiences')) {
     return <NeedsData load={loadKindGlosses}>{screen}</NeedsData>;
   }
   return screen;
@@ -204,8 +204,7 @@ function RouteScreen({ route, queue, refreshQueue, ingestion, refresh }: ScreenP
     case 'entities':
       if (!route.all && !route.focus) return <GraphPicker view="entities" />;
       return <EntitiesGraph focusId={route.focus} scope={<GraphScope view="entities" label={route.all ? null : `Around ${substrate.index.entities[route.focus ?? '']?.name ?? route.focus}`} />} />;
-    case 'statement': return <StatementDetail id={route.id} />;
-    case 'entity': return <EntityDetail id={route.id} />;
+    case 'statement': case 'entity': return <RecordDetail kind={route.view} id={route.id} />;
     case 'documentation': return <DocumentationWorkspace updates={dataOf(queue)?.document_updates ?? 0} refreshQueue={refreshQueue} />;
     case 'ingest': return <IngestSurface ingestion={ingestion} />;
     case 'drafts': return <DraftsList filter={route.filter} />;

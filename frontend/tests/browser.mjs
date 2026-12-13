@@ -74,12 +74,23 @@ async function focusedReads() {
   await page.reload();
   await page.locator('.entity-strip').getByText('Workspace export', { exact: true }).waitFor();
   await page.locator('.r-text').filter({ hasText: /invoices/ }).first().waitFor();
-  await page.route('**/ask', route => route.fulfill({ json: {
+  let asks = 0;
+  await page.route('**/ask', route => { asks++; return route.fulfill({ json: {
     outcome: 'answered', answer: 'Yes, invoices are included.', confidence: 'high',
     interpretation: { as_asked: 'Do exports include invoices?' }, provenance: [statement_id], gaps: [],
-  } }));
+  } }); });
   await go('ask?q=Do+exports+include+invoices');
   await page.locator('.pv-title').filter({ hasText: /Workspace exports/ }).waitFor();
+  await page.locator('.prov-item').first().click();
+  await page.locator('.stmt-head').waitFor();
+  await page.goBack();
+  await page.locator('.pv-title').filter({ hasText: /Workspace exports/ }).waitFor();
+  assert.equal(asks, 1);
+  await button('Ask again').click();
+  await page.locator('.pv-title').filter({ hasText: /Workspace exports/ }).waitFor();
+  assert.equal(asks, 2);
+  await go('documentation?tab=runs');
+  await page.getByText('Recent generation runs').first().waitFor();
   page.off('request', check);
   assert.deepEqual(dumps, []);
 }
@@ -95,6 +106,8 @@ async function generateAndRecover() {
   await button('Retry').click();
   await button('Read saved revision 1').click();
   await page.getByRole('heading', { name: 'Invoice export guide' }).first().waitFor();
+  await page.getByText('Sources and review', { exact: true }).click();
+  await page.locator('.docw-sources').filter({ hasText: 'Workspace exports' }).waitFor();
 }
 
 async function editTwoOperations() {
@@ -122,14 +135,28 @@ async function retryDataRefresh() {
   await button('new entity').click();
   await page.getByLabel('Entity name', { exact: true }).fill('Reports');
   await button('Create entity').click();
-  await page.route('**/api/data', route => route.fulfill({ status: 503 }), { times: 1 });
+  await page.route('**/api/graph/neighbourhood*', route => route.fulfill({ status: 503 }), { times: 1 });
   await button('Reload data').click();
   const error = page.getByText(/Could not reload data/);
   await error.waitFor();
-  const retry = page.waitForResponse('**/api/data');
+  const retry = page.waitForResponse('**/api/graph/neighbourhood*');
   await button('Reload data').click();
   assert.equal((await retry).status(), 200);
   await error.waitFor({ state: 'hidden' });
+}
+
+async function browseAndReturn() {
+  await go('browse');
+  await page.getByRole('tab', { name: /Entities/ }).click();
+  await page.getByRole('row').filter({ hasText: 'Workspace export' }).first().click();
+  await page.locator('.entity-name').waitFor();
+  await page.goBack();
+  await page.getByRole('tab', { name: /Entities/, selected: true }).waitFor();
+  const { statement_id } = await post('/upsert-statement', { kind: 'event', text: 'Transfers support deposits.', links: [] });
+  await go('find?mode=grep&q=deposits');
+  await page.locator('.r-text').filter({ hasText: 'deposits' }).click();
+  await page.waitForURL('**/s/' + statement_id);
+  await page.locator('.stmt-head').filter({ hasText: 'deposits' }).waitFor();
 }
 
 async function safeEditing() {
@@ -177,6 +204,7 @@ try {
   await editTwoOperations();
   await retryDataRefresh();
   await safeEditing();
+  await browseAndReturn();
   assert.deepEqual(errors, []);
   console.log('Browser journeys passed');
 } catch (error) {

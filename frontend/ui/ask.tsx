@@ -245,11 +245,28 @@ type Phase =
   | { phase: 'done'; result: AskView }
   | { phase: 'error'; detail: string; cancelled: boolean };
 
+// Keep answer text in this tab's memory. History entries carry only a key.
+const answers = new Map<string, AskView>();
+
+function rememberAnswer(result: AskView) {
+  const key = crypto.getRandomValues(new Uint32Array(2)).join('-');
+  answers.set(key, result);
+  history.replaceState({ answer: key }, '');
+  const oldest = answers.keys().next();
+  if (answers.size > 20 && !oldest.done) answers.delete(oldest.value);
+}
+
 export function AskSurface({ query }: { query: string }) {
   const external = useAskExternal();
   const { go } = useRouter();
-  const [asked, setAsked] = useState(query);
-  const [state, setState] = useState<Phase>(() => ({ phase: 'working', startedAt: Date.now() }));
+  const [restored] = useState(() => {
+    const entry: unknown = history.state;
+    return entry && typeof entry === 'object' && 'answer' in entry && typeof entry.answer === 'string'
+      ? answers.get(entry.answer) : undefined;
+  });
+  const [asked, setAsked] = useState(restored?.question ?? query);
+  const [state, setState] = useState<Phase>(() => restored
+    ? { phase: 'done', result: restored } : { phase: 'working', startedAt: Date.now() });
   const [attempt, setAttempt] = useState(0);
   const [progress, setProgress] = useState('');
   const [partial, setPartial] = useState('');
@@ -260,10 +277,12 @@ export function AskSurface({ query }: { query: string }) {
     if (external === true) go({ view: 'find', query, mode: 'semantic' }, { replace: true });
   }, [external, go, query]);
 
+  const working = state.phase === 'working';
+
   // A new run starts whenever the question or attempt changes; its state is
   // reset by the handlers that trigger it, so the effect only subscribes.
   useEffect(() => {
-    if (external !== false) return;
+    if (external !== false || !working) return;
     const controller = new AbortController();
     active.current = controller;
     const onEvent = (event: AskEvent) => {
@@ -276,7 +295,9 @@ export function AskSurface({ query }: { query: string }) {
       clearInterval(tick);
       if (controller.signal.aborted) return;
       setPartial('');
-      setState({ phase: 'done', result: raw.outcome === 'answered' ? adaptAnswered(raw, asked) : adaptClarification(raw, asked) });
+      const result = raw.outcome === 'answered' ? adaptAnswered(raw, asked) : adaptClarification(raw, asked);
+      rememberAnswer(result);
+      setState({ phase: 'done', result });
     }, (err: unknown) => {
       clearInterval(tick);
       const cancelled = err instanceof DOMException && err.name === 'AbortError';
@@ -289,13 +310,13 @@ export function AskSurface({ query }: { query: string }) {
       });
     });
     return () => { clearInterval(tick); controller.abort(); };
-  }, [asked, attempt, external]);
+  }, [asked, attempt, external, working]);
 
   const restart = (question: string) => {
+    history.replaceState(null, '');
     setProgress(''); setPartial(''); setState({ phase: 'working', startedAt: Date.now() });
     if (question === asked) setAttempt(a => a + 1); else setAsked(question);
   };
-  const working = state.phase === 'working';
   if (external !== false) return null;
 
   return (
@@ -304,6 +325,7 @@ export function AskSurface({ query }: { query: string }) {
         <div className="ask-q">
           <div className="aq-label"><span className="dot" />question</div>
           <h1 className="aq-text">{asked}</h1>
+          {state.phase === 'done' && <button className="btn sm" onClick={() => restart(asked)}>Ask again</button>}
         </div>
 
         {working && (
