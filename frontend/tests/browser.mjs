@@ -193,12 +193,34 @@ async function retryDataRefresh() {
 }
 
 async function browseAndReturn() {
+  const dumps = [];
+  const check = request => { if (new URL(request.url()).pathname === '/api/data') dumps.push(request.url()); };
+  page.on('request', check);
+  await go('activity');
+  await page.reload();
+  await page.locator('.col-title').last().click();
+  await page.locator('.activity-context').waitFor();
+  await go('drafts?filter=all');
+  const draftSearch = page.getByRole('searchbox', { name: /Search by title/ });
+  await draftSearch.fill('Next draft');
+  await draftSearch.press('Enter');
+  await page.locator('.list-row').filter({ hasText: 'Next draft' }).click();
+  await page.getByRole('heading', { name: 'Next draft' }).waitFor();
+  await page.goBack();
+  await page.locator('.list-row').filter({ hasText: 'Next draft' }).waitFor();
+  assert.equal(await draftSearch.inputValue(), 'Next draft');
   await go('browse');
   await page.getByRole('tab', { name: /Entities/ }).click();
+  const search = page.getByRole('searchbox', { name: 'Search records' });
+  await search.fill('workspace');
+  await search.press('Enter');
   await page.getByRole('row').filter({ hasText: 'Workspace export' }).first().click();
   await page.locator('.entity-name').waitFor();
   await page.goBack();
   await page.getByRole('tab', { name: /Entities/, selected: true }).waitFor();
+  assert.equal(await search.inputValue(), 'workspace');
+  page.off('request', check);
+  assert.deepEqual(dumps, []);
   const { statement_id } = await post('/upsert-statement', { kind: 'event', text: 'Transfers support deposits.', links: [] });
   await go('find?mode=grep&q=deposits');
   await page.locator('.r-text').filter({ hasText: 'deposits' }).click();

@@ -12,10 +12,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
-from .. import runtime, server
+from .. import auth, drafts_store, runtime, server
 from ..draft_review_store import Application, Label
 from ..request_timing import TimedRoute
 from ..server import draft_decisions
@@ -24,6 +24,23 @@ from ..server.drafts import submit, withdraw
 from .access import _enforce_curator, _require_principal
 
 router = APIRouter(route_class=TimedRoute)
+
+
+@router.get("/api/draft-queue")
+def draft_queue(
+    request: Request,
+    queue: drafts_store.DraftQueue = "active",
+    page: int = Query(1, ge=1, le=1000000000),
+    q: str = "",
+    submitted_only: bool = False,
+) -> dict[str, object]:
+    _require_principal(request)
+    authors = {
+        r["id"]: r["name"] for r in auth.list_users(runtime.auth_db()) if r["name"]
+    }
+    return drafts_store.draft_queue(
+        runtime.drafts_db(), queue, page, q, authors, submitted_only
+    )
 
 
 @router.get("/api/drafts")
@@ -38,7 +55,6 @@ def list_drafts(
     `label` and `application` to the latest review assessment's.
     """
     _require_principal(request)
-    from .. import drafts_store
 
     conn = runtime.drafts_db()
     status = status or "all"
@@ -59,7 +75,6 @@ def my_open_draft(request: Request) -> dict[str, Any]:
     """The caller's open draft that drafted writes go onto, with its operation
     count, or null. The web app shows it while "Propose as draft" is on."""
     p = _require_principal(request)
-    from .. import drafts_store
 
     conn = runtime.drafts_db()
     row = drafts_store.find_open_session_draft(conn, auto_draft_session(p), p.id)
@@ -74,7 +89,6 @@ def get_draft_detail(
     draft_id: str, request: Request, preview: bool = False
 ) -> dict[str, Any]:
     _require_principal(request)
-    from .. import drafts_store
 
     conn = runtime.drafts_db()
     row, ops = drafts_store.get_draft_snapshot(conn, draft_id)
@@ -160,7 +174,6 @@ def approve_draft(
     each one under `rejections` so the curator can fix them.
     """
     p = _enforce_curator(request)
-    from .. import drafts_store
 
     try:
         result = server.approve_draft(
@@ -194,7 +207,6 @@ def reject_draft(
     draft_id: str, request: Request, expected_revision: int | None = None
 ) -> dict[str, Any]:
     p = _enforce_curator(request)
-    from .. import drafts_store
 
     if drafts_store.get_draft(runtime.drafts_db(), draft_id) is None:
         raise HTTPException(status_code=404, detail="draft not found")
@@ -214,7 +226,6 @@ def reopen_draft(
 ) -> dict[str, Any]:
     """Return a rejected draft to submitted so it can be decided again."""
     p = _enforce_curator(request, action="reopening a draft")
-    from .. import drafts_store
 
     if drafts_store.get_draft(runtime.drafts_db(), draft_id) is None:
         raise HTTPException(status_code=404, detail="draft not found")

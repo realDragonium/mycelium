@@ -25,8 +25,8 @@ export type Route =
   | { view: 'entity'; id: string }
   | { view: 'documentation' }
   | { view: 'ingest'; run?: string; page?: number }
-  | { view: 'drafts'; filter?: DraftFilter }
-  | { view: 'draft'; id: string; filter?: DraftFilter }
+  | { view: 'drafts'; filter?: DraftFilter; q?: string; page?: number }
+  | { view: 'draft'; id: string; filter?: DraftFilter; q?: string; page?: number }
   | { view: 'gaps' }
   | { view: 'health'; list: HealthList | null }
   | { view: 'media'; show: MediaFilter }
@@ -67,8 +67,9 @@ export function parseHash(hash: string): Route {
     case 'ingest': return { view: 'ingest', run: param('run'), page: Math.max(1, parseInt(param('page'), 10) || 1) };
     case 'drafts': case 'draft': {
       const selected = param('filter');
-      const filter = selected === 'attention' || selected === 'questions' || selected === 'corrections' || selected === 'completed' || selected === 'all' ? selected : 'active';
-      return arg ? { view: 'draft', id: arg, filter } : { view: 'drafts', filter };
+      const filter: DraftFilter = selected === 'attention' || selected === 'questions' || selected === 'corrections' || selected === 'completed' || selected === 'all' ? selected : 'active';
+      const queue = { filter, q: param('q'), page: Math.max(1, parseInt(param('page'), 10) || 1) } as const;
+      return arg ? { view: 'draft', id: arg, ...queue } : { view: 'drafts', ...queue };
     }
     case 'gaps': case 'coverage': return { view: 'gaps' };
     case 'health': return { view: 'health', list: arg && isHealthList(arg) ? arg : null };
@@ -107,7 +108,7 @@ export function routeToHash(route: Route): string {
     case 'ingest': return '#/ingest' + (route.run ? '?run=' + encodeURIComponent(route.run) : route.page && route.page > 1 ? '?page=' + route.page : '');
     case 'drafts': case 'draft': {
       const base = route.view === 'draft' ? '#/drafts/' + e(route.id) : '#/drafts';
-      return route.filter && route.filter !== 'active' ? base + '?filter=' + route.filter : base;
+      return base + query({ filter: route.filter === 'active' ? null : route.filter, q: route.q, page: route.page && route.page > 1 ? route.page : null });
     }
     case 'gaps': return '#/gaps';
     case 'health': return route.list ? `#/health/${route.list}` : '#/health';

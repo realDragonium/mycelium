@@ -130,6 +130,8 @@ ROUTES: dict[tuple[str, str], Parity] = {
     ("PUT", "/api/documentation/prompts"): Tool("edit_prompt_text"),
     ("POST", "/api/documentation/prompts/restore"): Tool("edit_prompt_text"),
     # --- the substrate as the browser loads it --------------------------------
+    ("GET", "/api/browse"): _BOOTSTRAP,
+    ("GET", "/api/draft-queue"): Tool("list_drafts"),
     ("GET", "/api/data"): _BOOTSTRAP,
     ("GET", "/api/graph/concepts"): _BOOTSTRAP,
     ("GET", "/api/graph/neighbourhood"): _BOOTSTRAP,

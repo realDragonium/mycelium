@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from typing import Any, TypedDict
+from typing import Any, Literal, TypedDict
 
 from .kernel import _load_when_tree
 
@@ -25,6 +25,82 @@ def _like_escape(s: str) -> str:
 
 
 GraphData = dict[str, list[dict[str, object]]]
+
+
+BrowseTab = Literal["statement", "entity", "name"]
+
+
+def browse_page(
+    conn: sqlite3.Connection,
+    tab: BrowseTab,
+    page: int,
+    q: str,
+    hidden: list[str],
+    system: str,
+) -> dict[str, object]:
+    size = 50
+    params = {
+        "q": q.strip(),
+        "hidden": json.dumps(hidden),
+        "system": system,
+        "size": size,
+        "offset": (page - 1) * size,
+    }
+    counts = dict(
+        conn.execute("""SELECT (SELECT count(*) FROM statements) AS statement,
+                       (SELECT count(*) FROM entities) AS entity,
+                       (SELECT count(*) FROM names) AS name""").fetchone()
+    )
+    result: dict[str, object] = {"size": size, "counts": counts, "tab": tab}
+    preferred = (
+        """coalesce(p.text, (SELECT min(text) FROM names WHERE entity_id=e.id), e.id)"""
+    )
+    if tab == "statement":
+        result["kinds"] = dict(
+            conn.execute("SELECT kind, count(*) FROM statements GROUP BY kind")
+        )
+        result["systems"] = [
+            dict(r)
+            for r in conn.execute(f"""
+            SELECT s.system_entity_id AS id, {preferred} AS name, count(*) AS total
+            FROM statements s LEFT JOIN entities e ON e.id=s.system_entity_id
+            LEFT JOIN names p ON p.id=e.preferred_name_id
+            GROUP BY s.system_entity_id ORDER BY name COLLATE NOCASE""")
+        ]
+        fields = """s.id, s.kind, s.text, s.system_entity_id AS system,
+            (SELECT count(*) FROM statement_links WHERE from_statement_id=s.id) AS outgoing,
+            (SELECT count(*) FROM statement_links WHERE to_statement_id=s.id) AS incoming,
+            (SELECT count(DISTINCT n.entity_id) FROM statement_mentions m
+             JOIN names n ON n.id=m.name_id WHERE m.statement_id=s.id) AS mentions"""
+        source = """FROM statements s WHERE s.kind NOT IN (SELECT value FROM json_each(:hidden))
+            AND (:system='all' OR coalesce(s.system_entity_id, 'main')=:system)
+            AND (:q='' OR instr(lower(s.id),lower(:q)) OR instr(lower(s.text),lower(:q)))"""
+        order = "s.rowid"
+    elif tab == "entity":
+        fields = f"""e.id, {preferred} AS name, e.description,
+            (SELECT count(*) FROM names WHERE entity_id=e.id) AS aliases,
+            (SELECT count(DISTINCT m.statement_id) FROM names n JOIN statement_mentions m
+             ON m.name_id=n.id WHERE n.entity_id=e.id) AS mentioned"""
+        source = """FROM entities e LEFT JOIN names p ON p.id=e.preferred_name_id
+            WHERE :q='' OR instr(lower(e.id),lower(:q)) OR instr(lower(e.description),lower(:q))
+            OR EXISTS (SELECT 1 FROM names WHERE entity_id=e.id AND instr(lower(text),lower(:q)))"""
+        order = "e.rowid"
+    else:
+        fields = f"n.id, n.text, n.entity_id AS entity, {preferred} AS name"
+        source = """FROM names n JOIN entities e ON n.entity_id=e.id
+            LEFT JOIN names p ON p.id=e.preferred_name_id
+            WHERE :q='' OR instr(lower(n.id),lower(:q)) OR instr(lower(n.text),lower(:q))
+            OR instr(lower(e.id),lower(:q))"""
+        order = "n.rowid"
+    result["total"] = conn.execute(f"SELECT count(*) {source}", params).fetchone()[0]
+    result["rows"] = [
+        dict(row)
+        for row in conn.execute(
+            f"SELECT {fields} {source} ORDER BY {order} LIMIT :size OFFSET :offset",
+            params,
+        )
+    ]
+    return result
 
 
 def substrate_dump(conn: sqlite3.Connection) -> GraphData:
@@ -109,6 +185,54 @@ def dump_neighbourhood(
             )
         )
     return _graph_data(conn, statement_ids, entity_ids)
+
+
+def activity_graph(
+    conn: sqlite3.Connection,
+    targets: list[tuple[str, str]],
+    selected: tuple[str, str] | None,
+) -> GraphData:
+    """Labels for the visible events and four neighbours per side for the selected event."""
+    statements = {i for k, i in targets if k == "statement"}
+    entities = {i for k, i in targets if k == "entity"}
+    names = dict(
+        conn.execute(
+            "SELECT id,entity_id FROM names WHERE id IN (SELECT value FROM json_each(?))",
+            (json.dumps([i for k, i in targets if k == "name"]),),
+        )
+    )
+    entities.update(names.values())
+    if selected:
+        kind, target = selected
+        endpoints = target.split("|")[:2]
+        anchors = []
+        if kind == "name" and target in names:
+            anchors = [("entity", names[target])]
+        elif kind == "entity_statement_link":
+            anchors = list(zip(("entity", "statement"), endpoints, strict=False))
+        elif kind.removesuffix("_link") in ("statement", "entity"):
+            anchors = [(kind.removesuffix("_link"), i) for i in endpoints]
+        for table, anchor in anchors:
+            ids = statements if table == "statement" else entities
+            ids.add(anchor)
+            for a, b in (("from", "to"), ("to", "from")):
+                ids.update(
+                    row[0]
+                    for row in conn.execute(
+                        f"SELECT {b}_{table}_id FROM {table}_links WHERE {a}_{table}_id=? ORDER BY rowid LIMIT 4",
+                        (anchor,),
+                    )
+                )
+            if table == "entity":
+                statements.update(
+                    row[0]
+                    for row in conn.execute(
+                        """SELECT DISTINCT m.statement_id FROM names n JOIN statement_mentions m ON m.name_id=n.id
+                       WHERE n.entity_id=? LIMIT 4""",
+                        (anchor,),
+                    )
+                )
+    return _graph_data(conn, sorted(statements), entities)
 
 
 def review_graph(
