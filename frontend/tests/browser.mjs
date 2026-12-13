@@ -132,6 +132,25 @@ async function generateAndRecover() {
   await page.getByRole('heading', { name: 'Invoice export guide' }).first().waitFor();
   await page.getByText('Sources and review', { exact: true }).click();
   await page.locator('.docw-sources').filter({ hasText: 'Workspace exports' }).waitFor();
+  await page.route('**/api/documentation/options', route => route.fulfill({ status: 503 }), { times: 1 });
+  await go('documentation?tab=runs');
+  const search = page.getByRole('searchbox', { name: /Search prompts/ });
+  await search.fill('invoice');
+  await search.press('Enter');
+  await page.getByRole('search').getByText('Clear').waitFor();
+  await page.getByLabel('Run status').selectOption('failed');
+  await page.waitForURL(/status=failed/);
+  const refused = page.locator('.docw-list button').filter({ hasText: 'Write an invoice' });
+  await refused.click();
+  await page.getByText(/Could not load writing options/).waitFor();
+  await page.getByRole('link', { name: 'Open replacement run' }).waitFor();
+  await page.goBack();
+  await refused.waitFor();
+  assert.equal(await search.inputValue(), 'invoice');
+  assert.equal(await page.getByLabel('Run status').inputValue(), 'failed');
+  await go('documentation');
+  await page.getByLabel('Document status').selectOption('unpublished');
+  await page.locator('.docw-list').getByText('Invoice export guide').waitFor();
 }
 
 async function editTwoOperations() {

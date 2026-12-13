@@ -21,15 +21,16 @@ from .. import (
     product_settings,
 )
 from ..docgen import site
+from ..docs_store import RunFilter
 from ..runtime import caller, db, drafts_db
 from .documentation import (
     get_document_revision,
     list_document_revisions,
     list_documentation_destinations,
     list_documentation_models,
-    list_documentation_runs,
     list_generated_documents,
     retry_documentation_run,
+    run_history,
 )
 from .registry import tool
 
@@ -70,12 +71,17 @@ DocumentationList = Literal[
 @tool(role="reader")
 def list_documentation(
     kind: DocumentationList = "documents",
+    page: int | None = None,
+    q: str = "",
+    status: RunFilter = "all",
 ) -> dict[str, object]:
     """List what the Documents workspace shows.
 
     `documents`: every generated document with its profile, type, concept,
     revision and whether it is out of date. `runs`: recent documentation
-    runs with their status. `destinations`: the configured places documents
+    runs with their status. For runs, use q for a prompt, profile, title
+    or ID and status to narrow results. Set page (starting at 1) to get
+    50 runs with a total instead of only the latest 100. `destinations`: the configured places documents
     are delivered to. `options`: the models a run may use, the writing
     profiles with their document types and the audience each writes for,
     the longest request allowed and whether the caller may start runs.
@@ -84,7 +90,7 @@ def list_documentation(
     if kind == "documents":
         return list_generated_documents()
     if kind == "runs":
-        return list_documentation_runs()
+        return run_history(page, q, status)
     if kind == "destinations":
         return list_documentation_destinations()
     if kind == "options":

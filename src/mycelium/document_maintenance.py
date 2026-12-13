@@ -543,10 +543,15 @@ class Entry(BaseModel):
 
 class Feed(BaseModel):
     entries: list[Entry]
+    as_of: str
 
 
 def feed(conn: sqlite3.Connection, now: datetime | None = None) -> Feed:
-    return Feed(entries=[_entry(*item) for item in _updates(conn, now)])
+    snapshot = now or datetime.now(UTC)
+    return Feed(
+        as_of=timestamps.of(snapshot),
+        entries=[_entry(*item) for item in _updates(conn, snapshot)],
+    )
 
 
 def count_updates(conn: sqlite3.Connection, seen: str) -> int:
@@ -571,16 +576,12 @@ def _updates(
         "AND i.key = 'stale:' || m.document_id || ':r' || m.revision "
         "WHERE m.action IS NOT NULL ORDER BY m.acted_at DESC"
     )
-    count = 0
     for row in rows:
         state = _state(row)
         at = str(row["finished_at"] or row["acted_at"])
         waiting = _waiting(row, state)
         if waiting or at >= since:
             yield row, state, at, waiting
-            count += 1
-            if count == 100:
-                break
 
 
 def _state(row: sqlite3.Row) -> State:

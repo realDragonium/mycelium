@@ -42,7 +42,7 @@ import sqlite3
 import uuid as _uuid
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import NamedTuple
+from typing import Literal, NamedTuple
 
 from . import agent_tasks, doc_plans, errors, timestamps
 
@@ -698,15 +698,39 @@ def get_run(conn: sqlite3.Connection, run_id: str) -> sqlite3.Row | None:
     return row
 
 
+RunFilter = Literal["all", "active", "agent", "failed", "delivery_failed", "written"]
+
+
+def run_page(
+    conn: sqlite3.Connection, limit: int, offset: int, q: str, status: RunFilter
+) -> tuple[list[sqlite3.Row], int]:
+    condition = {
+        "all": "1",
+        "active": "r.finished_at IS NULL",
+        "agent": "r.provider='agent' AND r.finished_at IS NULL",
+        "failed": "r.outcome IN ('failed','nothing_written')",
+        "delivery_failed": "r.delivery='failed'",
+        "written": "r.outcome='document_written'",
+    }[status]
+    source = f"""FROM documentation_runs r
+        LEFT JOIN generated_documents d ON d.id=r.document_id
+        WHERE {condition} AND (:q='' OR instr(lower(r.prompt),:q) OR instr(lower(r.id),:q)
+            OR instr(lower(r.guideline_set),:q) OR instr(lower(r.document_type),:q)
+            OR instr(lower(d.title),:q) OR instr(lower(r.target_document_id),:q)
+            OR instr(lower(r.document_id),:q))"""
+    params = {"q": q.strip().lower(), "limit": limit, "offset": offset}
+    total = conn.execute("SELECT COUNT(*) " + source, params).fetchone()[0]
+    rows = conn.execute(
+        _RUN_COLUMNS
+        + source
+        + " ORDER BY r.created_at DESC, r.id DESC LIMIT :limit OFFSET :offset",
+        params,
+    ).fetchall()
+    return rows, total
+
+
 def list_runs(conn: sqlite3.Connection, limit: int = 100) -> list[sqlite3.Row]:
-    return list(
-        conn.execute(
-            _RUN_COLUMNS + "FROM documentation_runs AS r "
-            "LEFT JOIN generated_documents AS d ON d.id = r.document_id "
-            "ORDER BY r.created_at DESC, r.id DESC LIMIT ?",
-            (limit,),
-        ).fetchall()
-    )
+    return run_page(conn, limit, 0, "", "all")[0]
 
 
 def count_active(conn: sqlite3.Connection) -> int:

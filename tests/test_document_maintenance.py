@@ -121,13 +121,44 @@ def _revision(document: str) -> int:
     return int(row["current_revision"])
 
 
+def test_all_outstanding_updates_and_paged_history(client):
+    conn = runtime.drafts_db()
+    stamp = timestamps.now()
+    with conn:
+        for i in range(101):
+            doc = f"doc_{i}"
+            conn.execute(
+                "INSERT INTO generated_documents(id,slug,title,body,created_at,updated_at) VALUES (?,?,?,'',?,?)",
+                (doc, doc, doc, stamp, stamp),
+            )
+            conn.execute(
+                """INSERT INTO document_maintenance(document_id,revision,guideline_set,changes,changed_at,action,acted_at)
+                VALUES (?,1,'public','[]',?,'auto-revise',?)""",
+                (doc, stamp, stamp),
+            )
+            conn.execute(
+                "INSERT INTO documentation_runs(id,prompt,provider,created_at) VALUES (?,?,'agent',?)",
+                (f"run_{i}", "Exports", stamp),
+            )
+    feed = client.get("/api/documentation/maintenance").json()
+    assert len(feed["entries"]) == 101
+    assert document_maintenance.count_updates(conn, feed["as_of"]) == 101
+    path = "/api/documentation/runs?status=agent&q=export&page="
+    pages = [client.get(path + str(page)).json() for page in (1, 2, 3)]
+    assert [len(p["runs"]) for p in pages] == [50, 50, 1]
+    assert len({r["id"] for p in pages for r in p["runs"]}) == pages[0]["total"] == 101
+    assert (
+        client.get("/api/documentation/runs?status=failed&page=1").json()["total"] == 0
+    )
+
+
 def test_manual_profiles_are_left_alone(client):
     _profile(None)
     document, statement = _document()
     _edit(statement, "Admins can export invoices as CSV or PDF.")
 
     assert _sweep(T0 + timedelta(days=1)) == []
-    assert client.get("/api/documentation/maintenance").json() == {"entries": []}
+    assert client.get("/api/documentation/maintenance").json()["entries"] == []
     plan = client.get("/api/documentation/plans/public").json()
     assert [item["document_id"] for item in plan["stale"]] == [document]
 

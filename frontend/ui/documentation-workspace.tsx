@@ -1,11 +1,12 @@
 import React from 'react';
 import { errorMessage, getJSON, postJSON } from './api';
-import { useAsync } from './use-async';
-import { LoadError, Loading, PageHeader, useEntityMatches } from './lib';
+import { PageControls, SearchList, useListPosition } from './pagination';
+import { dataOf, useAsync } from './use-async';
+import { LoadError, Loading, PageHeader, useEntityMatches, useMe } from './lib';
 import { Link, useUnsavedChanges } from './router';
 import { AudienceIdentity, type AudienceRef } from './audiences';
 
-interface DocumentationRoute { tab: string; document: string | null; revision: string | null; run: string | null; profile: string | null }
+interface DocumentationRoute { q: string; page: number; status: string; tab: string; document: string | null; revision: string | null; run: string | null; profile: string | null }
 interface DocumentationModelOption {
   provider: string; label: string; model: string | null; reasoning_effort: string | null; available: boolean; reason: string | null;
 }
@@ -121,7 +122,8 @@ const PULL_REQUEST_STATES: Record<string, string> = { open: 'Open for review', m
 
 function docRoute(): DocumentationRoute {
   const params = new URLSearchParams(window.location.hash.split('?')[1] || '');
-  return { tab: params.get('tab') || (params.has('run') ? 'runs' : 'library'), document: params.get('document'), revision: params.get('revision'), run: params.get('run'), profile: params.get('profile') };
+  return { q: params.get('q') || '', status: params.get('status') || 'all', page: Math.max(1, Number.parseInt(params.get('page') || '1', 10) || 1),
+    tab: params.get('tab') || (params.has('run') ? 'runs' : 'library'), document: params.get('document'), revision: params.get('revision'), run: params.get('run'), profile: params.get('profile') };
 }
 
 function docNavigate(next: Record<string, string | number | null | undefined>) {
@@ -368,7 +370,7 @@ function DocumentationStaleness({ document, options, onStarted }: {
 }
 
 function DocumentationDocument({ id, revision, options, onStarted, refresh, onUpdated }: {
-  id: string; revision: string | null; options: DocumentationOptions;
+  id: string; revision: string | null; options: DocumentationOptions | null;
   onStarted: (run: DocumentationRun) => void; refresh: number; onUpdated: () => void;
 }) {
   const [data, setData] = React.useState<LoadedDocument | null>(null);
@@ -409,13 +411,13 @@ function DocumentationDocument({ id, revision, options, onStarted, refresh, onUp
       <Sources summary="Sources and review" ids={selected.statement_ids || []}><p>{selected.statement_ids?.length || 0} source statements</p><pre className="docw-source">{JSON.stringify(selected.review, null, 2)}</pre></Sources>
       {(selectedRunId || (!historical && current.last_run_id)) && <p><button onClick={() => docNavigate({ run: selectedRunId || current.last_run_id })}>View generation run</button></p>}
     </section>
-    {!historical && current.stale.status === 'out_of_date' && <DocumentationStaleness key={current.current_revision} document={current} options={options} onStarted={onStarted} />}
-    {!historical && <><DocumentationDelivery key={current.current_revision} document={current} canWrite={options.can_generate} onUpdated={onUpdated} onConfigure={() => { window.location.hash = '#/settings/documentation'; }} /><DocumentationGenerator key={current.id + ':' + current.current_revision} options={options} document={current} onStarted={onStarted} /></>}
+    {!historical && options && current.stale.status === 'out_of_date' && <DocumentationStaleness key={current.current_revision} document={current} options={options} onStarted={onStarted} />}
+    {!historical && options && <><DocumentationDelivery key={current.current_revision} document={current} canWrite={options.can_generate} onUpdated={onUpdated} onConfigure={() => { window.location.hash = '#/settings/documentation'; }} /><DocumentationGenerator key={current.id + ':' + current.current_revision} options={options} document={current} onStarted={onStarted} /></>}
   </>;
 }
 
 function DocumentationRun({ id, onCompleted, options, onStarted }: {
-  id: string; onCompleted: () => void; options: DocumentationOptions; onStarted: (run: DocumentationRun) => void;
+  id: string; onCompleted: () => void; options: DocumentationOptions | null; onStarted: (run: DocumentationRun) => void;
 }) {
   const [run, setRun] = React.useState<DocumentationRun | null>(null);
   const [error, setError] = React.useState<string | null>(null);
@@ -445,14 +447,14 @@ function DocumentationRun({ id, onCompleted, options, onStarted }: {
     {run.replacement_id && <p>Retried. <a href={'#/documentation?run=' + encodeURIComponent(run.replacement_id)}>Open replacement run</a></p>}
     {run.recovery === 'gave_up' && run.recovery_note && <p role="alert">{run.recovery_note}</p>}
     {run.delivery === 'published' && <p>Published automatically after review.</p>}
-    {run.delivery === 'failed' && run.delivery_error && <p role="alert">Automatic publication failed: {run.delivery_error}</p>}
+    {run.delivery === 'failed' && run.delivery_error && <p role="alert">Automatic publication failed: {run.delivery_error} {run.document_id && <button onClick={() => docNavigate({ document: run.document_id })}>Review publication</button>}</p>}
     {run.review_notes.length > 0 && <details><summary>Writer briefed with notes from an earlier review</summary><ul>{run.review_notes.map((note, index) => <li key={index}><strong>{REVIEW_CHECKS[note.check]}</strong> · {note.where}: {note.problem}</li>)}</ul></details>}
     {docActive(run) && <p role="status">{run.agent_task ? agentRunStatus(run.agent_task) : <>{run.summary?.activity ? `${run.summary.activity}. ` : ''}You can leave this screen while generation and review finish.</>}</p>}
     {docActive(run) && !!run.agent_task?.findings.length && <details><summary>Last submission refused</summary><ul>{run.agent_task.findings.map((finding, index) => <li key={index}><strong>{finding.check}</strong>{finding.where ? ` · ${finding.where}` : ''}: {finding.problem}</li>)}</ul></details>}
     {run.summary && <DocumentationRunSummary summary={run.summary} />}
     {run.summary?.cited_statement_ids?.length ? <Sources summary="Cited statements" ids={run.summary.cited_statement_ids} /> : null}
     {run.summary?.review_findings?.length ? <DocumentationReviewNotes notes={run.summary.review_findings} /> : run.error && <p role="alert">{run.error}</p>}
-    {run.retryable && options.can_generate && <DocumentationRetry run={run} onStarted={onStarted} />}
+    {run.retryable && options?.can_generate && <DocumentationRetry run={run} onStarted={onStarted} />}
     {run.document_id && <button onClick={() => docNavigate({ document: run.document_id, revision: run.result_revision })}>{run.result_revision ? `Read saved revision ${run.result_revision}` : 'Open document'}</button>}
     {run.document_id && !run.result_revision && <p>This older run has no retained revision snapshot. The link opens the current document.</p>}
     {run.draft_body && <details open><summary>Unsaved draft · {run.draft_title}</summary><pre className="docw-source">{run.draft_body}</pre></details>}
@@ -611,10 +613,10 @@ function DocumentationPlanner({ options, profile }: { options: DocumentationOpti
 }
 
 // The browser remembers when its user last opened Updates; "new" is after that.
-const UPDATES_SEEN = 'mycelium.documentation.updates-seen';
-let seenInTab = '';
-export function updatesSeen() {
-  try { return localStorage.getItem(UPDATES_SEEN) || seenInTab; } catch { return seenInTab; }
+const updatesKey = (user: string) => 'mycelium.documentation.updates-seen.' + user;
+const seenInTab = new Map<string, string>();
+export function updatesSeen(user: string) {
+  try { return localStorage.getItem(updatesKey(user)) || seenInTab.get(user) || ''; } catch { return seenInTab.get(user) || ''; }
 }
 const UPDATE_STATES: Record<MaintenanceEntry['state'], string> = {
   proposed: 'Update proposed in the plan', approved: 'Update approved', dismissed: 'Update dismissed', running: 'Revising automatically',
@@ -650,17 +652,19 @@ function DocumentationUpdates({ onSeen }: { onSeen: () => void }) {
   const [error, setError] = React.useState<string | null>(null);
   const [reload, setReload] = React.useState(0);
   const [diffs, setDiffs] = React.useState<string[]>([]);
-  const [seen] = React.useState(updatesSeen);
+  const user = useMe()?.id ?? '';
+  const [seen] = React.useState(() => updatesSeen(user));
   React.useEffect(() => {
     const controller = new AbortController();
-    docGet<{ entries: MaintenanceEntry[] }>('maintenance', controller.signal).then(feed => {
+    docGet<{ entries: MaintenanceEntry[]; as_of: string }>('maintenance', controller.signal).then(feed => {
+      if (controller.signal.aborted) return;
       setEntries(feed.entries); setError(null);
-      seenInTab = new Date().toISOString();
-      try { localStorage.setItem(UPDATES_SEEN, seenInTab); } catch { /* This tab still has the timestamp. */ }
+      seenInTab.set(user, feed.as_of);
+      try { localStorage.setItem(updatesKey(user), feed.as_of); } catch { /* This tab still has the timestamp. */ }
       onSeen();
     }).catch(error => { if (!controller.signal.aborted) setError(errorMessage(error)); });
     return () => controller.abort();
-  }, [reload, onSeen]);
+  }, [reload, onSeen, user]);
   return <section className="docw-panel" aria-label="Document updates">
     <div className="docw-actions"><h2>Updates</h2><button onClick={() => setReload(value => value + 1)}>Refresh</button></div>
     <p>Documents of profiles that propose or make their own revisions when a statement they cite changes. Choose the policy per writing profile in Settings → Documentation.</p>
@@ -689,12 +693,59 @@ function DocumentationUpdates({ onSeen }: { onSeen: () => void }) {
   </section>;
 }
 
+function GenerationHistory({ route, onCompleted }: { route: DocumentationRoute; onCompleted: () => void }) {
+  const { page, q, status } = route;
+  const { state, reload } = useAsync(React.useCallback((signal: AbortSignal) =>
+    docGet<{ runs: DocumentationRun[]; size: number; total: number }>('runs?' + new URLSearchParams({ q, status, page: String(page) }), signal),
+  [q, page, status]));
+  const result = dataOf(state);
+  useListPosition(!!result);
+  const previous = React.useRef<string[]>([]);
+  React.useEffect(() => {
+    if (state.status !== 'ready') return;
+    const active = state.data.runs.filter(docActive).map(r => r.id);
+    if (previous.current.some(id => !active.includes(id))) onCompleted();
+    previous.current = active;
+    if (!active.length) return;
+    const timer = setTimeout(reload, 2500);
+    return () => clearTimeout(timer);
+  }, [state, onCompleted, reload]);
+  const change = (next: { status?: string; q?: string; page?: number }) => docNavigate({ tab: 'runs', status, q, ...next });
+  return <section className="docw-panel">
+    <div className="docw-actions"><h2>Recent generation runs</h2><button onClick={reload}>Refresh</button></div>
+    <SearchList label="Search prompts, documents, profiles or IDs" q={q} search={q => change({ q })} />
+    <label>Run status<select value={status} onChange={event => change({ status: event.target.value })}>
+      <option value="all">All runs</option><option value="active">In progress</option>
+      <option value="agent">Active external work</option><option value="failed">Failed or nothing written</option>
+      <option value="delivery_failed">Publication failed</option><option value="written">Document written</option>
+    </select></label>
+    {state.status === 'error' && <LoadError error={state.error} what="generation history" onRetry={reload} />}
+    {!result && state.status === 'loading' && <Loading what="generation history" />}
+    {result && <>
+      {!result.runs.length ? <p>No matching runs.</p> : <div className="docw-list">{result.runs.map(run =>
+        <button key={run.id} onClick={() => docNavigate({ run: run.id, page, status, q })}>
+          <strong>{run.prompt}</strong>
+          <span>{docStatus(run)} · {run.provider} · {docDate(run.created_at)}</span>
+          {run.agent_task && docActive(run) && <span>{agentRunStatus(run.agent_task)}</span>}
+          {run.delivery === 'failed' && <span>Publication failed</span>}
+          {run.summary && <span>{docActive(run) && run.summary.activity ? run.summary.activity + ' · ' : ''}{docRunLine(run.summary)}</span>}
+        </button>)}</div>}
+      <PageControls page={page} size={result.size} total={result.total} change={page => change({ page })} />
+    </>}
+  </section>;
+}
+
 function DocumentationWorkspace({ updates, refreshQueue }: { updates: number; refreshQueue: () => void }) {
   const [route, setRoute] = React.useState(docRoute);
-  const [options, setOptions] = React.useState<DocumentationOptions | null>(null);
-  const [documents, setDocuments] = React.useState<DocumentationSummary[]>([]);
-  const [runs, setRuns] = React.useState<DocumentationRun[]>([]);
-  const [error, setError] = React.useState<string | null>(null);
+  const [libraryFilter, setLibraryFilter] = React.useState('all');
+  const needsOptions = !!route.document || !!route.run || route.tab === 'plan' || route.tab === 'generate';
+  const needsDocuments = (route.tab === 'library' && !route.document) || route.tab === 'generate';
+  const config = useAsync(React.useCallback((signal: AbortSignal) => needsOptions ?
+    docGet<DocumentationOptions>('options', signal) : Promise.resolve(null), [needsOptions]));
+  const library = useAsync(React.useCallback((signal: AbortSignal) => needsDocuments ?
+    docGet<{ documents: DocumentationSummary[] }>('documents', signal) : Promise.resolve(null), [needsDocuments]));
+  const options = config.state.status === 'ready' ? config.state.data : null;
+  const documents = library.state.status === 'ready' ? library.state.data?.documents : undefined;
   const [refresh, setRefresh] = React.useState(0);
   const [search, setSearch] = React.useState('');
   const update = React.useCallback(() => { setRefresh(value => value + 1); refreshQueue(); }, [refreshQueue]);
@@ -703,56 +754,35 @@ function DocumentationWorkspace({ updates, refreshQueue }: { updates: number; re
     window.addEventListener('hashchange', change);
     return () => window.removeEventListener('hashchange', change);
   }, []);
-  React.useEffect(() => {
-    let cancelled = false, timer: ReturnType<typeof setTimeout> | undefined;
-    const controller = new AbortController();
-    setError(null);
-    const loadRuns = () => docGet<{ runs: DocumentationRun[] }>('runs', controller.signal);
-    const loadDocuments = () => docGet<{ documents: DocumentationSummary[] }>('documents', controller.signal);
-    const poll = (runs: DocumentationRun[]) => {
-      const active = runs.filter(docActive);
-      if (!active.length) return;
-      timer = setTimeout(async () => {
-        try {
-          const next = await loadRuns();
-          if (cancelled) return;
-          setRuns(next.runs);
-          if (active.some(run => !next.runs.some(r => r.id === run.id && docActive(r)))) {
-            refreshQueue();
-            const library = await loadDocuments();
-            if (cancelled) return;
-            setDocuments(library.documents);
-          }
-          poll(next.runs);
-        } catch (error) { if (!cancelled) setError(errorMessage(error)); }
-      }, 2500);
-    };
-    Promise.all([docGet<DocumentationOptions>('options', controller.signal), loadDocuments(), loadRuns()])
-      .then(([options, library, history]) => {
-        if (cancelled) return;
-        setOptions(options); setDocuments(library.documents); setRuns(history.runs);
-        poll(history.runs);
-      }).catch(error => { if (!cancelled) setError(errorMessage(error)); });
-    return () => { cancelled = true; controller.abort(); clearTimeout(timer); };
-  }, [refresh, route.tab, refreshQueue]);
-  const started = (run: DocumentationRun) => { update(); docNavigate({ run: run.id }); };
-  const filtered = documents.filter(document => [document.title, document.guideline_set, document.document_type].join(' ').toLowerCase().includes(search.toLowerCase()));
+  const started = (run: DocumentationRun) => { refreshQueue(); docNavigate({ run: run.id }); };
+  const filtered = (documents || []).filter(document =>
+    (libraryFilter === 'all' || (libraryFilter === 'outdated' ? document.stale.status === 'out_of_date'
+      : document.current_revision !== document.published_revision)) &&
+    [document.title, document.guideline_set, document.document_type].join(' ').toLowerCase().includes(search.toLowerCase()));
   return <main className="page docw"><PageHeader eyebrow="Explore" title="Documents" blurb="Generate documents from the knowledge base, refine them, and publish them to GitHub as pull requests."
       actions={<Link to={{ view: 'settings', section: 'documentation' }} className="btn ghost sm">Profiles &amp; publishing settings</Link>} />
     <nav className="tabs" aria-label="Documentation sections">{[['library', 'Documents'], ['updates', updates ? `Updates (${updates})` : 'Updates'], ['plan', 'Plan'], ['generate', 'Generate'], ['runs', 'Generation history']].map(([tab, label]) => <button key={tab} className={route.tab === tab ? 'on' : ''} aria-current={route.tab === tab ? 'page' : undefined} onClick={() => docNavigate({ tab })}>{label}</button>)}</nav>
-    {error && <p role="alert">{error} <button onClick={update}>Reload documentation</button></p>}
-    {!options ? !error && <p role="status">Loading documentation…</p> : <>
-      {route.tab === 'updates' && <DocumentationUpdates onSeen={refreshQueue} />}
-      {route.tab === 'plan' && <DocumentationPlanner key={route.profile || ''} options={options} profile={route.profile} />}
-      {route.tab === 'generate' && <DocumentationGenerator options={options} documents={documents} onStarted={started} />}
-      {route.tab === 'library' && (route.document ? <DocumentationDocument key={route.document} id={route.document} revision={route.revision} options={options} refresh={refresh} onUpdated={update} onStarted={started} /> : <section className="docw-panel">
-        <div className="docw-actions"><h2>Saved documents</h2><button onClick={() => docNavigate({ tab: 'generate' })}>Generate document</button><button onClick={update}>Refresh</button></div>
+    {needsOptions && config.state.status === 'error' && <LoadError error={config.state.error} what="writing options" onRetry={config.reload} />}
+    {needsOptions && config.state.status === 'loading' && <Loading what="writing options" />}
+    {needsDocuments && library.state.status === 'error' && <LoadError error={library.state.error} what="document library" onRetry={library.reload} />}
+    {needsDocuments && library.state.status === 'loading' && <Loading what="document library" />}
+    {route.tab === 'updates' && <DocumentationUpdates onSeen={refreshQueue} />}
+    {route.tab === 'plan' && options && <DocumentationPlanner key={route.profile || ''} options={options} profile={route.profile} />}
+    {route.tab === 'generate' && options && documents && <DocumentationGenerator options={options} documents={documents} onStarted={started} />}
+    {route.tab === 'library' && (route.document ? <DocumentationDocument key={route.document} id={route.document} revision={route.revision} options={options} refresh={refresh} onUpdated={update} onStarted={started} /> : documents && <section className="docw-panel">
+        <div className="docw-actions"><h2>Saved documents</h2><button onClick={() => docNavigate({ tab: 'generate' })}>Generate document</button><button onClick={library.reload}>Refresh</button></div>
         <p>Documents and their revisions are stored in Mycelium and included in instance backups.</p>
         <label>Find a document<input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Title, profile, or template" /></label>
+        <label>Document status<select value={libraryFilter} onChange={event => setLibraryFilter(event.target.value)}>
+          <option value="all">All documents</option><option value="outdated">Out of date</option>
+          <option value="unpublished">Unpublished changes</option>
+        </select></label>
         {!documents.length ? <p>No documents yet. Start with Generate, or configure a writing profile first.</p> : !filtered.length ? <p>No documents match this search.</p> : <div className="docw-list">{filtered.map(document => <button key={document.id} onClick={() => docNavigate({ document: document.id })}><strong>{document.title}</strong><span>{document.guideline_set} · {document.document_type}{document.audience && <> · <AudienceIdentity audience={document.audience} /></>} · revision {document.current_revision}</span><span>{docDeliveryStatus(document.delivery_status)} · updated {docDate(document.updated_at)}</span>{document.stale.status === 'out_of_date' && <span className="docw-stale-badge">Out of date</span>}</button>)}</div>}
       </section>)}
-      {route.tab === 'runs' && <>{route.run && <DocumentationRun key={route.run} id={route.run} onCompleted={update} options={options} onStarted={started} />}<section className="docw-panel"><div className="docw-actions"><h2>Recent generation runs</h2><button onClick={update}>Refresh</button></div>{!runs.length ? <p>No runs yet.</p> : <div className="docw-list">{runs.map(run => <button key={run.id} onClick={() => docNavigate({ run: run.id })}><strong>{run.prompt}</strong><span>{docStatus(run)} · {run.provider} · {docDate(run.created_at)}</span>{run.summary && <span>{docActive(run) && run.summary.activity ? run.summary.activity + ' · ' : ''}{docRunLine(run.summary)}</span>}</button>)}</div>}</section></>}
-    </>}
+    {route.tab === 'runs' && (route.run ? <>
+      <button className="btn sm" onClick={() => docNavigate({ tab: 'runs', page: route.page, q: route.q, status: route.status })}>← Generation history</button>
+      <DocumentationRun key={route.run} id={route.run} onCompleted={refreshQueue} options={options} onStarted={started} />
+    </> : <GenerationHistory key={JSON.stringify(route)} route={route} onCompleted={refreshQueue} />)}
   </main>;
 }
 

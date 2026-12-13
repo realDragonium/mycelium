@@ -203,6 +203,12 @@ Find explains when a semantic request used keyword matching. An unavailable
 entity lookup offers a retry and leaves statement results visible. Read-only
 accounts can inspect records and drafts without seeing curator actions.
 
+Generation history searches prompts, document titles, profiles and IDs in
+pages of 50. Filter for active external work, unsuccessful runs or publication
+failures. The library separates outdated documents and unpublished changes.
+Updates includes all outstanding work plus the last 30 days of activity.
+The browser remembers the server timestamp for each account.
+
 Knowledge health counts on the server. Admins can inspect the most recent
 successful pass of each periodic worker since startup. A failed pass will be
 retried on schedule. A stopped worker needs investigation in the server logs. Admins can refresh Background work to
