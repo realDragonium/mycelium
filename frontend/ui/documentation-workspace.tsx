@@ -593,6 +593,10 @@ function DocumentationPlanner({ options, profile }: { options: DocumentationOpti
 
 // The browser remembers when its user last opened Updates; "new" is after that.
 const UPDATES_SEEN = 'mycelium.documentation.updates-seen';
+let seenInTab = '';
+export function updatesSeen() {
+  try { return localStorage.getItem(UPDATES_SEEN) || seenInTab; } catch { return seenInTab; }
+}
 const UPDATE_STATES: Record<MaintenanceEntry['state'], string> = {
   proposed: 'Update proposed in the plan', approved: 'Update approved', dismissed: 'Update dismissed', running: 'Revising automatically',
   revised: 'Revised automatically', refused: 'Automatic revision refused by review', failed: 'Automatic revision did not run',
@@ -627,12 +631,13 @@ function DocumentationUpdates({ onSeen }: { onSeen: () => void }) {
   const [error, setError] = React.useState<string | null>(null);
   const [reload, setReload] = React.useState(0);
   const [diffs, setDiffs] = React.useState<string[]>([]);
-  const [seen] = React.useState(() => localStorage.getItem(UPDATES_SEEN) || '');
+  const [seen] = React.useState(updatesSeen);
   React.useEffect(() => {
     const controller = new AbortController();
     docGet<{ entries: MaintenanceEntry[] }>('maintenance', controller.signal).then(feed => {
       setEntries(feed.entries); setError(null);
-      localStorage.setItem(UPDATES_SEEN, new Date().toISOString());
+      seenInTab = new Date().toISOString();
+      try { localStorage.setItem(UPDATES_SEEN, seenInTab); } catch { /* This tab still has the timestamp. */ }
       onSeen();
     }).catch(error => { if (!controller.signal.aborted) setError(errorMessage(error)); });
     return () => controller.abort();
@@ -732,4 +737,4 @@ function DocumentationWorkspace({ updates, refreshQueue }: { updates: number; re
   </main>;
 }
 
-export { DocumentationWorkspace, UPDATES_SEEN };
+export { DocumentationWorkspace };

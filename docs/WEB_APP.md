@@ -170,7 +170,13 @@ concept suggestions. Browse, the full graphs, the focused entity map,
 draft details and activity still share the in-memory index loaded
 from `GET /api/data`. Approval invalidates it for the next screen that needs it.
 
-Knowledge health counts on the server. Admins can refresh Background work to
+Find explains when a semantic request used keyword matching. An unavailable
+entity lookup offers a retry and leaves statement results visible. Read-only
+accounts can inspect records and drafts without seeing curator actions.
+
+Knowledge health counts on the server. Admins can inspect the most recent
+successful pass of each periodic worker since startup. A failed pass will be
+retried on schedule. A stopped worker needs investigation in the server logs. Admins can refresh Background work to
 see up to 50 active jobs and 10 recent failures or unsaved runs. The overview
 combines document generation and planning, draft review and external agent
 tasks. Follow a run to review the error and retry, or open a draft to request

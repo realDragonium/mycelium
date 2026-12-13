@@ -38,6 +38,25 @@ def test_a_failing_pass_does_not_end_the_worker_and_stop_closes_its_session():
     assert events == ["open", "pass conn", "pass conn", "close"]
 
 
+def test_health_distinguishes_a_dead_worker_from_a_failed_pass():
+    @contextmanager
+    def unavailable() -> Iterator[None]:
+        raise RuntimeError("private connection detail")
+        yield
+
+    worker = workers.Worker(
+        "test-session", lambda _: None, interval=60, session=unavailable
+    )
+    worker.start()
+    assert worker._thread is not None
+    worker._thread.join(2)
+    assert (
+        workers.WorkerStatus("test-session", failure="RuntimeError", stopped=True)
+        in workers.statuses()
+    )
+    worker.stop()
+
+
 def test_a_delayed_worker_stopped_before_its_first_interval_runs_no_pass():
     passes: list[None] = []
     worker = workers.Worker(

@@ -1,7 +1,7 @@
 // Find: semantic, grep and survey over statements, run server-side, plus the
 // entities whose names match. Shows real scores and never hides the tail.
 import { useCallback, type ReactNode } from 'react';
-import { EditableStatementText, EmptyState, I, KindTag, LoadError, PageHeader, ScoreMeter, type IconName } from './lib';
+import { EditableStatementText, EmptyState, I, KindTag, LoadError, Notice, PageHeader, ScoreMeter, type IconName } from './lib';
 import { Link, useRouter } from './router';
 import { findStatements, isAuthError, searchEntities, type EntityHit, type FindMode, type FindRow } from './api';
 import { useAsync } from './use-async';
@@ -79,12 +79,12 @@ export function FindResults({ query, mode }: { query: string; mode: FindMode }) 
   const m = MODES[mode];
   const q = query.trim();
   const load = useCallback(async (signal: AbortSignal) => {
-    if (!q) return { rows: [], entities: [] };
+    if (!q) return { rows: [], entities: [], entityError: false };
     const [rows, entities] = await Promise.all([
       findStatements(mode, q, signal),
-      searchEntities(q, signal, mode === 'grep').catch((): EntityHit[] => []),
+      searchEntities(q, signal, mode === 'grep').catch(() => null),
     ]);
-    return { rows, entities };
+    return { rows, entities: entities ?? [], entityError: entities === null };
   }, [mode, q]);
   const { state, reload } = useAsync(load);
 
@@ -93,6 +93,8 @@ export function FindResults({ query, mode }: { query: string; mode: FindMode }) 
   }
 
   const rows = state.status === 'ready' ? state.data.rows : [];
+  const keyword = rows.some(row => row.retrieval === 'keyword');
+  const entityFallback = mode !== 'grep' && state.status === 'ready' && state.data.entities.some(e => e.retrieval === 'keyword');
   // Survey has no score floor: split the strong head from the faded tail.
   const strong = (r: FindRow) => r.score === null || r.score >= 0.4;
   const head = mode === 'survey' ? rows.filter(strong) : rows;
@@ -103,7 +105,7 @@ export function FindResults({ query, mode }: { query: string; mode: FindMode }) 
       <PageHeader eyebrow="Find" title={<span className="mono">{query}</span>}
         actions={<span className="count-pill">{state.status === 'loading' ? 'searching…' : `${rows.length} result${rows.length === 1 ? '' : 's'}`}</span>} />
       <FindLanes mode={mode} onMode={k => go({ view: 'find', query, mode: k })} />
-      <div className="find-note"><I.find className="fn-icon" width="15" height="15" /><div>{m.note}</div></div>
+      <div className="find-note"><I.find className="fn-icon" width="15" height="15" /><div>{keyword ? 'Semantic search is unavailable. Showing keyword matches. Scores show the fraction of query words matched.' : m.note}</div></div>
 
       {state.status === 'loading' ? (
         <div className="results"><div className="res"><div className="r-rank">··</div><div className="r-body"><div className="r-text muted">searching…</div></div></div></div>
@@ -113,8 +115,10 @@ export function FindResults({ query, mode }: { query: string; mode: FindMode }) 
           : <LoadError error={state.error} what="results" onRetry={reload} />
       ) : (
         <>
+          {entityFallback && <Notice>Entity suggestions use keyword matching while semantic lookup is unavailable.</Notice>}
+          {state.data.entityError && <Notice tone="warn">Could not load matching entities. <button className="btn sm" onClick={reload}>Retry search</button></Notice>}
           <EntityStrip hits={state.data.entities} />
-          {rows.length === 0 ? (
+          {rows.length === 0 && state.data.entities.length ? <p className="muted">No matching statements.</p> : rows.length === 0 ? (
             <EmptyState
               title={mode === 'grep' ? <>No literal match for “{query}”</> : <>No matches for “{query}”</>}
               blurb={mode === 'grep' ? 'Grep is exact. Try Semantic for meaning-based recall, or check the wording.' : 'An empty result is a signal: the knowledge base may not cover this yet.'} />

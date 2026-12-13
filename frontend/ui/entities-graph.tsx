@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useMemo, type FormEvent, type ReactNode } from 'react';
 import { useAsync } from './use-async';
-import { LoadError, RecordTag, useDataCtx } from './lib';
+import { LoadError, RecordTag, useCanWrite, useDataCtx } from './lib';
 import { errorMessage, postJSON } from './api';
 import { usePrefs, type Prefs } from './prefs';
 import { useRouter } from './router';
@@ -145,6 +145,7 @@ function EntitiesGraph({ focusId, scope }: { focusId?: string | null; scope?: Re
   const { theme } = usePrefs().prefs;
   const data = substrate.data;
   const idx = substrate.index;
+  const canWrite = useCanWrite();
   const [editMode, setEditMode] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -793,13 +794,13 @@ function EntitiesGraph({ focusId, scope }: { focusId?: string | null; scope?: Re
           >
             🏝 islands{islandIds.size > 0 ? ` · ${islandIds.size}` : ''}
           </button>
-          <button
+          {canWrite && <button
             className={`graph-pill${editMode ? ' is-primary' : ' is-off'}`}
             onClick={() => setEditMode(!editMode)}
             title={editMode ? 'Disable edit affordances' : 'Enable edit affordances'}
           >
             ✎ {editMode ? 'edit · on' : 'edit · off'}
-          </button>
+          </button>}
           <span className="graph-pill is-off" style={{cursor:'default'}}>
             <span className="swatch" style={{background: theme === 'dark' ? '#22d3ee' : '#0e7490', transform:'rotate(45deg)'}} />
             entities · {data.entities.length}

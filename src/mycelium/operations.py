@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from . import draft_review_settings, quarantine, setup_checklist, timestamps
+from . import draft_review_settings, quarantine, setup_checklist, timestamps, workers
 
 
 class Job(BaseModel):
@@ -31,6 +31,7 @@ class Job(BaseModel):
 
 
 class Operations(BaseModel):
+    workers: list[workers.WorkerStatus]
     blocked: list[setup_checklist.Blocked]
     quarantine: bool
     active: list[Job]
@@ -94,6 +95,7 @@ ORDER BY failed, position
 def snapshot(drafts: sqlite3.Connection, prompts: sqlite3.Connection) -> Operations:
     controls, _ = draft_review_settings.editable_controls(prompts)
     result = Operations(
+        workers=workers.statuses(),
         blocked=setup_checklist.blocked(controls.mode, prompts),
         quarantine=quarantine.active(),
         active=[],

@@ -193,6 +193,7 @@ export const FIND_MODES: readonly FindMode[] = ['semantic', 'grep', 'survey'];
 export const isFindMode = (value: string): value is FindMode => (FIND_MODES as readonly string[]).includes(value);
 
 export interface FindRow {
+  retrieval?: 'keyword';
   id: string; kind: string; text: string;
   // Semantic and survey rows carry a relevance score; grep is literal and
   // reports how it matched and how often instead. A query that is a statement
@@ -201,10 +202,10 @@ export interface FindRow {
   via: 'text' | 'mention' | 'both' | 'id' | null;
   occurrences: number;
 }
-export interface EntityHit { id: string; name: string; matched_name: string; description: string; score: number | null }
+export interface EntityHit { retrieval?: 'keyword'; id: string; name: string; matched_name: string; description: string; score: number | null }
 
 type StatementHit = Pick<FindRow, 'id' | 'kind' | 'text'>;
-type RawScored = StatementHit & ({ score: number } | { matched_via: 'id' });
+type RawScored = StatementHit & { retrieval?: 'keyword' } & ({ score: number } | { matched_via: 'id' });
 type RawGrep = StatementHit & { matched_via: NonNullable<FindRow['via']> };
 
 export async function findStatements(mode: FindMode, query: string, signal?: AbortSignal): Promise<FindRow[]> {
@@ -226,7 +227,7 @@ export async function findStatements(mode: FindMode, query: string, signal?: Abo
   const list = await postJSON<RawScored[]>('/search-statements', body, signal);
   return list
     .map((s): FindRow => ({
-      id: s.id, kind: s.kind, text: s.text, occurrences: 0,
+      id: s.id, kind: s.kind, text: s.text, occurrences: 0, retrieval: s.retrieval,
       ...('score' in s ? { score: s.score, via: null } : { score: null, via: s.matched_via }),
     }))
     .sort((a, b) => (b.score ?? Infinity) - (a.score ?? Infinity));
@@ -507,6 +508,7 @@ export interface BackgroundJob {
   target: 'draft' | 'run' | 'plan' | null; target_id: string | null;
 }
 export interface Operations {
+  workers: { name: string; last_success: string | null; stopped: boolean; failure: string | null }[];
   blocked: { worker: string; reason: string }[]; quarantine: boolean;
   active_count: number; active: BackgroundJob[]; recent: BackgroundJob[];
 }
