@@ -105,6 +105,8 @@ def test_a_statement_keeps_links_between_neighbours_but_stops_at_one_hop(conn):
     assert _ids(part["statements"]) == {bill, csv, login}
     assert _ids(part["entities"]) == {workspace}
     assert len(part["links"]) == 3
+    assert {"from": bill, "to": csv, "link_type": "triggers"} in part["links"]
+    assert {"from": login, "to": bill, "link_type": "enables"} in part["links"]
     assert {
         "from": login,
         "to": csv,
