@@ -35,6 +35,7 @@ from .entity_links import (
     rewrite_entity_link_endpoints,
 )
 from .gaps import (
+    count_open_gaps,
     create_knowledge_gap,
     get_knowledge_gap,
     list_knowledge_gaps,
@@ -207,6 +208,7 @@ __all__ = [
     "count_statements",
     "count_statements_by_kind_all",
     "create_entity",
+    "count_open_gaps",
     "create_knowledge_gap",
     "create_name",
     "create_statement",

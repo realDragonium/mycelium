@@ -1,12 +1,11 @@
 // Force-directed graph view for Mycelium.
-import React, { type ReactNode } from 'react';
-import { useState as useStateG, useEffect as useEffectG, useRef as useRefG, useMemo as useMemoG } from 'react';
-import { getJSON } from './api';
-import { fitCamera, neighbourhood } from './graph-fit';
+import { useCallback, useState, useEffect, useRef, useMemo, type ReactNode } from 'react';
+import { useAsync } from './use-async';
+import { fitCamera, neighbourhood, type Point } from './graph-fit';
 import { KindTag, RecordTag } from './lib';
 import { usePrefs, type Prefs } from './prefs';
 import { useRouter } from './router';
-import { substrate, walkWhenLeaves, type IndexedRecord, type Statement, type SubstrateData, type SubstrateIndex, type When } from './data';
+import { loadEntityPositions, substrate, walkWhenLeaves, type IndexedRecord, type SubstrateData, type SubstrateIndex, type When } from './data';
 
 // Low enough to fit the baked entity layout, which entities are pinned to.
 const MIN_ZOOM = 0.05;
@@ -16,17 +15,15 @@ type GraphEdgeKind = 'statement' | 'mention' | 'entity';
 interface GraphNode { id: string; kind: GraphNodeKind; claimKind?: string; label: string }
 interface GraphEdge { source: string; target: string; link_type: string; kind: GraphEdgeKind; when?: When }
 interface SimNode extends GraphNode {
-  x: number; y: number; vx: number; vy: number; degree: number; invMass: number;
-  fx?: number; fy?: number; fxAcc: number; fyAcc: number;
-  entityDegree: number; entityNeighbors?: Set<string>;
+  x: number; y: number; vx: number; vy: number; degree: number;
+  fxAcc: number; fyAcc: number;
 }
 interface SimEdge extends GraphEdge { src: SimNode; tgt: SimNode; weight: number }
-interface Point { x: number; y: number }
 interface Panning { startX: number; startY: number; panX: number; panY: number }
 interface ConditionHit extends Point { leafId: string }
 interface GraphSimulation {
-  nodes: SimNode[]; edges: SimEdge[]; idMap: Record<string, SimNode>; entities: SimNode[];
-  spreadScale: number; dragging: SimNode | null; pan: Point; zoom: number; panning: Panning | null;
+  nodes: SimNode[]; edges: SimEdge[]; idMap: Record<string, SimNode>;
+  dragging: { node: SimNode; startX: number; startY: number } | null; pan: Point; zoom: number; panning: Panning | null;
   running: boolean; wakeUntil: number; condHits?: ConditionHit[]; condClick?: ConditionHit | null;
   // Set while the camera follows the layout, framing `focus`'s neighbourhood
   // or the whole graph; cleared once it settles or the user pans or zooms.
@@ -37,8 +34,6 @@ interface GraphDrawState {
   activeTypes: Set<string>; showEntities: boolean; showStatements: boolean;
   theme: Prefs['theme']; searchMatches: Set<string> | null;
 }
-interface EntityPositions { nodes: { id: string; x: number; y: number }[] }
-interface PositionMap { map: Record<string, Point> }
 interface SelectedNeighbor { dir: 'out' | 'in'; link_type: string; target: IndexedRecord }
 
 const LINK_TYPE_COLORS_LIGHT: Record<string, string> = {
@@ -108,24 +103,24 @@ function GraphView({ focusId = null, data: dataProp, index: indexProp, embedded 
   focusId?: string | null; data?: SubstrateData; index?: SubstrateIndex; embedded?: boolean; scope?: ReactNode;
   layout?: 'baked' | 'spiral';
 }) {
-  const router = useRouter();
+  const { go } = useRouter();
   const { theme } = usePrefs().prefs;
   const data = dataProp || substrate.data;
   const idx = indexProp || substrate.index;
 
-  const canvasRef = useRefG<HTMLCanvasElement | null>(null);
-  const containerRef = useRefG<HTMLDivElement | null>(null);
-  const [hoverId, setHoverId] = useStateG<string | null>(null);
-  const [selectedId, setSelectedId] = useStateG<string | null>(focusId || null);
-  const [focusMode, setFocusMode] = useStateG(false);
-  const [showEntities, setShowEntities] = useStateG(true);
-  const [showStatements, setShowStatements] = useStateG(true);
-  const [searchQuery, setSearchQuery] = useStateG('');
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [hoverId, setHoverId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(focusId || null);
+  const [focusMode, setFocusMode] = useState(false);
+  const [showEntities, setShowEntities] = useState(true);
+  const [showStatements, setShowStatements] = useState(true);
+  const [searchQuery, setSearchQuery] = useState('');
 
   // Set of node ids that match the current search query — entities by
   // any of their names, statements by title/text. Case-insensitive
   // substring match. Empty when the query is blank.
-  const searchMatches = useMemoG(() => {
+  const searchMatches = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return null;
     const set = new Set<string>();
@@ -139,8 +134,8 @@ function GraphView({ focusId = null, data: dataProp, index: indexProp, embedded 
       if (hay.includes(q)) set.add(b.id);
     }
     return set;
-  }, [searchQuery, data]);
-  const [activeTypes, setActiveTypes] = useStateG(() => {
+  }, [searchQuery, data, idx.namesByEntity]);
+  const [activeTypes, setActiveTypes] = useState(() => {
     // Statement→entity mention is structural for every claim kind: a
     // state, capability, or event without its mentioned entities reads
     // as floating. So all registered per-kind edge types are on by
@@ -159,7 +154,7 @@ function GraphView({ focusId = null, data: dataProp, index: indexProp, embedded 
   // or a server data refresh), surface them as visible-by-default so they
   // don't silently hide. Existing user toggle decisions are preserved —
   // we only ADD newly-seen types.
-  useEffectG(() => {
+  useEffect(() => {
     const seen = new Set<string>();
     data.links.forEach(l => seen.add(l.link_type));
     data.entity_links.forEach(l => seen.add(l.link_type));
@@ -174,7 +169,7 @@ function GraphView({ focusId = null, data: dataProp, index: indexProp, embedded 
   }, [data]);
 
   // Build node list once
-  const { nodes, edges } = useMemoG(() => {
+  const { nodes, edges } = useMemo(() => {
     const nodes: GraphNode[] = [];
     data.statements.forEach(b => nodes.push({
       id: b.id, kind: 'statement', claimKind: b.kind,
@@ -211,7 +206,7 @@ function GraphView({ focusId = null, data: dataProp, index: indexProp, embedded 
   }, [data]);
 
   // Focus neighborhood set
-  const neighborhood = useMemoG(() => {
+  const neighborhood = useMemo(() => {
     if (!focusMode || !selectedId) return null;
     const set = new Set([selectedId]);
     edges.forEach(e => {
@@ -222,39 +217,16 @@ function GraphView({ focusId = null, data: dataProp, index: indexProp, embedded 
   }, [focusMode, selectedId, edges]);
 
   // Simulation state — kept in refs so we can animate without re-render
-  const simRef = useRefG<GraphSimulation | null>(null);
+  const simRef = useRef<GraphSimulation | null>(null);
   // The focus to frame when the simulation is built after the focus arrived.
-  const framingFocusRef = useRefG<string | null>(null);
+  const framingFocusRef = useRef<string | null>(null);
 
-  // Pre-baked entity positions (shared with the entities-only view).
-  // Fetch once; bump positionsTick when loaded so the main effect re-runs
-  // and seeds entities from the baked layout instead of the BFS-phyllotaxis
-  // fallback.
-  const positionsRef = useRefG<PositionMap | null>(null);
-  const [positionsTick, setPositionsTick] = useStateG(0);
-  useEffectG(() => {
-    let cancelled = false;
-    const finalise = (map: Record<string, Point> | null) => {
-      if (cancelled) return;
-      // Always set positionsRef (even to an empty map on failure) so the
-      // main effect's "wait for positions" gate releases. Without this,
-      // a missing/broken JSON would block the graph from ever rendering.
-      positionsRef.current = { map: map || {} };
-      setPositionsTick(t => t + 1);
-    };
-    getJSON<EntityPositions>('/api/entity-positions')
-      .then(d => {
-        const map: Record<string, Point> = {};
-        for (const n of d.nodes || []) {
-          map[n.id] = { x: n.x, y: n.y };
-        }
-        finalise(map);
-      })
-      .catch(() => finalise(null));
-    return () => { cancelled = true; };
-  }, []);
+  const { state: positions } = useAsync(useCallback((signal: AbortSignal) =>
+    layout === 'spiral' ? Promise.resolve(null) : loadEntityPositions(signal), [layout]));
 
-  useEffectG(() => {
+  useEffect(() => {
+    if (positions.status === 'loading') return;
+    const baked = positions.status === 'ready' ? positions.data : null;
     const container = containerRef.current;
     const canvas = canvasRef.current;
     if (!container || !canvas) return;
@@ -279,61 +251,7 @@ function GraphView({ focusId = null, data: dataProp, index: indexProp, embedded 
     const ro = new ResizeObserver(resize);
     ro.observe(container);
 
-    // Initialize positions if not present.
-    //
-    // Initial spawn is a phyllotaxis (sunflower-seed) spiral: uniform
-    // 2D density that scales with N. The previous "ring of radius 180"
-    // packed every node onto a 1130px circumference — at 2200 nodes
-    // that's ~0.5px between neighbors, which the 1200/d² repulsion
-    // turns into a four-digit force and the integrator turns into a
-    // 100+ px-per-frame position jump. Visually the graph "explodes"
-    // before settling. Phyllotaxis keeps nearest-neighbor distance
-    // ≈ SPAWN_SPACING regardless of N.
-    //
-    // Spiral SLOTS are shuffled before assigning to nodes so kinds
-    // intermix from the start. Without the shuffle, slot-i = node-i
-    // means whichever kind comes later in the `nodes` array (entities,
-    // built after statements) gets the outer-ring slots, producing a
-    // visible "statements inside, entities ringing them" layout that
-    // springs can't break apart once repulsion settles.
-    // Wait for the baked entity positions to load before the first
-    // sim init. The fetch handler always finalises (with an empty map
-    // on failure) and bumps positionsTick, which re-runs this effect,
-    // so this early-return can't deadlock the view.
-    if (!positionsRef.current) return;
-
     if (!simRef.current) {
-      // Entity-anchored seed:
-      //
-      // Phyllotaxis spawned every node near the canvas center, so the
-      // simulation only ever pulled inward — converging on a central
-      // blob with everything fighting for the middle. Instead, we
-      // pre-compute a layout that already has structure on frame 1:
-      //
-      //   1. Entities are placed across a generous canvas with a
-      //      minimum-distance check (Poisson-disk style retry). This
-      //      gives entity nodes "personal space" before any force runs.
-      //   2. Statements spawn near the centroid of their mentioned
-      //      entities, with a small jitter. A statement that mentions
-      //      one entity sits next to it; one mentioning two entities
-      //      sits between them.
-      //   3. Statements with no mentions spawn jittered around the
-      //      centroid of all entities — they have nothing to anchor to.
-      //
-      // The simulation then *polishes* this layout instead of
-      // assembling it from chaos. Local clusters already exist; the
-      // sim just settles spacing and resolves overlaps.
-      // Spread the initial spawn area with sqrt(N): area grows linearly
-      // with node count so per-node density stays roughly constant
-      // regardless of graph size. Anchored to a baseline that suits
-      // small graphs (~200 nodes) without leaving them sparse.
-      const SPREAD_REF_N = 200;
-      const spreadScale = Math.sqrt(Math.max(1, nodes.length) / SPREAD_REF_N);
-      // Embedded view runs on a small viewport (the draft detail card)
-      // and almost always shows a handful of nodes. Tighter spawn +
-      // spring rest keeps everything readable in the box rather than
-      // spreading out to fill thousands of virtual pixels the user
-      // never sees.
       const COMPACT_MULT = embedded ? 0.45 : 1;
       const ORIGIN_X = width / 2, ORIGIN_Y = height / 2;
       // Deterministic PRNG (mulberry32) so refreshing the page lays
@@ -356,22 +274,8 @@ function GraphView({ focusId = null, data: dataProp, index: indexProp, embedded 
       };
       const jitter = (s: number) => (rand() * 2 - 1) * s;
 
-      // 1. Seed entity positions from the pre-baked layout.
-      //
-      // The same JSON the entities-only view consumes
-      // (data/entity-positions.json, generated by the offline baker)
-      // provides x/y for every entity. Coordinates are roughly centred
-      // on (0, 0); we translate by (width/2, height/2) and scale up by
-      // ENTITY_LAYOUT_SCALE so there's extra room for the statement
-      // cloud that anchors to each entity's position.
-      //
-      // Fallback for first paint (before the fetch resolves) or for
-      // entities created since the last bake: place at canvas centre
-      // with a tiny jitter; physics will float them outward and the
-      // next baker run picks them up.
       const ENTITY_LAYOUT_SCALE = 1.6 * COMPACT_MULT;
       const entityIdx = nodes.filter(n => n.kind === 'entity');
-      const baked = positionsRef.current && positionsRef.current.map;
       const entityPos: Record<string, { x: number; y: number }> = {};
       if (layout === 'spiral') {
         const mentions = (id: string) => (idx.mentionsByEntity[id] || []).length;
@@ -380,26 +284,15 @@ function GraphView({ focusId = null, data: dataProp, index: indexProp, embedded 
           const angle = i * 2.39996;
           entityPos[e.id] = { x: ORIGIN_X + r * Math.cos(angle), y: ORIGIN_Y + r * Math.sin(angle) };
         });
-      }
-      for (const e of entityIdx) {
-        const p = baked ? baked[e.id] : null;
-        if (entityPos[e.id]) continue;
-        if (p) {
-          entityPos[e.id] = {
-            x: ORIGIN_X + p.x * ENTITY_LAYOUT_SCALE,
-            y: ORIGIN_Y + p.y * ENTITY_LAYOUT_SCALE,
-          };
-        } else {
-          entityPos[e.id] = {
-            x: ORIGIN_X + jitter(80),
-            y: ORIGIN_Y + jitter(80),
-          };
+      } else {
+        for (const e of entityIdx) {
+          const p = baked?.get(e.id);
+          entityPos[e.id] = p
+            ? { x: ORIGIN_X + p.x * ENTITY_LAYOUT_SCALE, y: ORIGIN_Y + p.y * ENTITY_LAYOUT_SCALE }
+            : { x: ORIGIN_X + jitter(80), y: ORIGIN_Y + jitter(80) };
         }
       }
 
-      // Centroid of all entities — fallback anchor for unmentioning
-      // statements. If there are no entities at all (edge case), use
-      // canvas center.
       let cgx = 0, cgy = 0;
       const placedPositions = Object.values(entityPos);
       if (placedPositions.length) {
@@ -409,16 +302,7 @@ function GraphView({ focusId = null, data: dataProp, index: indexProp, embedded 
         cgx = ORIGIN_X; cgy = ORIGIN_Y;
       }
 
-      // 2 + 3. Place each node.
-      const stmtById: Record<string, Statement> = {};
-      for (const b of data.statements) stmtById[b.id] = b;
-      // Pre-compute entity↔entity degree from the baked positions so we
-      // can spawn each statement next to its *most-connected* mentioned
-      // entity. The centroid approach (previous behaviour) put statements
-      // with two far-apart mentions in dead space halfway between, so
-      // they had to drift across the canvas before springs settled them.
-      // Anchoring to a single specific entity puts the statement next
-      // to something it's actually related to from frame 1.
+      // Start a statement near its most connected entity, or at the centre if it mentions none.
       const entityDegreeMap: Record<string, number> = {};
       for (const e of entityIdx) entityDegreeMap[e.id] = 0;
       for (const ed of edges) {
@@ -426,70 +310,33 @@ function GraphView({ focusId = null, data: dataProp, index: indexProp, embedded 
         if (entityDegreeMap[ed.source] !== undefined) entityDegreeMap[ed.source]++;
         if (entityDegreeMap[ed.target] !== undefined) entityDegreeMap[ed.target]++;
       }
-      // Spawn jitter is ~2× the spring rest length (LINK_DIST is 160
-      // below). Past the rest length means the spring force is
-      // inward, so statements visibly drift toward their entity at
-      // simulation start instead of appearing frozen at their final
-      // position from frame 1 — the "settling in" motion is part of
-      // the feel we want to preserve.
       const STMT_SPAWN_RADIUS = 320 * COMPACT_MULT;
-      // Entities are heavy so statements get pulled toward them, not
-      // the other way around. Each spring force on a node is divided
-      // by its mass during integration (a = F/m), so an entity 25×
-      // heavier than a statement accelerates 25× less under the same
-      // pull. The asymmetry stabilizes entity positions and lets
-      // statement clouds settle around them instead of dragging them.
-      const ENTITY_MASS = 25;
-      const STATEMENT_MASS = 1;
       const np = nodes.map((n): SimNode => {
         if (n.kind === 'entity') {
-          const p = entityPos[n.id] || { x: ORIGIN_X, y: ORIGIN_Y };
-          // fx/fy pins the entity at its baked position — the integrator
-          // (see the `if (n.fx !== undefined)` branch below) honours this
-          // by snapping x/y back to fx/fy every frame and zeroing velocity.
-          // Statements still feel spring pulls toward this fixed point.
+          const p = entityPos[n.id];
           return {
             ...n,
             x: p.x, y: p.y,
-            fx: p.x, fy: p.y,
             vx: 0, vy: 0,
             degree: 0,
-            invMass: 1 / ENTITY_MASS,
             fxAcc: 0, fyAcc: 0,
-            entityDegree: 0,
-            entityNeighbors: new Set<string>(),
           };
         }
-        // Statement: anchor next to the highest-degree mentioned entity.
-        // The chosen entity is pinned (baked positions), so it's a
-        // stable starting point. For multi-mention statements, the
-        // springs from the other mentions then pull the statement
-        // toward its equilibrium position between all of them — but it
-        // always starts close to a real entity, not in dead space.
-        const stmt = stmtById[n.id];
-        const ents = stmt ? stmt.mentions.filter(eid => entityPos[eid]) : [];
-        let ax: number, ay: number;
-        if (ents.length) {
-          const anchorId = ents.reduce(
-            (best, eid) => (entityDegreeMap[eid] || 0) > (entityDegreeMap[best] || 0) ? eid : best,
-            ents[0] || '',
-          );
-          const ap = entityPos[anchorId] || { x: cgx, y: cgy };
-          ax = ap.x; ay = ap.y;
-        } else {
-          // Orphan statement (no mentions) — drop it at the entity
-          // centroid as before, since there's nothing better to anchor to.
-          ax = cgx; ay = cgy;
+        let anchor = { x: cgx, y: cgy };
+        let bestDegree = -1;
+        for (const id of idx.statements[n.id].mentions) {
+          if (entityDegreeMap[id] > bestDegree) {
+            anchor = entityPos[id];
+            bestDegree = entityDegreeMap[id];
+          }
         }
         return {
           ...n,
-          x: ax + jitter(STMT_SPAWN_RADIUS),
-          y: ay + jitter(STMT_SPAWN_RADIUS),
+          x: anchor.x + jitter(STMT_SPAWN_RADIUS),
+          y: anchor.y + jitter(STMT_SPAWN_RADIUS),
           vx: 0, vy: 0,
           degree: 0,
-          invMass: 1 / STATEMENT_MASS,
           fxAcc: 0, fyAcc: 0,
-          entityDegree: 0,
         };
       });
       const idMap: Record<string, SimNode> = {};
@@ -499,50 +346,17 @@ function GraphView({ focusId = null, data: dataProp, index: indexProp, embedded 
         const tgt = idMap[e.target];
         return src && tgt ? [{ ...e, src, tgt, weight: 1 }] : [];
       });
-      // Precompute total node degree (for degree-weighted springs) and
-      // each entity's entity↔entity degree (drives the force-field
-      // radius below) plus its set of directly-connected entity ids
-      // (force-field exclusions).
-      for (const n of np) {
-        n.entityDegree = 0;
-        if (n.kind === 'entity') n.entityNeighbors = new Set<string>();
+      // Entity links still count toward the degree used to weight mention springs.
+      for (const e of ep) {
+        e.src.degree++;
+        e.tgt.degree++;
       }
       for (const e of ep) {
-        e.src.degree++; e.tgt.degree++;
-        if (e.kind === 'entity') {
-          if (e.src.kind === 'entity') {
-            e.src.entityDegree++;
-            e.src.entityNeighbors?.add(e.tgt.id);
-          }
-          if (e.tgt.kind === 'entity') {
-            e.tgt.entityDegree++;
-            e.tgt.entityNeighbors?.add(e.src.id);
-          }
-        }
+        e.weight = 1 / Math.sqrt(e.src.degree * e.tgt.degree);
       }
-      // Degree-weighted springs: without them a hub node with 100+ edges
-      // accumulates 100× the inward pull of a leaf and is yanked into the
-      // center. Cache the per-edge weight 1/sqrt(deg(src) * deg(tgt)) to
-      // avoid recomputing each frame. Floor at 1 to avoid div-by-zero.
-      for (const e of ep) {
-        e.weight = 1 / Math.sqrt(Math.max(1, e.src.degree) * Math.max(1, e.tgt.degree));
-      }
-      // Cache entity-only list for the entity-entity repulsion pass.
-      // Entities all settle near their mention centroid, which for many
-      // entities is roughly the global center of the graph — so they
-      // collapse into a central blob even when statements are well laid
-      // out. A short-range mutual repulsion gives them personal space
-      // without affecting how they're anchored relative to statements.
-      // Scale the initial wake window with node count: the phyllotaxis
-      // spawn starts close to equilibrium for repulsion, so motion is
-      // gentle and the layout converges by springs alone — which is
-      // slower for bigger graphs. A flat 2.5s was fine at ~1k nodes
-      // but quenches too early at ~2k. Cap at 12s so it's never silly.
       const initialWakeMs = Math.min(12000, 2500 + np.length * 2);
-      const entityNodes = np.filter(n => n.kind === 'entity');
       simRef.current = {
-        nodes: np, edges: ep, idMap, entities: entityNodes,
-        spreadScale,
+        nodes: np, edges: ep, idMap,
         dragging: null, pan: {x:0,y:0}, zoom: 1, panning: null,
         // Quench state — when total kinetic energy drops below a small
         // threshold, the RAF loop pauses. Any user interaction (drag,
@@ -553,12 +367,10 @@ function GraphView({ focusId = null, data: dataProp, index: indexProp, embedded 
       };
     }
     const sim = simRef.current;
-    if (!sim) return;
     let raf = 0;
     const wake = (ms = 600) => { sim.wakeUntil = performance.now() + ms; if (!sim.running) { sim.running = true; raf = requestAnimationFrame(step); } };
 
     // Mouse handling
-    const mouse = { x: 0, y: 0, down: false };
     const screenToWorld = (sx: number, sy: number): Point => ({
       x: (sx - sim.pan.x) / sim.zoom,
       y: (sy - sim.pan.y) / sim.zoom,
@@ -594,38 +406,36 @@ function GraphView({ focusId = null, data: dataProp, index: indexProp, embedded 
 
     const onMouseDown = (e: MouseEvent) => {
       const rect = canvas.getBoundingClientRect();
-      mouse.x = e.clientX - rect.left;
-      mouse.y = e.clientY - rect.top;
-      mouse.down = true;
-      const n = findNodeAt(mouse.x, mouse.y);
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      const n = findNodeAt(sx, sy);
       if (n) {
-        sim.dragging = n;
-        n.fx = n.x; n.fy = n.y;
+        sim.dragging = { node: n, startX: sx, startY: sy };
+        n.vx = 0; n.vy = 0;
         wake(2000);  // a drag wants the sim live so neighbors react
         return;
       }
-      const hit = findCondHitAt(mouse.x, mouse.y);
+      const hit = findCondHitAt(sx, sy);
       if (hit) {
         // Defer the selection to mouseup so a drag-away cancels it,
         // matching node-click behavior. Stash the pending hit on sim
         // so onMouseUp can read it without re-running hit testing.
-        sim.condClick = { x: mouse.x, y: mouse.y, leafId: hit.leafId };
+        sim.condClick = { x: sx, y: sy, leafId: hit.leafId };
         wake();
         return;
       }
-      sim.panning = { startX: mouse.x, startY: mouse.y, panX: sim.pan.x, panY: sim.pan.y };
+      sim.panning = { startX: sx, startY: sy, panX: sim.pan.x, panY: sim.pan.y };
       wake();      // pan only needs the next paint, the layout itself isn't moving
     };
     const onMouseMove = (e: MouseEvent) => {
       const rect = canvas.getBoundingClientRect();
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
-      mouse.x = sx; mouse.y = sy;
       if (sim.dragging) {
         const w = screenToWorld(sx, sy);
         sim.framing = null;
-        sim.dragging.fx = w.x;
-        sim.dragging.fy = w.y;
+        sim.dragging.node.x = w.x;
+        sim.dragging.node.y = w.y;
         wake(2000);
       } else if (sim.panning) {
         sim.framing = null;
@@ -646,22 +456,10 @@ function GraphView({ focusId = null, data: dataProp, index: indexProp, embedded 
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
       const moved = sim.panning && (Math.abs(sx - sim.panning.startX) + Math.abs(sy - sim.panning.startY) > 4);
-      const draggedFar = sim.dragging && (Math.hypot((sim.dragging.fx ?? sim.dragging.x) - sim.dragging.x, (sim.dragging.fy ?? sim.dragging.y) - sim.dragging.y) > 4);
       if (sim.dragging) {
-        const draggedId = sim.dragging.id;
-        if (!draggedFar) {
-          // treat as click — toggle off if reclicking the same node,
-          // otherwise select. Capture id locally; React may invoke this
-          // updater after sim.dragging is cleared below.
-          setSelectedId((prev) => prev === draggedId ? null : draggedId);
-        }
-        // Entities are permanently pinned to their baked (or
-        // dragged-to) position; keep fx/fy so they stay there.
-        // Statements were only temporarily pinned during the drag —
-        // release them so physics resumes.
-        if (sim.dragging.kind !== 'entity') {
-          delete sim.dragging.fx;
-          delete sim.dragging.fy;
+        const { node, startX, startY } = sim.dragging;
+        if (Math.hypot(sx - startX, sy - startY) <= 4) {
+          setSelectedId(prev => prev === node.id ? null : node.id);
         }
         sim.dragging = null;
       } else if (sim.condClick) {
@@ -678,7 +476,6 @@ function GraphView({ focusId = null, data: dataProp, index: indexProp, embedded 
         setSelectedId(null);
       }
       sim.panning = null;
-      mouse.down = false;
     };
     const onDblClick = (e: MouseEvent) => {
       const rect = canvas.getBoundingClientRect();
@@ -686,7 +483,7 @@ function GraphView({ focusId = null, data: dataProp, index: indexProp, embedded 
       const sy = e.clientY - rect.top;
       const n = findNodeAt(sx, sy);
       if (n) {
-        router.go(n.kind === 'entity' ? { view: 'entity', id: n.id } : { view: 'statement', id: n.id });
+        go(n.kind === 'entity' ? { view: 'entity', id: n.id } : { view: 'statement', id: n.id });
       }
     };
     const onWheel = (e: WheelEvent) => {
@@ -715,50 +512,12 @@ function GraphView({ focusId = null, data: dataProp, index: indexProp, embedded 
     canvas.addEventListener('wheel', onWheel, { passive: false });
     window.addEventListener('keydown', onKeyDown);
 
-    // Read latest state via refs at draw time
-    const stateRef = { selectedId, hoverId, neighborhood, activeTypes, showEntities, showStatements, theme: theme, searchMatches };
-    drawRef.current.state = stateRef;
-
-    // Simulation loop. The repulsion uses a spatial grid so it's
-    // ~O(N) instead of O(N²) — at 1000+ nodes the naive form burns
-    // ~1.4M ops per frame and stutters. The loop also pauses itself
-    // once the layout settles (low total kinetic energy and no recent
-    // user interaction); wake() restarts it on demand.
-    //
-    // Force model: each frame accumulates ALL forces (repulsion +
-    // gravity + springs) into per-node fx/fy buffers, then a single
-    // pass damps, caps, and integrates. Springs run for every edge
-    // regardless of the toolbar's activeTypes filter — that filter
-    // controls only what's drawn. Otherwise hiding `mentions` would
-    // strand entities with no spring forces, leaving them drifting
-    // sluggishly while linked statements animated around them. The
-    // per-node force cap (MAX_F) protects against any popular-hub
-    // node being yanked too hard when many edges pull at once.
-    // Repulsion strength. Bumped up so the inner-cluster pressure
-    // can actually push back against the cumulative inward pull of
-    // all the springs at once.
+    // Visibility filters affect drawing only, so toggling a link type leaves the layout stable.
     const REPULSE = 2200;
-    // Spring rest length — connected pairs settle this far apart.
-    // Larger value spreads each cluster's footprint, which is what
-    // ultimately decompresses the inner core.
     const LINK_DIST = 160 * (embedded ? 0.5 : 1);
-    // Per-edge-type spring strength. Statement-link edges are the
-    // structural skeleton (contains, triggers, enables, etc.).
-    // Mentions are noisy by design — popular entities are referenced
-    // by hundreds of statements — so they pull much more gently to
-    // avoid the cumulative tug crushing the layout into a blob.
+    // A popular entity can have hundreds of mention springs.
     const LINK_K_DEFAULT = 0.03;
     const LINK_K_MENTIONS = 0.01;
-    // Per-entity "force field": each entity carves out a territory
-    // proportional to the number of *other entities* it's directly
-    // linked to. Nodes inside the field that aren't direct entity
-    // neighbours are pushed outward; nodes that share an entity↔entity
-    // edge with the field's owner pass through freely. Visually this
-    // gives a hub-with-many-friends a generous breathing zone, while
-    // a leaf entity has almost none — the topology shapes the layout.
-    const FIELD_BASE_RADIUS = 140;       // every entity gets at least this
-    const FIELD_RADIUS_PER_LINK = 32;    // grows linearly with entity-degree
-    const FIELD_STRENGTH = 90;           // tuned against MAX_F (=40)
     // Cell size matters: too small and most pairs spill into multi-cell
     // checks; too large and the 3×3 neighborhood approaches O(N²) again.
     // 110 keeps each cell to a handful of nodes at typical link distance.
@@ -775,26 +534,11 @@ function GraphView({ focusId = null, data: dataProp, index: indexProp, embedded 
     // into hundreds-of-pixels jumps that look like flying.
     const MAX_F = 40;
     const MAX_F_SQ = MAX_F * MAX_F;
-    // Velocity cap raised so satellites can traverse the wide canvas
-    // to their hub in seconds instead of half a minute. With the
-    // entity mass at 25, a sub-entity's acceleration is small but
-    // its top speed was the real bottleneck — at MAX_V=60 it covered
-    // 3 px/frame, ~180 px/sec.
     const MAX_V = 180;
     const MAX_V_SQ = MAX_V * MAX_V;
 
-    const step = () => {
-      const now = performance.now();
-      const N = sim.nodes.length;
-      // Run 4 physics sub-steps per RAF frame. This keeps the layout
-      // responsive to drags and data changes without making the
-      // simulation feel sluggish — settling that would otherwise take
-      // dozens of seconds completes in a few.
-      const substeps = 4;
+    const integrate = () => {
       let ke = 0;
-      for (let sub = 0; sub < substeps; sub++) {
-      ke = 0;
-
       // Bucket nodes into cells. A flat Map keyed by `gx*M+gy` is faster
       // than nested objects/maps in V8 for this size.
       const grid = new Map<number, SimNode[]>();
@@ -809,8 +553,8 @@ function GraphView({ focusId = null, data: dataProp, index: indexProp, embedded 
       }
 
       // Repulsion: only check the node's own cell + 8 neighbors.
-      for (let i = 0; i < N; i++) {
-        const a = sim.nodes[i];
+      for (const a of sim.nodes) {
+        if (a.kind === 'entity' || a === sim.dragging?.node) continue;
         const gx = Math.floor(a.x / CELL);
         const gy = Math.floor(a.y / CELL);
         for (let dx = -1; dx <= 1; dx++) {
@@ -830,94 +574,35 @@ function GraphView({ focusId = null, data: dataProp, index: indexProp, embedded 
             }
           }
         }
-        // Gravity intentionally disabled: springs (and the spawn
-        // layout) handle clustering; gravity only ever pulled
-        // unconnected nodes blindly toward the canvas center, which
-        // isn't where anything meaningful lives.
       }
 
-      // Entity force fields — per entity, push every OTHER entity that
-      // isn't a direct entity-link neighbour outside a radius scaled by
-      // the entity's link count. Entities are ~hundreds, so the O(E²)
-      // pass costs a few tens of thousands of ops per substep — well
-      // within budget. Statements are deliberately exempt: the field
-      // shapes the entity skeleton, the statement cloud follows via
-      // mention springs without being shoved around.
-      const ents = sim.entities;
-      const Ec = ents.length;
-      for (let i = 0; i < Ec; i++) {
-        const a = ents[i];
-        const aRadius = FIELD_BASE_RADIUS + a.entityDegree * FIELD_RADIUS_PER_LINK;
-        const aR2 = aRadius * aRadius;
-        for (let j = 0; j < Ec; j++) {
-          if (i === j) continue;
-          const b = ents[j];
-          if (a.entityNeighbors && a.entityNeighbors.has(b.id)) continue;
-          const ddx = b.x - a.x;
-          const ddy = b.y - a.y;
-          const d2 = ddx * ddx + ddy * ddy + 0.01;
-          if (d2 > aR2) continue;
-          const d = Math.sqrt(d2);
-          // Linear ramp from full strength at the centre to zero at
-          // the field boundary — smoother than 1/d² and avoids the
-          // launch-on-overlap spikes a singular field would create.
-          const f = FIELD_STRENGTH * (1 - d / aRadius);
-          b.fxAcc += (ddx / d) * f;
-          b.fyAcc += (ddy / d) * f;
-        }
-      }
-
-      // Spring forces — every edge contributes regardless of the
-      // toolbar's link-type filter (that's display-only).
-      //
-      // Statement→entity (mention) springs are asymmetric: only the
-      // statement is pulled. The entity skeleton is shaped by the
-      // entity-link graph and the force field, not by the statement
-      // cloud — so a statement that mentions an entity gravitates to
-      // it, but doesn't tug the entity back. This is what the user
-      // means by "statements can't pull entities around."
-      //
-      // Statement↔statement and entity↔entity springs remain
-      // symmetric. Degree-weighting still applies to statement↔
-      // statement to keep hub statements from being yanked.
+      // Entities stay pinned, but still repel and attract statements.
       for (const e of sim.edges) {
+        if (e.kind === 'entity') continue;
         const dx = e.tgt.x - e.src.x;
         const dy = e.tgt.y - e.src.y;
         const d = Math.hypot(dx, dy) + 0.01;
         const k = e.link_type === 'mentions' ? LINK_K_MENTIONS : LINK_K_DEFAULT;
-        const w = e.kind !== 'entity' ? e.weight : 1;
-        const f = (d - LINK_DIST) * k * w;
+        const f = (d - LINK_DIST) * k * e.weight;
         const fx = (dx / d) * f;
         const fy = (dy / d) * f;
-        if (e.kind === 'mention') {
-          // src is the statement, tgt is the entity. Pull only the
-          // statement — entities stay put under mention springs.
-          e.src.fxAcc += fx; e.src.fyAcc += fy;
-        } else {
-          e.src.fxAcc += fx; e.src.fyAcc += fy;
+        e.src.fxAcc += fx; e.src.fyAcc += fy;
+        if (e.kind === 'statement') {
           e.tgt.fxAcc -= fx; e.tgt.fyAcc -= fy;
         }
       }
 
       // Damp + cap + integrate in one pass.
       for (const n of sim.nodes) {
-        if (n.fx !== undefined && n.fy !== undefined) {
-          n.x = n.fx; n.y = n.fy; n.vx = 0; n.vy = 0;
-          continue;
-        }
-        // Per-node force cap: keeps high-degree nodes (entities with
-        // hundreds of mentions) from being yanked across the canvas
-        // when many springs pull at once.
+        if (n.kind === 'entity' || n === sim.dragging?.node) continue;
         const fmag2 = n.fxAcc * n.fxAcc + n.fyAcc * n.fyAcc;
         if (fmag2 > MAX_F_SQ) {
           const scale = MAX_F / Math.sqrt(fmag2);
           n.fxAcc *= scale;
           n.fyAcc *= scale;
         }
-        const inv = n.invMass !== undefined ? n.invMass : 1;
-        n.vx = (n.vx + n.fxAcc * inv) * DAMPING;
-        n.vy = (n.vy + n.fyAcc * inv) * DAMPING;
-        // Velocity cap: belt-and-braces against any remaining edge case.
+        n.vx = (n.vx + n.fxAcc) * DAMPING;
+        n.vy = (n.vy + n.fyAcc) * DAMPING;
         const vmag2pre = n.vx * n.vx + n.vy * n.vy;
         if (vmag2pre > MAX_V_SQ) {
           const scale = MAX_V / Math.sqrt(vmag2pre);
@@ -928,15 +613,21 @@ function GraphView({ focusId = null, data: dataProp, index: indexProp, embedded 
         n.y += n.vy * TIME_STEP;
         ke += n.vx * n.vx + n.vy * n.vy;
       }
-      }  // end substep loop
+      return ke;
+    };
 
+    const step = () => {
+      const now = performance.now();
+      // Four short steps per frame keep drags responsive while the graph settles.
+      let ke = 0;
+      for (let sub = 0; sub < 4; sub++) ke = integrate();
       if (sim.framing) frame(sim.framing.focus);
       draw();
 
       // Quench: stop the RAF loop if both (a) the layout has settled
       // and (b) no user interaction has bumped wakeUntil into the
       // future. Anything that wants the loop running calls wake().
-      const settled = ke < QUENCH_KE * N;
+      const settled = ke < QUENCH_KE * sim.nodes.length;
       if (settled && now > sim.wakeUntil) {
         sim.framing = null;
         sim.running = false;
@@ -959,7 +650,8 @@ function GraphView({ focusId = null, data: dataProp, index: indexProp, embedded 
     }
 
     function draw() {
-      const s = drawRef.current.state || stateRef;
+      const s = drawRef.current.state;
+      if (!s) return;
       ctx.clearRect(0, 0, width, height);
 
       // Background subtle dot grid
@@ -1204,7 +896,6 @@ function GraphView({ focusId = null, data: dataProp, index: indexProp, embedded 
       ctx.restore();
     }
 
-    drawRef.current.draw = draw;
     drawRef.current.requestStep = () => {
       if (!sim.running) {
         sim.running = true;
@@ -1223,16 +914,15 @@ function GraphView({ focusId = null, data: dataProp, index: indexProp, embedded 
       canvas.removeEventListener('wheel', onWheel);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [nodes, edges, positionsTick]);
+  }, [nodes, edges, positions, layout, embedded, idx, go]);
 
   // Refs for state synced into draw
-  const drawRef = useRefG<{
+  const drawRef = useRef<{
     state?: GraphDrawState;
-    draw?: () => void;
     requestStep?: () => void;
   }>({});
-  useEffectG(() => {
-    drawRef.current.state = { selectedId, hoverId, neighborhood, activeTypes, showEntities, showStatements, theme: theme, searchMatches };
+  useEffect(() => {
+    drawRef.current.state = { selectedId, hoverId, neighborhood, activeTypes, showEntities, showStatements, theme, searchMatches };
     // Any visual state change needs at least one repaint — even if the
     // sim is quenched, we owe the user a frame so the toggle is visible.
     const sim = simRef.current;
@@ -1243,7 +933,7 @@ function GraphView({ focusId = null, data: dataProp, index: indexProp, embedded 
   }, [selectedId, hoverId, neighborhood, activeTypes, showEntities, showStatements, theme, searchMatches]);
 
   // Update focus ID from prop, and frame it.
-  useEffectG(() => {
+  useEffect(() => {
     if (!focusId) return;
     setSelectedId(focusId);
     framingFocusRef.current = focusId;
@@ -1262,7 +952,7 @@ function GraphView({ focusId = null, data: dataProp, index: indexProp, embedded 
   // user can toggle those on/off too. Sorted alphabetically. Types
   // without a registered color fall through to a neutral grey via the
   // `colors[t] || '#888'` pattern already used by the renderer.
-  const { allTypes, typeCounts } = useMemoG(() => {
+  const { allTypes, typeCounts } = useMemo(() => {
     const counts: Record<string, number> = {};
     data.links.forEach(l => { counts[l.link_type] = (counts[l.link_type] || 0) + 1; });
     data.entity_links.forEach(l => { counts[l.link_type] = (counts[l.link_type] || 0) + 1; });
@@ -1421,7 +1111,7 @@ function GraphView({ focusId = null, data: dataProp, index: indexProp, embedded 
               <div style={{marginTop:18, display:'flex', gap:10}}>
                 <button
                   className="graph-pill"
-                  onClick={() => router.go(selected.kind === 'entity' ? { view: 'entity', id: selected.id } : { view: 'statement', id: selected.id })}
+                  onClick={() => go(selected.kind === 'entity' ? { view: 'entity', id: selected.id } : { view: 'statement', id: selected.id })}
                   style={{color:'var(--accent)', borderColor:'var(--accent)'}}
                 >
                   open detail →

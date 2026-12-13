@@ -138,6 +138,7 @@ export const getMe = () => getJSON<Me>('/api/me');
 export interface MyDraft { id: string; op_count: number }
 export const getMyDraft = (signal?: AbortSignal) => getJSON<{ draft: MyDraft | null }>('/api/me/draft', signal).then(r => r.draft);
 export interface SubstrateCounts { statements: number; entities: number; names: number; links: number; entity_links: number }
+export interface QueueSummary { open: number; submitted: number; questions: number; gaps: number; document_updates: number }
 export const getSubstrateCounts = () => getJSON<SubstrateCounts>('/api/substrate-counts');
 // `partial_restore` names the databases startup found missing beside a
 // populated substrate; it and `quarantine` are fixed for the life of the

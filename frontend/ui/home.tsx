@@ -3,27 +3,15 @@
 import { CommandBar } from './command-bar';
 import { I, useAskExternal, useGoIngest } from './lib';
 import { Link } from './router';
-import { getJSON, getSubstrateCounts, type KnowledgeGap } from './api';
-import { asksPerson, type DraftSummary } from './draft-review';
+import { getSubstrateCounts, type QueueSummary } from './api';
 import { HomeSetup } from './setup';
 import { useAsync } from './use-async';
 
-const loadQueue = () => Promise.all([
-  getJSON<{ drafts: DraftSummary[] }>('/api/drafts?status=submitted'),
-  getJSON<{ drafts: DraftSummary[] }>('/api/drafts?status=open'),
-  getJSON<{ gaps: KnowledgeGap[] }>('/api/knowledge-gaps?status=open'),
-]);
-
-export function HomeScreen() {
+export function HomeScreen({ queue }: { queue: QueueSummary | undefined }) {
   const askExternal = useAskExternal();
   const goIngest = useGoIngest();
-  const queue = useAsync(loadQueue).state;
   const counts = useAsync(getSubstrateCounts).state;
-  const [submittedDrafts, openDrafts, openGaps] = queue.status === 'ready' ? queue.data : [{ drafts: [] }, { drafts: [] }, { gaps: [] }];
-  const submitted = submittedDrafts.drafts.length;
-  const open = openDrafts.drafts.length;
-  const questions = submittedDrafts.drafts.filter(d => asksPerson(d.review_assessment)).length;
-  const gaps = openGaps.gaps.length;
+  const { open = 0, submitted = 0, questions = 0, gaps = 0 } = queue ?? {};
 
   const n = counts.status === 'ready' ? counts.data : { statements: 0, entities: 0, names: 0, links: 0, entity_links: 0 };
   const stats: [number, string][] = [

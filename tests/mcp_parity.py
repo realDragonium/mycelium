@@ -136,6 +136,9 @@ ROUTES: dict[tuple[str, str], Parity] = {
     ("GET", "/api/entity-positions"): NotAnAction(
         "where the graph view draws each concept"
     ),
+    ("GET", "/api/queue-summary"): NotAnAction(
+        "navigation badges based on the browser’s last visit"
+    ),
     ("GET", "/api/substrate-counts"): Tool("get_knowledge_health"),
     ("GET", "/api/history"): Tool("get_history"),
     # --- knowledge health and gaps -------------------------------------------

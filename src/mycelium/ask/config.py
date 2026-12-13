@@ -44,9 +44,11 @@ class AskConfig:
     trace_log_path: str | None = None
 
     @classmethod
-    def from_env(cls) -> AskConfig:
+    def from_env(
+        cls, selected: model_settings.ModelSnapshot | None = None
+    ) -> AskConfig:
         limits = product_settings.get(product_settings.AskSettings)
-        selected = model_settings.get("ask")
+        selected = selected or model_settings.get("ask")
 
         return cls(
             model=selected.model,

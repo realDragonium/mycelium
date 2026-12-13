@@ -122,14 +122,23 @@ class Acceptance(BaseModel):
     decision: Decision
 
 
-def vocabulary_revision(conn: sqlite3.Connection) -> str:
+def _vocabulary(
+    conn: sqlite3.Connection,
+) -> tuple[str, list[sqlite3.Row], list[sqlite3.Row]]:
+    entities = conn.execute("SELECT * FROM entities ORDER BY id").fetchall()
+    names = conn.execute(
+        "SELECT n.* FROM names n JOIN entities e ON e.id = n.entity_id "
+        "ORDER BY (n.id = e.preferred_name_id) DESC, n.text"
+    ).fetchall()
+    # Queued agent scans use ID order for the revision, preferred names first in the prompt.
     vocabulary = {
-        "entities": [
-            dict(row) for row in conn.execute("SELECT * FROM entities ORDER BY id")
-        ],
-        "names": [dict(row) for row in conn.execute("SELECT * FROM names ORDER BY id")],
+        "entities": [dict(row) for row in entities],
+        "names": [dict(row) for row in sorted(names, key=lambda row: row["id"])],
     }
-    return hashlib.sha256(json.dumps(vocabulary, sort_keys=True).encode()).hexdigest()
+    revision = hashlib.sha256(
+        json.dumps(vocabulary, sort_keys=True).encode()
+    ).hexdigest()
+    return revision, entities, names
 
 
 def proposal_revision(conn: sqlite3.Connection, proposal: Proposal) -> str:
@@ -213,8 +222,12 @@ def _source_current(conn: sqlite3.Connection, suggestion: Suggestion) -> bool:
     return row is not None and row["text"] == evidence.text
 
 
-def _entry(conn: sqlite3.Connection, draft: sqlite3.Row, op: sqlite3.Row) -> Entry:
-    suggestion = Suggestion.model_validate_json(op["payload_json"])
+def _entry(
+    conn: sqlite3.Connection,
+    draft: sqlite3.Row,
+    operation_ref: str,
+    suggestion: Suggestion,
+) -> Entry:
     names = [
         str(row["text"])
         for row in store.get_names_by_entity(conn, suggestion.proposal.entity_id)
@@ -232,7 +245,7 @@ def _entry(conn: sqlite3.Connection, draft: sqlite3.Row, op: sqlite3.Row) -> Ent
         draft_id=draft["id"],
         draft_title=draft["title"],
         draft_status=drafts_store.status_for(draft),
-        operation_ref=op["id"],
+        operation_ref=operation_ref,
         revision=draft["revision"],
         suggestion=suggestion,
         current_names=names,
@@ -241,7 +254,7 @@ def _entry(conn: sqlite3.Connection, draft: sqlite3.Row, op: sqlite3.Row) -> Ent
         or not _source_current(conn, suggestion),
         acceptance_committed=conn.execute(
             "SELECT 1 FROM reviewed_draft_applications WHERE application_id = ?",
-            ("alias:" + op["id"],),
+            ("alias:" + operation_ref,),
         ).fetchone()
         is not None,
         examples=examples,
@@ -253,17 +266,21 @@ def list_entries(status: str = "pending") -> list[Entry]:
     if status not in ("pending", "accepted", "rejected", "all"):
         raise ValueError("Unknown alias suggestion status.")
     conn, drafts = store.substrate_connection(), drafts_store.connection()
-    result: list[Entry] = []
-    for draft in drafts_store.list_drafts(drafts, status="all"):
-        for op in drafts_store.list_ops(drafts, draft["id"]):
-            if op["kind"] != KIND:
-                continue
-            if (
-                status != "all"
-                and Suggestion.model_validate_json(op["payload_json"]).status != status
-            ):
-                continue
-            result.append(_entry(conn, draft, op))
+    rows = drafts.execute(
+        """
+        SELECT d.id, d.title, d.revision, d.submitted_at, d.decided_at, d.decision,
+               o.id AS operation_ref, o.payload_json
+        FROM draft_ops o JOIN drafts d ON d.id = o.draft_id
+        WHERE o.kind = ?
+        ORDER BY d.created_at DESC, d.rowid, o.seq
+        """,
+        (KIND,),
+    )
+    result = []
+    for row in rows:
+        suggestion = Suggestion.model_validate_json(row["payload_json"])
+        if status == "all" or suggestion.status == status:
+            result.append(_entry(conn, row, row["operation_ref"], suggestion))
     return result
 
 
@@ -295,26 +312,36 @@ class _Inputs(BaseModel):
     prompt: str
 
 
-def _inputs(conn: sqlite3.Connection, statement_ids: list[str]) -> _Inputs:
-    limits = product_settings.get(product_settings.AliasDiscoverySettings)
+def _inputs(
+    conn: sqlite3.Connection, statement_ids: list[str], max_input_chars: int
+) -> _Inputs:
     with store.write_lock():
-        revision = vocabulary_revision(conn)
-        statements: dict[str, str] = {}
-        for statement_id in dict.fromkeys(statement_ids):
-            row = store.get_statement(conn, statement_id)
-            if row is None:
-                raise ValueError(f"Statement {statement_id} does not exist.")
-            statements[statement_id] = row["text"]
-        concepts = [
-            {
-                "id": row["id"],
-                "description": row["description"],
-                "names": target_names(conn, row["id"]),
-            }
-            for row in conn.execute("SELECT id, description FROM entities ORDER BY id")
-        ]
+        revision, entities, names = _vocabulary(conn)
+        texts = {
+            row["id"]: row["text"]
+            for row in conn.execute(
+                "SELECT id, text FROM statements WHERE id IN (SELECT value FROM json_each(?))",
+                (json.dumps(statement_ids),),
+            )
+        }
+    statements: dict[str, str] = {}
+    for statement_id in statement_ids:
+        if statement_id not in texts:
+            raise ValueError(f"Statement {statement_id} does not exist.")
+        statements[statement_id] = texts[statement_id]
+    by_entity: dict[str, list[str]] = {}
+    for name in names:
+        by_entity.setdefault(name["entity_id"], []).append(name["text"])
+    concepts = [
+        {
+            "id": row["id"],
+            "description": row["description"],
+            "names": by_entity.get(row["id"], []),
+        }
+        for row in entities
+    ]
     prompt = json.dumps({"statements": statements, "concepts": concepts})
-    if len(prompt) > limits.max_input_chars:
+    if len(prompt) > max_input_chars:
         raise ValueError(
             "The selected statements and vocabulary exceed the alias discovery input limit."
         )
@@ -328,7 +355,7 @@ def scan(request: ScanRequest, principal: auth.Principal) -> ScanResult:
     selected = model_settings.get("alias_discovery")
     instructions = ai_prompts.resolve("alias_discovery")
     conn = store.substrate_connection()
-    inputs = _inputs(conn, request.statement_ids)
+    inputs = _inputs(conn, request.statement_ids, limits.max_input_chars)
     if selected.external_agent:
         return _queue(inputs, instructions, principal)
     if reason := model_settings.model_error("alias_discovery", selected):
@@ -393,7 +420,8 @@ def _keep(
     prepared: list[Suggestion] = []
     skipped: list[SkippedProposal] = []
     with store.write_lock():
-        if vocabulary_revision(conn) != inputs.revision:
+        revision, _, _ = _vocabulary(conn)
+        if revision != inputs.revision:
             raise Conflict("Names changed during discovery; scan again.")
         seen: set[tuple[str, str]] = set()
         for proposal in result.suggestions:
@@ -439,8 +467,10 @@ def _keep(
         kept = ScanResult(
             prompt=prompt,
             suggestions=[
-                _entry(conn, draft, op)
-                for op in drafts_store.list_ops(drafts, draft_id)
+                _entry(conn, draft, op["id"], suggestion)
+                for op, suggestion in zip(
+                    drafts_store.list_ops(drafts, draft_id), prepared, strict=True
+                )
             ],
             skipped=skipped,
         )
@@ -490,7 +520,8 @@ def _submit_agent_task(
     scan_state = _AgentScan.model_validate(task.state)
     conn = store.substrate_connection()
     try:
-        inputs = _inputs(conn, scan_state.statement_ids)
+        limits = product_settings.get(product_settings.AliasDiscoverySettings)
+        inputs = _inputs(conn, scan_state.statement_ids, limits.max_input_chars)
     except ValueError as exc:
         return agent_tasks.closed(drafts, task, str(exc), failed=True)
     if inputs.revision != scan_state.revision:
@@ -660,9 +691,8 @@ def review(
         return _entry(
             conn,
             require(drafts_store.get_draft(drafts, draft_id), "reviewed alias draft"),
-            drafts.execute(
-                "SELECT * FROM draft_ops WHERE id = ?", (operation_ref,)
-            ).fetchone(),
+            operation_ref,
+            updated,
         )
 
 

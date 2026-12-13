@@ -1,28 +1,20 @@
-// Entities-only force-directed graph view.
-//
-// Sister of GraphView, scoped to the entity layer: only entities are
-// drawn, only entity↔entity links materialise as edges. No statements,
-// no mention edges. Entity counts in practice are ~10² rather than
-// ~10³, so the simulation can stay simple — naive O(N²) repulsion is
-// fine, no spatial grid required.
-import React, { type ReactNode } from 'react';
-import { useState as useStateE, useEffect as useEffectE, useRef as useRefE, useMemo as useMemoE } from 'react';
-import { RecordTag, useDataCtx } from './lib';
-import { errorMessage, getJSON, postJSON } from './api';
+import { useState, useEffect, useRef, useMemo, type FormEvent, type ReactNode } from 'react';
+import { useAsync } from './use-async';
+import { LoadError, RecordTag, useDataCtx } from './lib';
+import { errorMessage, postJSON } from './api';
 import { usePrefs, type Prefs } from './prefs';
 import { useRouter } from './router';
-import { substrate, type Entity } from './data';
-import { fitCamera, neighbourhood } from './graph-fit';
+import { loadEntityPositions, substrate, type Entity } from './data';
+import { fitCamera, neighbourhood, type Point } from './graph-fit';
 
 interface EntityNode { id: string; label: string; mentions: number }
 interface SimNode extends EntityNode { x: number; y: number; missing: boolean }
 interface EntityEdge { source: string; target: string; link_type: string }
 interface SimEdge extends EntityEdge { src: SimNode; tgt: SimNode }
-interface Point { x: number; y: number }
 interface Panning { startX: number; startY: number; panX: number; panY: number }
 interface EntitySimulation {
   nodes: SimNode[]; edges: SimEdge[]; idMap: Record<string, SimNode>;
-  dragging: SimNode | null; dragStart?: Point | null; pan: Point; zoom: number;
+  dragging: { node: SimNode; startX: number; startY: number } | null; pan: Point; zoom: number;
   panning: Panning | null; running: boolean; wakeUntil: number;
   // Set until the camera has framed `focus`'s neighbourhood (or the whole
   // map) on a sized canvas; cleared by the user panning, zooming or dragging.
@@ -32,8 +24,6 @@ interface EntityGraphState {
   selectedId: string | null; hoverId: string | null; neighborhood: Set<string> | null;
   activeTypes: Set<string>; matchSet: Set<string> | null; theme: Prefs['theme'];
 }
-interface EntityPositions { nodes: { id: string; x: number; y: number }[]; centroid_id: string | null }
-interface PositionMap { map: Record<string, Point>; centroidId: string | null }
 interface SelectedNeighbor { dir: 'out' | 'in'; link_type: string; target: Entity }
 
 // Stable palette: type-name → palette index via a small djb2-style
@@ -63,13 +53,13 @@ function entityLinkColor(type: string, theme: Prefs['theme']) {
 function EntityLinkAddForm({ self, entities, knownTypes, onCreated, onCancel }: {
   self: Entity; entities: Entity[]; knownTypes: string[]; onCreated: () => Promise<void>; onCancel: () => void;
 }) {
-  const [direction, setDirection] = useStateE('out');
-  const [targetText, setTargetText] = useStateE('');
-  const [linkType, setLinkType] = useStateE('');
-  const [busy, setBusy] = useStateE(false);
-  const [err, setErr] = useStateE<string | null>(null);
+  const [direction, setDirection] = useState('out');
+  const [targetText, setTargetText] = useState('');
+  const [linkType, setLinkType] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
 
-  const submit = async (e: React.FormEvent<HTMLFormElement>) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setErr(null);
     const t = targetText.trim();
@@ -151,31 +141,21 @@ function EntityLinkAddForm({ self, entities, knownTypes, onCreated, onCancel }: 
 }
 
 function EntitiesGraph({ focusId, scope }: { focusId?: string | null; scope?: ReactNode }) {
-  const router = useRouter();
+  const { go } = useRouter();
   const { theme } = usePrefs().prefs;
-  // Reading `version` makes the whole component re-render after a UI
-  // mutation refetches /api/data — the actual substrate is held in
-  // the module-level `substrate` and re-read on each render.
-  const { version } = useDataCtx();
   const data = substrate.data;
   const idx = substrate.index;
-  const [editMode, setEditMode] = React.useState(false);
-  const [searchQuery, setSearchQuery] = useStateE('');
+  const [editMode, setEditMode] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
 
-  const canvasRef = useRefE<HTMLCanvasElement | null>(null);
-  const containerRef = useRefE<HTMLDivElement | null>(null);
-  const [hoverId, setHoverId] = useStateE<string | null>(null);
-  const [selectedId, setSelectedId] = useStateE<string | null>(focusId || null);
-  const [focusMode, setFocusMode] = useStateE(false);
-  // Islands mode — when on, the highlight/jump system focuses on
-  // entities that are NOT part of the biggest connected component.
-  // A full transitive component analysis subsumes the user's "two or
-  // three taps should be enough" rule, since any depth of indirect
-  // connection (a chain of orphans connected only to each other) is
-  // still cut off from the main component and so still flagged.
-  const [showIslands, setShowIslands] = useStateE(false);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [hoverId, setHoverId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(focusId || null);
+  const [focusMode, setFocusMode] = useState(false);
+  const [showIslands, setShowIslands] = useState(false);
 
-  const { allEntityLinkTypes, entityLinkTypeCounts } = useMemoE(() => {
+  const { allEntityLinkTypes, entityLinkTypeCounts } = useMemo(() => {
     const counts: Record<string, number> = {};
     data.entity_links.forEach(l => {
       counts[l.link_type] = (counts[l.link_type] || 0) + 1;
@@ -184,16 +164,16 @@ function EntitiesGraph({ focusId, scope }: { focusId?: string | null; scope?: Re
       allEntityLinkTypes: Object.keys(counts).sort(),
       entityLinkTypeCounts: counts,
     };
-  }, [data, version]);
+  }, [data]);
 
-  const [activeTypes, setActiveTypes] = useStateE(() => new Set<string>(allEntityLinkTypes));
+  const [activeTypes, setActiveTypes] = useState(() => new Set<string>(allEntityLinkTypes));
 
   // Islands set — entity ids that are NOT in the biggest connected
   // component of the entity↔entity graph. A solo entity, a pair, or
   // a five-entity chain that doesn't reach the main component all
   // qualify; only the entities in the largest cluster don't. Computed
   // once per data refresh so flipping the toggle is instant.
-  const islandIds = useMemoE(() => {
+  const islandIds = useMemo(() => {
     const adj: Record<string, Set<string>> = {};
     for (const e of data.entities) adj[e.id] = new Set<string>();
     for (const l of data.entity_links) {
@@ -224,7 +204,7 @@ function EntitiesGraph({ focusId, scope }: { focusId?: string | null; scope?: Re
       if (!mainComponent.has(e.id)) out.add(e.id);
     }
     return out;
-  }, [data, version]);
+  }, [data]);
 
   // Highlight set — driven by either the search query or the islands
   // toggle. Islands mode wins when both are active so the user can
@@ -232,7 +212,7 @@ function EntitiesGraph({ focusId, scope }: { focusId?: string | null; scope?: Re
   // Aliases come from `idx.namesByEntity`, so a search for "sign-in"
   // matches an entity whose canonical name is "Login" if "sign-in" is
   // recorded as an alias.
-  const matchSet = useMemoE(() => {
+  const matchSet = useMemo(() => {
     if (showIslands) return islandIds.size > 0 ? islandIds : null;
     const q = searchQuery.trim().toLowerCase();
     if (!q) return null;
@@ -243,10 +223,10 @@ function EntitiesGraph({ focusId, scope }: { focusId?: string | null; scope?: Re
       if (aliases.some(n => n.text.toLowerCase().includes(q))) out.add(e.id);
     }
     return out;
-  }, [searchQuery, data, idx, version, showIslands, islandIds]);
+  }, [searchQuery, data, idx, showIslands, islandIds]);
   // Keep filter set fresh: a brand-new type added through the editor
   // should be visible by default, not silently filtered out.
-  useEffectE(() => {
+  useEffect(() => {
     setActiveTypes(prev => {
       const next = new Set(prev);
       let changed = false;
@@ -258,7 +238,7 @@ function EntitiesGraph({ focusId, scope }: { focusId?: string | null; scope?: Re
   }, [allEntityLinkTypes]);
 
   // Nodes & edges — entity-only.
-  const { nodes, edges } = useMemoE(() => {
+  const { nodes, edges } = useMemo(() => {
     const nodes = data.entities.map(e => ({
       id: e.id, label: e.name, mentions: (idx.mentionsByEntity[e.id] || []).length,
     }));
@@ -266,10 +246,10 @@ function EntitiesGraph({ focusId, scope }: { focusId?: string | null; scope?: Re
       source: l.from, target: l.to, link_type: l.link_type,
     }));
     return { nodes, edges };
-  }, [data, idx, version]);
+  }, [data, idx]);
 
   // Focus neighborhood
-  const neighborhood = useMemoE(() => {
+  const neighborhood = useMemo(() => {
     if (!focusMode || !selectedId) return null;
     const set = new Set([selectedId]);
     edges.forEach(e => {
@@ -279,39 +259,19 @@ function EntitiesGraph({ focusId, scope }: { focusId?: string | null; scope?: Re
     return set;
   }, [focusMode, selectedId, edges]);
 
-  const simRef = useRefE<EntitySimulation | null>(null);
+  const simRef = useRef<EntitySimulation | null>(null);
   // The focus to frame when the map is built after the focus arrived.
-  const framingFocusRef = useRefE<string | null>(null);
-  const drawRef = useRefE<{
+  const framingFocusRef = useRef<string | null>(null);
+  const drawRef = useRef<{
     state?: EntityGraphState;
-    draw?: () => void;
     focusNode?: (nodeId: string, zoom?: number) => void;
     requestStep?: () => void;
   }>({});
 
-  // Pre-baked positions, fetched once. The Python script
-  // mycelium.entity_layout writes this file from the substrate
-  // DB; the UI just renders it. `positionsTick` bumps when the fetch
-  // completes so the main effect can re-run and pick up the data.
-  const positionsRef = useRefE<PositionMap | null>(null);
-  const [positionsTick, setPositionsTick] = useStateE(0);
-  useEffectE(() => {
-    let cancelled = false;
-    getJSON<EntityPositions>('/api/entity-positions')
-      .then(d => {
-        if (cancelled) return;
-        const map: Record<string, Point> = {};
-        for (const n of d.nodes || []) {
-          map[n.id] = { x: n.x, y: n.y };
-        }
-        positionsRef.current = { map, centroidId: d.centroid_id };
-        setPositionsTick(t => t + 1);
-      })
-      .catch(() => {});
-    return () => { cancelled = true; };
-  }, []);
-
-  useEffectE(() => {
+  const { state: layout, reload } = useAsync(loadEntityPositions);
+  useEffect(() => {
+    if (layout.status !== 'ready') return;
+    const positions = layout.data;
     const container = containerRef.current;
     const canvas = canvasRef.current;
     if (!container || !canvas) return;
@@ -336,75 +296,23 @@ function EntitiesGraph({ focusId, scope }: { focusId?: string | null; scope?: Re
     const ro = new ResizeObserver(resize);
     ro.observe(container);
 
-    // Static layout — positions come from the pre-baked
-    // entity-positions.json (generated offline by
-    // mycelium.entity_layout). The UI does not run any physics;
-    // it just renders the baked coordinates. Sim init is gated on the
-    // fetch having completed; until then the effect returns early and
-    // is re-run when positionsTick bumps.
-    if (!simRef.current) {
-      const positions = positionsRef.current && positionsRef.current.map;
-      if (!positions) {
-        // Positions not loaded yet — wait. The separate positions-load
-        // effect will bump positionsTick on success, which re-runs this
-        // effect (positionsTick is in the dependency list below).
-        return;
-      }
-      const np = nodes.map((n) => {
-        const p = positions[n.id];
-        return {
-          ...n,
-          x: p ? p.x : 0,
-          y: p ? p.y : 0,
-          missing: !p,  // true when the entity didn't exist at bake time
-        };
-      });
-      const idMap: Record<string, SimNode> = {};
-      np.forEach(n => idMap[n.id] = n);
-      const ep: SimEdge[] = edges.flatMap(e => {
-        const src = idMap[e.source];
-        const tgt = idMap[e.target];
-        return src && tgt ? [{ ...e, src, tgt }] : [];
-      });
-
-      simRef.current = {
-        nodes: np, edges: ep, idMap,
-        dragging: null, pan: { x: 0, y: 0 }, zoom: 1,
-        panning: null, running: true,
-        wakeUntil: performance.now() + 500,
-        framing: { focus: framingFocusRef.current },
-      };
-    }
-    const sim = simRef.current;
-    if (!sim) return;
+    const sim: EntitySimulation = simRef.current ?? {
+      nodes: [], edges: [], idMap: {},
+      dragging: null, pan: { x: 0, y: 0 }, zoom: 1,
+      panning: null, running: true,
+      wakeUntil: performance.now() + 500,
+      framing: { focus: framingFocusRef.current },
+    };
+    simRef.current = sim;
     let raf = 0;
-    // Re-sync sim.edges to the current `edges` arg on every effect run
-    // (so live mutations to /api/data appear without a reload). Node
-    // positions are preserved via idMap. Newly-created entities since
-    // the last bake have x=y=0 and `missing: true` — they appear at
-    // the centroid until the next regen.
-    for (const id in sim.idMap) {
-      // drop stale nodes (deleted from the substrate)
-      if (!nodes.find(n => n.id === id)) delete sim.idMap[id];
-    }
-    for (const n of nodes) {
-      if (!sim.idMap[n.id]) {
-        const positions = positionsRef.current && positionsRef.current.map;
-        const p = positions ? positions[n.id] : null;
-        const newNode = {
-          ...n,
-          x: p ? p.x : 0,
-          y: p ? p.y : 0,
-          missing: !p,
-        };
-        sim.nodes.push(newNode);
-        sim.idMap[n.id] = newNode;
-      } else {
-        // refresh label/mentions in case they changed
-        Object.assign(sim.idMap[n.id], { label: n.label, mentions: n.mentions });
-      }
-    }
-    sim.nodes = sim.nodes.filter(n => sim.idMap[n.id]);
+    // Keep dragged positions across edits. New entities use the origin until the next bake.
+    sim.nodes = nodes.map(n => {
+      const existing = sim.idMap[n.id];
+      if (existing) return Object.assign(existing, n);
+      const p = positions.get(n.id);
+      return { ...n, x: p?.x ?? 0, y: p?.y ?? 0, missing: !p };
+    });
+    sim.idMap = Object.fromEntries(sim.nodes.map(n => [n.id, n]));
     sim.edges = edges.flatMap(e => {
       const src = sim.idMap[e.source];
       const tgt = sim.idMap[e.target];
@@ -418,7 +326,6 @@ function EntitiesGraph({ focusId, scope }: { focusId?: string | null; scope?: Re
       }
     };
 
-    const mouse = { x: 0, y: 0, down: false };
     const screenToWorld = (sx: number, sy: number): Point => ({
       x: (sx - sim.pan.x) / sim.zoom,
       y: (sy - sim.pan.y) / sim.zoom,
@@ -435,16 +342,14 @@ function EntitiesGraph({ focusId, scope }: { focusId?: string | null; scope?: Re
 
     const onMouseDown = (e: MouseEvent) => {
       const rect = canvas.getBoundingClientRect();
-      mouse.x = e.clientX - rect.left;
-      mouse.y = e.clientY - rect.top;
-      mouse.down = true;
-      const n = findNodeAt(mouse.x, mouse.y);
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      const n = findNodeAt(sx, sy);
       if (n) {
-        sim.dragging = n;
-        sim.dragStart = { x: n.x, y: n.y };
+        sim.dragging = { node: n, startX: sx, startY: sy };
         wake(2000);
       } else {
-        sim.panning = { startX: mouse.x, startY: mouse.y, panX: sim.pan.x, panY: sim.pan.y };
+        sim.panning = { startX: sx, startY: sy, panX: sim.pan.x, panY: sim.pan.y };
         wake();
       }
     };
@@ -452,12 +357,11 @@ function EntitiesGraph({ focusId, scope }: { focusId?: string | null; scope?: Re
       const rect = canvas.getBoundingClientRect();
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
-      mouse.x = sx; mouse.y = sy;
       if (sim.dragging) {
         const w = screenToWorld(sx, sy);
         sim.framing = null;
-        sim.dragging.x = w.x;
-        sim.dragging.y = w.y;
+        sim.dragging.node.x = w.x;
+        sim.dragging.node.y = w.y;
         wake(2000);
       } else if (sim.panning) {
         sim.framing = null;
@@ -477,30 +381,23 @@ function EntitiesGraph({ focusId, scope }: { focusId?: string | null; scope?: Re
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
       const moved = sim.panning && (Math.abs(sx - sim.panning.startX) + Math.abs(sy - sim.panning.startY) > 4);
-      const draggedFar = sim.dragging && sim.dragStart
-        && Math.hypot(sim.dragging.x - sim.dragStart.x, sim.dragging.y - sim.dragStart.y) > 4;
       if (sim.dragging) {
-        // Capture id locally — sim.dragging is nulled below, but
-        // React may invoke the updater after that and would throw
-        // reading .id on null.
-        const draggedId = sim.dragging.id;
-        if (!draggedFar) {
-          setSelectedId((prev) => prev === draggedId ? null : draggedId);
+        const { node, startX, startY } = sim.dragging;
+        if (Math.hypot(sx - startX, sy - startY) <= 4) {
+          setSelectedId(prev => prev === node.id ? null : node.id);
         }
         sim.dragging = null;
-        sim.dragStart = null;
       } else if (sim.panning && !moved) {
         setSelectedId(null);
       }
       sim.panning = null;
-      mouse.down = false;
     };
     const onDblClick = (e: MouseEvent) => {
       const rect = canvas.getBoundingClientRect();
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
       const n = findNodeAt(sx, sy);
-      if (n) router.go({ view: 'entity', id: n.id });
+      if (n) go({ view: 'entity', id: n.id });
     };
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
@@ -526,9 +423,6 @@ function EntitiesGraph({ focusId, scope }: { focusId?: string | null; scope?: Re
     canvas.addEventListener('dblclick', onDblClick);
     canvas.addEventListener('wheel', onWheel, { passive: false });
     window.addEventListener('keydown', onKeyDown);
-
-    const stateRef = { selectedId, hoverId, neighborhood, activeTypes, matchSet, theme: theme };
-    drawRef.current.state = stateRef;
 
     // Static render loop. No physics — node positions come from the
     // pre-baked JSON and only change when the user drags a node.
@@ -566,7 +460,8 @@ function EntitiesGraph({ focusId, scope }: { focusId?: string | null; scope?: Re
     }
 
     function draw() {
-      const s = drawRef.current.state || stateRef;
+      const s = drawRef.current.state;
+      if (!s) return;
       ctx.clearRect(0, 0, width, height);
 
       ctx.save();
@@ -703,14 +598,13 @@ function EntitiesGraph({ focusId, scope }: { focusId?: string | null; scope?: Re
       ctx.restore();
     }
 
-    drawRef.current.draw = draw;
     // Centre a node on screen at a sensible zoom level. Used by the
     // search "jump" buttons so the user can flip through matches and
     // actually see each one without manually panning. The zoom target
     // (default 1.4) is enough to read the node's label comfortably
     // without losing the surrounding neighbourhood.
     drawRef.current.focusNode = (nodeId, zoom = 1.4) => {
-      const n = sim.idMap && sim.idMap[nodeId];
+      const n = sim.idMap[nodeId];
       if (!n) return;
       sim.zoom = zoom;
       sim.pan.x = width / 2 - n.x * zoom;
@@ -739,10 +633,10 @@ function EntitiesGraph({ focusId, scope }: { focusId?: string | null; scope?: Re
       canvas.removeEventListener('wheel', onWheel);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [nodes, edges, positionsTick]);
+  }, [nodes, edges, layout, go]);
 
-  useEffectE(() => {
-    drawRef.current.state = { selectedId, hoverId, neighborhood, activeTypes, matchSet, theme: theme };
+  useEffect(() => {
+    drawRef.current.state = { selectedId, hoverId, neighborhood, activeTypes, matchSet, theme };
     const sim = simRef.current;
     if (sim) {
       sim.wakeUntil = performance.now() + 200;
@@ -750,7 +644,7 @@ function EntitiesGraph({ focusId, scope }: { focusId?: string | null; scope?: Re
     }
   }, [selectedId, hoverId, neighborhood, activeTypes, matchSet, theme]);
 
-  useEffectE(() => {
+  useEffect(() => {
     if (!focusId) return;
     setSelectedId(focusId);
     framingFocusRef.current = focusId;
@@ -786,14 +680,14 @@ function EntitiesGraph({ focusId, scope }: { focusId?: string | null; scope?: Re
   // Sorted entity list for the target-picker datalist. Sort is by
   // primary name, lowercased — keeps the "alice/Bob/charlie" order
   // intuitive regardless of casing in the source data.
-  const sortedEntities = useMemoE(
+  const sortedEntities = useMemo(
     () => [...data.entities].sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase())),
-    [data, version],
+    [data],
   );
 
   const { refresh } = useDataCtx();
-  const [adding, setAdding] = useStateE(false);
-  const [pendingRemove, setPendingRemove] = useStateE<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [pendingRemove, setPendingRemove] = useState<string | null>(null);
 
   const removeLink = async (n: SelectedNeighbor) => {
     if (!selected) return;
@@ -814,21 +708,21 @@ function EntitiesGraph({ focusId, scope }: { focusId?: string | null; scope?: Re
   };
 
   // Reset add-form state when the user navigates to a different entity.
-  useEffectE(() => { setAdding(false); }, [selectedId]);
+  useEffect(() => { setAdding(false); }, [selectedId]);
 
   // Ordered list of matched entity ids — same order as the
   // sortedEntities datalist (primary name, lowercased). Used by the
   // prev/next jump buttons so stepping through matches is
   // deterministic regardless of canvas geometry.
-  const matchList = useMemoE(() => {
+  const matchList = useMemo(() => {
     if (!matchSet) return [];
     return sortedEntities.filter(en => matchSet.has(en.id)).map(en => en.id);
   }, [matchSet, sortedEntities]);
-  const [matchIndex, setMatchIndex] = useStateE(0);
+  const [matchIndex, setMatchIndex] = useState(0);
   // Reset the cursor whenever the query changes so the next jump
   // starts from the first match rather than wherever the user left
   // off in a previous search.
-  useEffectE(() => { setMatchIndex(0); }, [searchQuery, showIslands]);
+  useEffect(() => { setMatchIndex(0); }, [searchQuery, showIslands]);
 
   const jumpToMatch = (delta: number) => {
     if (matchList.length === 0) return;
@@ -843,7 +737,9 @@ function EntitiesGraph({ focusId, scope }: { focusId?: string | null; scope?: Re
   return (
     <div className="graph-page">
       <div className="graph-canvas-wrap" ref={containerRef}>
-        <canvas ref={canvasRef} className="graph-canvas" />
+        {layout.status === 'error'
+          ? <LoadError error={layout.error} what="the entity map layout" onRetry={reload} />
+          : <canvas ref={canvasRef} className="graph-canvas" />}
 
         <div className="graph-toolbar">
           <div className="ent-search">
@@ -988,7 +884,7 @@ function EntitiesGraph({ focusId, scope }: { focusId?: string | null; scope?: Re
               <div style={{marginTop:18, display:'flex', gap:10}}>
                 <button
                   className="graph-pill"
-                  onClick={() => router.go({ view: 'entity', id: selected.id })}
+                  onClick={() => go({ view: 'entity', id: selected.id })}
                   style={{color:'var(--accent)', borderColor:'var(--accent)'}}
                 >
                   open detail →

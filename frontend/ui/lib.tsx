@@ -15,10 +15,13 @@ export const useDataCtx = () => useContext(DataCtx);
 export const MeCtx = createContext<Me | null>(null);
 export const useMe = () => useContext(MeCtx);
 
-export function useAskExternal(): boolean | undefined {
+const AskExternalCtx = createContext<boolean | undefined>(undefined);
+export const useAskExternal = () => useContext(AskExternalCtx);
+
+export function AskExternalProvider({ children }: { children: ReactNode }) {
   const { state, reload } = useAsync(getAskExternal);
   useOnSettingsSaved(reload);
-  return dataOf(state);
+  return <AskExternalCtx.Provider value={dataOf(state)}>{children}</AskExternalCtx.Provider>;
 }
 
 /* ---------------- Ingest launcher ----------------

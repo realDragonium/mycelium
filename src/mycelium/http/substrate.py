@@ -8,10 +8,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 
-from .. import runtime, store
+from .. import document_maintenance, drafts_store, runtime, store
 from ..request_timing import TimedRoute
+from .access import _require_principal
 
 router = APIRouter(route_class=TimedRoute)
 
@@ -44,6 +45,18 @@ def get_graph_neighbourhood(focus: str) -> dict[str, Any]:
     if part is None:
         raise HTTPException(status_code=404, detail=f"no entity or statement {focus}")
     return part
+
+
+@router.get("/api/queue-summary")
+def get_queue_summary(request: Request, seen: str = "") -> dict[str, int]:
+    """Counts for Home and navigation since this browser last opened Updates."""
+    _require_principal(request)
+    drafts = runtime.drafts_db()
+    return {
+        **drafts_store.draft_counts(drafts),
+        "gaps": store.count_open_gaps(store.substrate_connection()),
+        "document_updates": document_maintenance.count_updates(drafts, seen),
+    }
 
 
 @router.get("/api/substrate-counts")

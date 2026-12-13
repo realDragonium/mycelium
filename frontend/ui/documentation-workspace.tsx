@@ -574,10 +574,6 @@ function DocumentationPlanner({ options, profile }: { options: DocumentationOpti
 
 // The browser remembers when its user last opened Updates; "new" is after that.
 const UPDATES_SEEN = 'mycelium.documentation.updates-seen';
-const UPDATES_SEEN_EVENT = 'mycelium:documentation-updates-seen';
-const needingAttention = (entries: MaintenanceEntry[], seen = localStorage.getItem(UPDATES_SEEN) || '') =>
-  entries.filter(entry => entry.waiting || entry.at > seen).length;
-const loadDocumentUpdates = () => docGet<{ entries: MaintenanceEntry[] }>('maintenance').then(feed => needingAttention(feed.entries));
 const UPDATE_STATES: Record<MaintenanceEntry['state'], string> = {
   proposed: 'Update proposed in the plan', approved: 'Update approved', dismissed: 'Update dismissed', running: 'Revising automatically',
   revised: 'Revised automatically', refused: 'Automatic revision refused by review', failed: 'Automatic revision did not run',
@@ -607,7 +603,7 @@ function DocumentationDiff({ documentId, revision }: { documentId: string; revis
     <span key={index} className={{ '+': 'add', '-': 'del', '@': 'hunk', ' ': '' }[line.op]}>{line.op === '@' ? line.text : line.op + ' ' + line.text}{'\n'}</span>)}</pre>;
 }
 
-function DocumentationUpdates() {
+function DocumentationUpdates({ onSeen }: { onSeen: () => void }) {
   const [entries, setEntries] = React.useState<MaintenanceEntry[] | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [reload, setReload] = React.useState(0);
@@ -618,10 +614,10 @@ function DocumentationUpdates() {
     docGet<{ entries: MaintenanceEntry[] }>('maintenance', controller.signal).then(feed => {
       setEntries(feed.entries); setError(null);
       localStorage.setItem(UPDATES_SEEN, new Date().toISOString());
-      window.dispatchEvent(new Event(UPDATES_SEEN_EVENT));
+      onSeen();
     }).catch(error => { if (!controller.signal.aborted) setError(errorMessage(error)); });
     return () => controller.abort();
-  }, [reload]);
+  }, [reload, onSeen]);
   return <section className="docw-panel" aria-label="Document updates">
     <div className="docw-actions"><h2>Updates</h2><button onClick={() => setReload(value => value + 1)}>Refresh</button></div>
     <p>Documents of profiles that propose or make their own revisions when a statement they cite changes. Choose the policy per writing profile in Settings → Documentation.</p>
@@ -650,16 +646,15 @@ function DocumentationUpdates() {
   </section>;
 }
 
-function DocumentationWorkspace() {
+function DocumentationWorkspace({ updates, refreshQueue }: { updates: number; refreshQueue: () => void }) {
   const [route, setRoute] = React.useState(docRoute);
   const [options, setOptions] = React.useState<DocumentationOptions | null>(null);
   const [documents, setDocuments] = React.useState<DocumentationSummary[]>([]);
   const [runs, setRuns] = React.useState<DocumentationRun[]>([]);
-  const [updates, setUpdates] = React.useState(0);
   const [error, setError] = React.useState<string | null>(null);
   const [refresh, setRefresh] = React.useState(0);
   const [search, setSearch] = React.useState('');
-  const update = React.useCallback(() => setRefresh(value => value + 1), []);
+  const update = React.useCallback(() => { setRefresh(value => value + 1); refreshQueue(); }, [refreshQueue]);
   React.useEffect(() => {
     const change = () => setRoute(docRoute());
     window.addEventListener('hashchange', change);
@@ -669,21 +664,34 @@ function DocumentationWorkspace() {
     let cancelled = false, timer: ReturnType<typeof setTimeout> | undefined;
     const controller = new AbortController();
     setError(null);
-    const load = async () => {
-      try {
-        const [options, library, history, maintained] = await Promise.all([
-          docGet<DocumentationOptions>('options', controller.signal),
-          docGet<{ documents: DocumentationSummary[] }>('documents', controller.signal),
-          docGet<{ runs: DocumentationRun[] }>('runs', controller.signal),
-          docGet<{ entries: MaintenanceEntry[] }>('maintenance', controller.signal),
-        ]);
-        if (cancelled) return;
-        setOptions(options); setDocuments(library.documents); setRuns(history.runs); setUpdates(needingAttention(maintained.entries)); setError(null);
-        if (history.runs.some(docActive)) timer = setTimeout(load, 2500);
-      } catch (error) { if (!cancelled) setError(errorMessage(error)); }
+    const loadRuns = () => docGet<{ runs: DocumentationRun[] }>('runs', controller.signal);
+    const loadDocuments = () => docGet<{ documents: DocumentationSummary[] }>('documents', controller.signal);
+    const poll = (runs: DocumentationRun[]) => {
+      const active = runs.filter(docActive);
+      if (!active.length) return;
+      timer = setTimeout(async () => {
+        try {
+          const next = await loadRuns();
+          if (cancelled) return;
+          setRuns(next.runs);
+          if (active.some(run => !next.runs.some(r => r.id === run.id && docActive(r)))) {
+            refreshQueue();
+            const library = await loadDocuments();
+            if (cancelled) return;
+            setDocuments(library.documents);
+          }
+          poll(next.runs);
+        } catch (error) { if (!cancelled) setError(errorMessage(error)); }
+      }, 2500);
     };
-    load(); return () => { cancelled = true; controller.abort(); clearTimeout(timer); };
-  }, [refresh, route.tab]);
+    Promise.all([docGet<DocumentationOptions>('options', controller.signal), loadDocuments(), loadRuns()])
+      .then(([options, library, history]) => {
+        if (cancelled) return;
+        setOptions(options); setDocuments(library.documents); setRuns(history.runs);
+        poll(history.runs);
+      }).catch(error => { if (!cancelled) setError(errorMessage(error)); });
+    return () => { cancelled = true; controller.abort(); clearTimeout(timer); };
+  }, [refresh, route.tab, refreshQueue]);
   const started = (run: DocumentationRun) => { update(); docNavigate({ run: run.id }); };
   const filtered = documents.filter(document => [document.title, document.guideline_set, document.document_type].join(' ').toLowerCase().includes(search.toLowerCase()));
   return <main className="page docw"><PageHeader eyebrow="Explore" title="Documents" blurb="Generate documents from the knowledge base, refine them, and publish them to GitHub as pull requests."
@@ -691,7 +699,7 @@ function DocumentationWorkspace() {
     <nav className="tabs" aria-label="Documentation sections">{[['library', 'Documents'], ['updates', updates ? `Updates (${updates})` : 'Updates'], ['plan', 'Plan'], ['generate', 'Generate'], ['runs', 'Generation history']].map(([tab, label]) => <button key={tab} className={route.tab === tab ? 'on' : ''} aria-current={route.tab === tab ? 'page' : undefined} onClick={() => docNavigate({ tab })}>{label}</button>)}</nav>
     {error && <p role="alert">{error} <button onClick={update}>Reload documentation</button></p>}
     {!options ? !error && <p role="status">Loading documentation…</p> : <>
-      {route.tab === 'updates' && <DocumentationUpdates />}
+      {route.tab === 'updates' && <DocumentationUpdates onSeen={refreshQueue} />}
       {route.tab === 'plan' && <DocumentationPlanner key={route.profile || ''} options={options} profile={route.profile} />}
       {route.tab === 'generate' && <DocumentationGenerator options={options} documents={documents} onStarted={started} />}
       {route.tab === 'library' && (route.document ? <DocumentationDocument key={route.document} id={route.document} revision={route.revision} options={options} refresh={refresh} onUpdated={update} onStarted={started} /> : <section className="docw-panel">
@@ -705,4 +713,4 @@ function DocumentationWorkspace() {
   </main>;
 }
 
-export { DocumentationWorkspace, loadDocumentUpdates, UPDATES_SEEN_EVENT };
+export { DocumentationWorkspace, UPDATES_SEEN };

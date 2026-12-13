@@ -368,12 +368,29 @@ def list_drafts(conn: sqlite3.Connection, status: str = "all") -> list[sqlite3.R
 _ASSESSMENT_SUMMARY = ("run_id", "status", "label", "application", "draft_revision")
 
 
+def draft_counts(conn: sqlite3.Connection) -> dict[str, int]:
+    row = conn.execute(
+        """
+        SELECT COUNT(*) FILTER (WHERE submitted_at IS NULL) AS open,
+               COUNT(*) FILTER (WHERE submitted_at IS NOT NULL) AS submitted,
+               COUNT(*) FILTER (
+                   WHERE submitted_at IS NOT NULL
+                     AND json_extract(review_assessment_json, '$.status') = 'completed'
+                     AND json_extract(review_assessment_json, '$.application') = 'needs_human'
+               ) AS questions
+        FROM drafts WHERE decided_at IS NULL
+        """
+    ).fetchone()
+    return dict(row)
+
+
 def list_draft_summaries(
     conn: sqlite3.Connection,
     status: str = "all",
     *,
     label: str | None = None,
     application: str | None = None,
+    created_by: str | None = None,
 ) -> list[dict[str, JsonValue]]:
     """`list_drafts`, serialized as `serialize_draft` would but without review
     evidence and with only a summary of each review assessment, optionally
@@ -385,6 +402,7 @@ def list_draft_summaries(
                source_repository, source_pull_request, source_merged_commit,
                source_workflow_run_id, source_workflow_run_attempt,
                submitted_at, decided_at, decided_by, decision,
+               (SELECT COUNT(*) FROM draft_ops o WHERE o.draft_id = drafts.id) AS op_count,
                json_extract(review_assessment_json, {paths}) AS assessment
         FROM drafts {_DRAFT_STATUS_FILTERS[status]}
         ORDER BY created_at DESC
@@ -392,16 +410,18 @@ def list_draft_summaries(
     ).fetchall()
     summaries = []
     for row in rows:
+        if created_by is not None and row["created_by"] != created_by:
+            continue
         assessment = None
         if row["assessment"] is not None:
-            run_id, run_status, label, application, revision = _json.loads(
+            run_id, run_status, run_label, run_application, revision = _json.loads(
                 row["assessment"]
             )
             assessment = {
                 "run_id": run_id,
                 "status": run_status,
-                "label": label,
-                "application": application,
+                "label": run_label,
+                "application": run_application,
                 "stale": revision != row["revision"],
             }
         if label is not None and (assessment is None or assessment["label"] != label):
@@ -410,19 +430,14 @@ def list_draft_summaries(
             assessment is None or assessment["application"] != application
         ):
             continue
-        summaries.append({**_draft_fields(row), "review_assessment": assessment})
+        summaries.append(
+            {
+                **_draft_fields(row),
+                "op_count": row["op_count"],
+                "review_assessment": assessment,
+            }
+        )
     return summaries
-
-
-def count_ops_by_draft(conn: sqlite3.Connection) -> dict[str, int]:
-    """Op counts keyed by draft id, for list views that show totals without
-    a per-draft roundtrip."""
-    return {
-        r["draft_id"]: int(r["n"])
-        for r in conn.execute(
-            "SELECT draft_id, COUNT(*) AS n FROM draft_ops GROUP BY draft_id"
-        ).fetchall()
-    }
 
 
 def get_draft(conn: sqlite3.Connection, draft_id: str) -> sqlite3.Row | None:

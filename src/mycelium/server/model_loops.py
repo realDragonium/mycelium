@@ -80,10 +80,10 @@ def ask(
     from ..ask import AskConfig, run_ask
     from ..ask.config import for_depth
 
-    if model_settings.get("ask").external_agent:
+    selected = model_settings.require("ask")
+    if selected.external_agent:
         raise AskIsExternal(ASK_EXTERNAL)
-    model_settings.require("ask")
-    config = for_depth(AskConfig.from_env(), depth)
+    config = for_depth(AskConfig.from_env(selected), depth)
     if config.trace_log_path is None:
         config = replace(
             config, trace_log_path=str(context().data_dir / "ask_trace.jsonl")
@@ -142,12 +142,12 @@ def ingest(text: str, system: str | None = None) -> dict[str, Any]:
     from . import systems
 
     system_id = systems.resolve(system)
-    if external.external("ingest"):
+    selected = model_settings.require("ingest")
+    if selected.external_agent:
         return external.queue(
             "ingest", external.LoopState(text=text, system=system_id), _requester()
         )
-    model_settings.require("ingest")
-    config = IngestConfig.from_env()
+    config = IngestConfig.from_env(selected)
     if config.trace_log_path is None:
         config = replace(
             config, trace_log_path=str(context().data_dir / "ingest_trace.jsonl")
@@ -185,7 +185,8 @@ def connect_statements(statement_ids: list[str]) -> dict[str, Any]:
     from ..ingest import external
     from ..ingest.connect import config_from_settings, run_connect
 
-    if reason := model_settings.credentials_error("connect"):
+    selected = model_settings.get("connect")
+    if reason := model_settings.credentials_error("connect", selected):
         raise ValueError(reason)
     limits = product_settings.get(product_settings.ConnectSettings)
     ids = list(dict.fromkeys(statement_ids))
@@ -196,12 +197,12 @@ def connect_statements(statement_ids: list[str]) -> dict[str, Any]:
             f"at most {limits.batch_size} statements per run; got {len(ids)}"
         )
     targets = knowledge_health.targets(db(), ids)
-    if external.external("connect"):
+    if selected.external_agent:
         return external.queue(
             "connect", external.LoopState(statement_ids=ids), _requester()
         )
     config = replace(
-        config_from_settings(),
+        config_from_settings(selected, limits),
         trace_log_path=str(context().data_dir / "connect_trace.jsonl"),
     )
     result = run_connect(targets, known_name=_known_name, config=config)

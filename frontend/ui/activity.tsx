@@ -1,7 +1,7 @@
 // Activity feed — paginated stream of mutations from history.history_events
 // with a context panel that shows the affected target plus 1–2 hops of
 // neighbors so the reviewer can judge whether the change reads correctly.
-import { useState as useStateAct, useEffect as useEffectAct, useMemo as useMemoAct } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { errorMessage, getActivity, getJSON, type ActivityEvent } from './api';
 import { I, PageHeader } from './lib';
 import { useRouter, type Router } from './router';
@@ -31,13 +31,13 @@ function ActivityScreen({ page = 1, selected = null, ops = '', kinds = '', q = '
   page?: number; selected?: string | null; ops?: string; kinds?: string; q?: string;
 }) {
   const router = useRouter();
-  const [state, setState] = useStateAct<ActivityState>({ loading: true, error: null, events: [], total: 0 });
-  const [qDraft, setQDraft] = useStateAct(q);
+  const [state, setState] = useState<ActivityState>({ loading: true, error: null, events: [], total: 0 });
+  const [qDraft, setQDraft] = useState(q);
 
   // Keep the input synced when the URL changes from elsewhere (e.g. clicking a chip)
-  useEffectAct(() => { setQDraft(q); }, [q]);
+  useEffect(() => { setQDraft(q); }, [q]);
 
-  useEffectAct(() => {
+  useEffect(() => {
     let alive = true;
     setState(s => ({ ...s, loading: true, error: null }));
     const offset = (page - 1) * PAGE_SIZE;
@@ -52,13 +52,13 @@ function ActivityScreen({ page = 1, selected = null, ops = '', kinds = '', q = '
   }, [page, ops, kinds, q]);
 
   const totalPages = Math.max(1, Math.ceil(state.total / PAGE_SIZE));
-  const selectedEvent = useMemoAct(
+  const selectedEvent = useMemo(
     () => state.events.find(e => String(e.event_id) === String(selected)) || null,
     [state.events, selected],
   );
 
-  const opSet = useMemoAct(() => new Set(ops ? ops.split(',') : []), [ops]);
-  const kindSet = useMemoAct(() => new Set(kinds ? kinds.split(',') : []), [kinds]);
+  const opSet = useMemo(() => new Set(ops ? ops.split(',') : []), [ops]);
+  const kindSet = useMemo(() => new Set(kinds ? kinds.split(',') : []), [kinds]);
   const hasFilters = opSet.size || kindSet.size || !!q;
 
   const updateFilters = (next: ActivityFilters) => router.go({
@@ -292,7 +292,7 @@ function ContextNeighbors({ event }: { event: ActivityEvent }) {
   const idx = substrate.index;
   const data = substrate.data;
 
-  const model = useMemoAct(() => buildContextGraph(event, idx, data), [event, idx, data]);
+  const model = useMemo(() => buildContextGraph(event, idx, data), [event, idx, data]);
 
   if (!model || model.anchors.length === 0) {
     return <div className="muted" style={{fontFamily:'var(--mono)', fontSize:11}}>no context resolvable</div>;
@@ -390,7 +390,7 @@ function MiniGraph({ model, router }: { model: ContextGraph; router: Router }) {
   const COL_OUT_X = W - NEIGHBOR_W / 2 - 8;
   const COL_IN_X = NEIGHBOR_W / 2 + 8;
 
-  const [tip, setTip] = useStateAct<EdgeTip | null>(null);
+  const [tip, setTip] = useState<EdgeTip | null>(null);
   const linkTypeDescs = useLinkTypeDescriptions();
 
   // Stack two anchors vertically; everything is laid out per-anchor.
@@ -545,8 +545,8 @@ function MiniGraph({ model, router }: { model: ContextGraph; router: Router }) {
 let linkTypeDescriptions: Record<string, string> | null = null;
 
 function useLinkTypeDescriptions(): Record<string, string> {
-  const [map, setMap] = useStateAct(() => linkTypeDescriptions || {});
-  useEffectAct(() => {
+  const [map, setMap] = useState(() => linkTypeDescriptions || {});
+  useEffect(() => {
     if (linkTypeDescriptions) return;
     Promise.all([
       getJSON<{ link_type: string; description?: string | null }[]>('/list-link-types').catch(() => []),

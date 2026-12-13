@@ -164,9 +164,7 @@ def get(action: Action, *, conn: sqlite3.Connection | None = None) -> ModelSnaps
         return ModelSnapshot(
             action=action,
             **selected.model_dump(),
-            model=selected.claude_model
-            if selected.provider == "claude"
-            else selected.openai_model,
+            model=selected.model_for(selected.provider),
             revision=row["revision"] if row else 0,
             source="saved" if row else "default",
         )
@@ -240,11 +238,7 @@ def missing_model(action: Action, provider: Provider) -> str:
 
 def model_error(action: Action, selected: Selection) -> str | None:
     """Why `action` cannot run on `selected`: it needs a model it lacks."""
-    model = (
-        selected.claude_model
-        if selected.provider == "claude"
-        else selected.openai_model
-    )
+    model = selected.model_for(selected.provider)
     if selected.needs_provider(action) and not model:
         return missing_model(action, selected.provider)
     return None
@@ -258,11 +252,13 @@ def require(action: Action) -> ModelSnapshot:
     return selected
 
 
-def credentials_error(action: Action) -> str | None:
+def credentials_error(
+    action: Action, selected: ModelSnapshot | None = None
+) -> str | None:
     """Why `action` cannot run: no model, or no credentials for its
     provider. Checks presence only, so it costs no request."""
     try:
-        selected = get(action)
+        selected = selected or get(action)
     except Unavailable as exc:
         return str(exc)
     if not selected.needs_provider(action):

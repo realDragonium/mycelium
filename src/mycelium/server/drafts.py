@@ -296,17 +296,13 @@ def list_drafts(
     if status not in _DRAFT_STATUS_VALUES:
         raise ValueError("status must be one of: " + ", ".join(_DRAFT_STATUS_VALUES))
 
-    conn = drafts_db()
-    counts = drafts_store.count_ops_by_draft(conn)
-    out = []
-    for d in drafts_store.list_draft_summaries(
-        conn, status=status, label=label, application=application
-    ):
-        if created_by is not None and d["created_by"] != created_by:
-            continue
-        d["op_count"] = counts.get(str(d["id"]), 0)
-        out.append(d)
-    return out
+    return drafts_store.list_draft_summaries(
+        drafts_db(),
+        status=status,
+        label=label,
+        application=application,
+        created_by=created_by,
+    )
 
 
 @tool(role="reader")

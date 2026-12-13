@@ -224,12 +224,43 @@ def test_list_drafts_finds_the_drafts_the_reviewer_rejected():
     with store.transaction(conn):
         drafts_store.set_decision(conn, rejected, decision="rejected", by="reviewer")
 
-    by_reviewer = server.list_drafts(status="rejected", application="rejected")
-    held_queue = server.list_drafts(status="submitted", label="changes_suggested")
+    by_reviewer = server.list_drafts(application="rejected")
+    held_queue = server.list_drafts(label="changes_suggested")
 
     assert [d["id"] for d in by_reviewer] == [rejected]
     assert [d["id"] for d in held_queue] == [held]
     assert held_queue[0]["review_assessment"]["application"] == "held"
+
+
+def test_queue_summary_counts_only_unfinished_work(agent):
+    from starlette.requests import Request
+
+    from mycelium.http.substrate import get_queue_summary
+
+    request = Request({"type": "http"})
+    request.state.principal = agent
+    pending, decided = _draft(), _draft()
+    drafts = runtime.drafts_db()
+    with store.transaction(drafts):
+        drafts_store.create_draft(drafts, created_by=agent.id, session_id=None)
+        for draft_id in (pending, decided):
+            run = draft_review_store.new(draft_id, "auto-apply", 1)
+            run.status, run.application = "completed", "needs_human"
+            draft_review_store.save(drafts, run)
+        drafts_store.set_decision(drafts, decided, decision="rejected", by=agent.id)
+    conn = store.substrate_connection()
+    with store.transaction(conn):
+        store.create_knowledge_gap(conn, "How are invoices exported?")
+        closed = store.create_knowledge_gap(conn, "Are exports enabled?")
+        store.set_knowledge_gap_status(conn, closed, "dismiss", agent.id)
+
+    assert get_queue_summary(request) == {
+        "open": 1,
+        "submitted": 1,
+        "questions": 1,
+        "gaps": 1,
+        "document_updates": 0,
+    }
 
 
 def test_a_person_rejects_and_reopens_in_the_web_app():

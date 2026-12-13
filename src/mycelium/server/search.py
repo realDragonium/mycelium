@@ -160,11 +160,6 @@ def _score_candidates(
         statement_id = store.get_statement_id_by_vector_id(db(), vector_id)
         if statement_id is None or statement_id in seen:
             continue
-        mention_entity_ids = {
-            m["entity_id"] for m in store.get_mentions(db(), statement_id)
-        }
-        if required_entity_ids and not required_entity_ids.issubset(mention_entity_ids):
-            continue
         if kind is not None or system is not None:
             row = store.get_statement(db(), statement_id)
             if row is None or (kind is not None and row["kind"] != kind):
@@ -172,9 +167,11 @@ def _score_candidates(
             if not _has_system(row, system):
                 continue
         boost = 0.0
-        for eid in mention_entity_ids:
-            if eid in entity_boost and entity_boost[eid] > boost:
-                boost = entity_boost[eid]
+        if required_entity_ids or entity_boost:
+            mentions = {m["entity_id"] for m in store.get_mentions(db(), statement_id)}
+            if not required_entity_ids.issubset(mentions):
+                continue
+            boost = max((entity_boost.get(eid, 0.0) for eid in mentions), default=0.0)
         final = cosine + name_boost * boost
         if final < min_score:
             continue

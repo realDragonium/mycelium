@@ -36,11 +36,11 @@ interface Assessment {
 // until a curator answers, then the reviewer runs again with the answer.
 // What the drafts list carries of an assessment.
 type AssessmentSummary = Pick<Assessment, 'run_id' | 'status' | 'label' | 'stale' | 'application'>;
-export const asksPerson = (a: AssessmentSummary | null | undefined) => !!a && a.status === 'completed' && a.application === 'needs_human';
+const asksPerson = (a: AssessmentSummary | null | undefined) => !!a && a.status === 'completed' && a.application === 'needs_human';
 // The reviewer would correct the draft, and the policy leaves applying the
 // corrections to a curator.
 export const heldForCurator = (a: AssessmentSummary | null | undefined) => !!a && a.status === 'completed' && a.application === 'held';
-export interface DraftSummary {
+interface DraftSummary {
   id: string; title: string | null; status: DraftStatus; created_at: string; created_by: string | null;
   submitted_at: string | null; decided_at: string | null; op_count?: number; review_assessment: AssessmentSummary | null;
 }
