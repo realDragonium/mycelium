@@ -1,7 +1,7 @@
 import React from 'react';
 import { errorMessage, getJSON, postJSON } from './api';
-import { substrate } from './data';
-import { PageHeader } from './lib';
+import { useAsync } from './use-async';
+import { LoadError, Loading, PageHeader, useEntityMatches } from './lib';
 import { Link, useUnsavedChanges } from './router';
 import { AudienceIdentity, type AudienceRef } from './audiences';
 
@@ -121,12 +121,12 @@ const docStatus = ({ status, queue_position }: { status: string; queue_position:
 const docDeliveryStatus = (status: string) => DELIVERY_STATUSES[status] || status;
 const docPullRequestState = (state: string) => PULL_REQUEST_STATES[state] || 'State unknown';
 
-// An anchor is the entity a document is about; typed by name or alias, sent by id.
-const docEntityByName = (text: string) => {
-  const wanted = text.trim().toLowerCase();
-  return substrate.data.entities.find(entity => entity.name.toLowerCase() === wanted || (substrate.index.namesByEntity[entity.id] || []).some(name => name.text.toLowerCase() === wanted));
-};
-const docEntityName = (id: string) => substrate.data.entities.find(entity => entity.id === id)?.name || id;
+function ConceptName({ id }: { id: string }) {
+  const { state } = useAsync(React.useCallback((signal: AbortSignal) =>
+    postJSON<{ names: { text: string }[] }>('/get-entity', { id }, signal), [id]));
+  return state.status === 'ready' ? state.data.names?.[0]?.text || id : id;
+}
+
 const docDate = (value: string | null | undefined) => value ? new Date(value).toLocaleString() : 'Not recorded';
 const docTokens = (count: number) => count >= 1000 ? `${(count / 1000).toFixed(count >= 100_000 ? 0 : 1)}k` : String(count);
 const docDuration = (seconds: number) => seconds >= 60 ? `${Math.floor(seconds / 60)} min ${Math.round(seconds % 60)} s` : `${Math.round(seconds)} s`;
@@ -153,9 +153,24 @@ function agentPlanStatus(task: AgentTask) {
   return <>Finishing the external agent's plan…</>;
 }
 
+function Sources({ ids, summary, children }: { ids: string[]; summary: React.ReactNode; children?: React.ReactNode }) {
+  const [opened, setOpened] = React.useState(false);
+  return <details onToggle={event => setOpened(event.currentTarget.open)}>
+    <summary>{summary}</summary>
+    {opened && ids.length > 0 && <DocumentationSources ids={ids} />}
+    {children}
+  </details>;
+}
+
 function DocumentationSources({ ids }: { ids: string[] }) {
+  const { state, reload } = useAsync(React.useCallback(async (signal: AbortSignal) => {
+    const rows = await postJSON<{ statements: { id: string; kind: string; text: string }[] }>('/get-statements', { ids }, signal);
+    return new Map(rows.statements.map(s => [s.id, s]));
+  }, [ids]));
+  if (state.status === 'loading') return <Loading what="sources" />;
+  if (state.status === 'error') return <LoadError error={state.error} what="sources" onRetry={reload} />;
   return <ol className="docw-sources">{ids.map(id => {
-    const statement = substrate.index.statements[id];
+    const statement = state.data.get(id);
     return <li key={id}>{statement
       ? <Link to={{ view: 'statement', id }} className="prov-item" title={id}><span className="pv-body"><span className="pv-title">{statement.text}</span><span className="pv-role">{statement.kind}</span></span></Link>
       : <span className="pv-role" title={id}>A statement no longer in the knowledge base</span>}</li>;
@@ -201,7 +216,9 @@ function DocumentationGenerator({ options, document, documents = [], onStarted }
   const profileAudience = profileName ? options.profile_audiences[profileName] : undefined;
   const audienceUnavailable = !!profileName && profileAudience === null;
   const allowed = options.can_generate && !!selected?.available && !audienceUnavailable;
-  const anchorEntity = anchor.trim() ? docEntityByName(anchor) : null;
+  const matches = useEntityMatches(anchor);
+  const wanted = anchor.trim().toLowerCase();
+  const anchorEntity = matches.find(e => e.name.toLowerCase() === wanted || e.matched_name.toLowerCase() === wanted);
   const anchored = anchorEntity ? documents.find(item => item.guideline_set === profile && item.document_type === type && item.anchor_entity_id === anchorEntity.id) : undefined;
   const submit = async (event: { preventDefault: () => void }) => {
     event.preventDefault();
@@ -226,7 +243,7 @@ function DocumentationGenerator({ options, document, documents = [], onStarted }
         <label>Writing profile<select value={profile} onChange={event => { setProfile(event.target.value); setType(''); }}><option value="">Choose automatically</option>{Object.keys(options.guideline_sets).map(name => <option key={name}>{name}</option>)}</select></label>
         <label>Document template<select value={type} disabled={!profile} onChange={event => { setType(event.target.value); if (!event.target.value) setAnchor(''); }}><option value="">Choose automatically</option>{(options.guideline_sets[profile] || []).map(name => <option key={name}>{name}</option>)}</select></label>
         <label className="docw-wide">About concept (optional)<input type="text" list="docw-anchor-entities" value={anchor} disabled={!type} onChange={event => setAnchor(event.target.value)} placeholder={type ? 'Concept name or alias' : 'Choose a profile and template first'} spellCheck={false} /></label>
-        <datalist id="docw-anchor-entities">{substrate.data.entities.map(entity => <option key={entity.id} value={entity.name} />)}</datalist>
+        <datalist id="docw-anchor-entities">{matches.map(entity => <option key={entity.id} value={entity.name} />)}</datalist>
       </div>}
       {profileAudience && <p className="docw-meta">Audience: <AudienceIdentity audience={profileAudience} /></p>}
       {audienceUnavailable && <p role="alert">This profile's audience was retired. {document ? 'Change its audience in Settings before revising.' : 'Choose another profile or change its audience in Settings.'}</p>}
@@ -366,12 +383,12 @@ function DocumentationDocument({ id, revision, options, onStarted, refresh, onUp
   return <>
     <section className="docw-panel">
       <div className="docw-actions"><button onClick={() => docNavigate({ tab: 'library' })}>← All documents</button><button onClick={onUpdated}>Refresh</button></div>
-      <h2>{selected.title}{!historical && current.stale.status === 'out_of_date' && <span className="docw-stale-badge">Out of date</span>}</h2><p className="docw-meta">{selected.guideline_set} · {selected.document_type}{current.audience && <> · <AudienceIdentity audience={current.audience} /></>} · revision {revision || current.current_revision}{current.anchor_entity_id && <> · about <Link to={{ view: 'entity', id: current.anchor_entity_id }}>{docEntityName(current.anchor_entity_id)}</Link></>}</p>
+      <h2>{selected.title}{!historical && current.stale.status === 'out_of_date' && <span className="docw-stale-badge">Out of date</span>}</h2><p className="docw-meta">{selected.guideline_set} · {selected.document_type}{current.audience && <> · <AudienceIdentity audience={current.audience} /></>} · revision {revision || current.current_revision}{current.anchor_entity_id && <> · about <Link to={{ view: 'entity', id: current.anchor_entity_id }}>{<ConceptName id={current.anchor_entity_id} />}</Link></>}</p>
       <label>Revision history<select value={revision || current.current_revision} onChange={event => docNavigate({ document: id, revision: event.target.value })}>{history.map(item => <option key={item.revision} value={item.revision}>Revision {item.revision}{item.revision === current.current_revision ? ' (current)' : ''} · {docDate(item.created_at)}</option>)}</select></label>
       {historical && <p>You are reading an earlier revision. <button onClick={() => docNavigate({ document: id })}>Open current revision to revise or publish</button></p>}
       <div className="docw-actions"><button onClick={() => setSource(value => !value)}>{source ? 'Read document' : 'View Markdown'}</button><button onClick={download}>Download Markdown</button></div>
       {source ? <pre className="docw-source">{selected.body}</pre> : <article className="docw-prose" dangerouslySetInnerHTML={{ __html: selected.body_html }} />}
-      <details><summary>Sources and review</summary><p>{selected.statement_ids?.length || 0} source statements</p><DocumentationSources ids={selected.statement_ids || []} /><pre className="docw-source">{JSON.stringify(selected.review, null, 2)}</pre></details>
+      <Sources summary="Sources and review" ids={selected.statement_ids || []}><p>{selected.statement_ids?.length || 0} source statements</p><pre className="docw-source">{JSON.stringify(selected.review, null, 2)}</pre></Sources>
       {(selectedRunId || (!historical && current.last_run_id)) && <p><button onClick={() => docNavigate({ run: selectedRunId || current.last_run_id })}>View generation run</button></p>}
     </section>
     {!historical && current.stale.status === 'out_of_date' && <DocumentationStaleness key={current.current_revision} document={current} options={options} onStarted={onStarted} />}
@@ -415,7 +432,7 @@ function DocumentationRun({ id, onCompleted, options, onStarted }: {
     {docActive(run) && <p role="status">{run.agent_task ? agentRunStatus(run.agent_task) : <>{run.summary?.activity ? `${run.summary.activity}. ` : ''}You can leave this screen while generation and review finish.</>}</p>}
     {docActive(run) && !!run.agent_task?.findings.length && <details><summary>Last submission refused</summary><ul>{run.agent_task.findings.map((finding, index) => <li key={index}><strong>{finding.check}</strong>{finding.where ? ` · ${finding.where}` : ''}: {finding.problem}</li>)}</ul></details>}
     {run.summary && <DocumentationRunSummary summary={run.summary} />}
-    {run.summary?.cited_statement_ids?.length ? <details><summary>Cited statements</summary><DocumentationSources ids={run.summary.cited_statement_ids} /></details> : null}
+    {run.summary?.cited_statement_ids?.length ? <Sources summary="Cited statements" ids={run.summary.cited_statement_ids} /> : null}
     {run.summary?.review_findings?.length ? <DocumentationReviewNotes notes={run.summary.review_findings} /> : run.error && <p role="alert">{run.error}</p>}
     {run.retryable && options.can_generate && <DocumentationRetry run={run} onStarted={onStarted} />}
     {run.document_id && <button onClick={() => docNavigate({ document: run.document_id, revision: run.result_revision })}>{run.result_revision ? `Read saved revision ${run.result_revision}` : 'Open document'}</button>}
@@ -528,11 +545,11 @@ function DocumentationPlanner({ options, profile }: { options: DocumentationOpti
           {item.state === 'proposed' && options.can_generate && <input type="checkbox" aria-label={'Select ' + item.title} checked={checked} disabled={!checked && chosen.length >= limit} onChange={() => setChosen(value => checked ? value.filter(id => id !== item.id) : [...value, item.id])} />}
           <div>
             <strong>{item.title}</strong>
-            <p className="docw-meta">{item.maintenance ? 'Bring up to date' : item.action === 'create' ? 'New' : 'Update'} {item.document_type} · {PRIORITIES[item.priority]}{item.anchor_entity_id && <> · about <Link to={{ view: 'entity', id: item.anchor_entity_id }}>{item.anchor_name || docEntityName(item.anchor_entity_id)}</Link></>}{item.document_id && <> · updates <a href={'#/documentation?document=' + encodeURIComponent(item.document_id)}>the existing document</a></>}</p>
+            <p className="docw-meta">{item.maintenance ? 'Bring up to date' : item.action === 'create' ? 'New' : 'Update'} {item.document_type} · {PRIORITIES[item.priority]}{item.anchor_entity_id && <> · about <Link to={{ view: 'entity', id: item.anchor_entity_id }}>{item.anchor_name || <ConceptName id={item.anchor_entity_id} />}</Link></>}{item.document_id && <> · updates <a href={'#/documentation?document=' + encodeURIComponent(item.document_id)}>the existing document</a></>}</p>
             <p className={item.maintenance ? 'docw-brief' : undefined}>{item.rationale}</p>
             {item.given_up && <p role="status" className="docw-meta">{item.given_up}</p>}
             {item.state === 'proposed' && item.start_error && !item.given_up && <p className="docw-meta">Could not start: {item.start_error}</p>}
-            <details><summary>{item.statement_ids.length} {item.maintenance ? 'changed statements' : 'statements it would mainly draw on'}</summary><DocumentationSources ids={item.statement_ids} /></details>
+            <Sources ids={item.statement_ids} summary={<>{item.statement_ids.length} {item.maintenance ? 'changed statements' : 'statements it would mainly draw on'}</>} />
             {item.state === 'proposed' && options.can_generate && <div className="docw-actions"><button type="button" disabled={!canAct} onClick={() => approve([item.id])}>Approve</button><button type="button" disabled={!canAct} onClick={() => act(() => docPost(`plan-items/${encodeURIComponent(item.id)}/dismiss`, {}))}>Dismiss</button></div>}
             {item.review && <p className="docw-meta">{item.review.decision === 'approve' ? 'Approved by AI review' : item.review.decision === 'dismiss' ? 'Dismissed by AI review' : 'Not reviewed'}{item.review.reviewer && <> ({item.review.reviewer})</>}: {item.review.reason}{item.review.decision === 'approve' && item.state === 'proposed' && ' · starts when the active-run limit has room'}</p>}
             {item.state === 'dismissed' && <p className="docw-meta">Dismissed</p>}

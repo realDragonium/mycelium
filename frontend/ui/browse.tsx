@@ -1,5 +1,5 @@
 // Browse: every statement, entity and name as a table.
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useState } from 'react';
 import { KindTag, PageHeader } from './lib';
 import { Link, useRouter } from './router';
 import { substrate } from './data';
@@ -9,7 +9,9 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'statement', label: 'Statements' }, { id: 'entity', label: 'Entities' }, { id: 'name', label: 'Names' },
 ];
 
-function StatementsTable() {
+interface BrowseState { tab: Tab; hidden: Set<string>; system: string; top: number }
+
+function StatementsTable({ filters, change }: { filters: BrowseState; change: (next: Partial<BrowseState>) => void }) {
   const { go } = useRouter();
   const { data, index: idx } = substrate;
   const kindCounts = useMemo(() => {
@@ -26,13 +28,14 @@ function StatementsTable() {
   }, [data]);
   const systemName = (id: string) => idx.entities[id]?.name || id;
   const systems = Object.keys(systemCounts).filter(id => id).sort((a, b) => systemName(a).localeCompare(systemName(b)));
-  // Kinds the reader has hidden; a kind seen for the first time shows.
-  const [hidden, setHidden] = useState<Set<string>>(new Set());
-  // 'all', 'main' for our own product, or a system's entity id.
-  const [system, setSystem] = useState('all');
+  const { hidden, system } = filters;
   const rows = data.statements.filter(s => !hidden.has(s.kind)
     && (system === 'all' || (system === 'main' ? s.system === null : s.system === system)));
-  const toggle = (k: string) => setHidden(prev => { const next = new Set(prev); if (next.has(k)) next.delete(k); else next.add(k); return next; });
+  const toggle = (kind: string) => {
+    const next = new Set(hidden);
+    if (next.has(kind)) next.delete(kind); else next.add(kind);
+    change({ hidden: next });
+  };
   return <>
     <div className="filter-row compact" role="group" aria-label="Statement kinds">
       <span className="ll">kinds</span>
@@ -40,7 +43,7 @@ function StatementsTable() {
     </div>
     {systems.length > 0 && <div className="filter-row compact">
       <label className="ll" htmlFor="browse-system">system</label>
-      <select id="browse-system" className="input" value={system} onChange={e => setSystem(e.target.value)}>
+      <select id="browse-system" className="input" value={system} onChange={e => change({ system: e.target.value })}>
         <option value="all">All systems ({data.statements.length})</option>
         <option value="main">Our product ({systemCounts[''] || 0})</option>
         {systems.map(id => <option key={id} value={id}>{systemName(id)} ({systemCounts[id]})</option>)}
@@ -109,16 +112,30 @@ function NamesTable() {
 }
 
 export function BrowseScreen() {
-  const [tab, setTab] = useState<Tab>('statement');
+  const [filters, setFilters] = useState<BrowseState>(() => {
+    const entry: { browse?: BrowseState } | null = history.state;
+    return entry?.browse ?? { tab: 'statement', hidden: new Set<string>(), system: 'all', top: 0 };
+  });
+  const { tab } = filters;
+  const change = (next: Partial<BrowseState>) => setFilters(prev => ({ ...prev, ...next, top: 0 }));
+  useLayoutEffect(() => {
+    const remember = () => {
+      if (location.hash === '#/browse') history.replaceState({ browse: { ...filters, top: window.scrollY } }, '');
+    };
+    window.scrollTo(0, filters.top);
+    remember();
+    window.addEventListener('scroll', remember);
+    return () => window.removeEventListener('scroll', remember);
+  }, [filters]);
   const { data } = substrate;
   const counts: Record<Tab, number> = { statement: data.statements.length, entity: data.entities.length, name: data.names.length };
   return (
     <main className="page">
       <PageHeader eyebrow="Explore" title="Browse" blurb="Every record in the knowledge base. Use Find for search, or the graphs to see how records connect." />
       <div className="tabs" role="tablist">
-        {TABS.map(t => <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>{t.label}<span className="ct">{counts[t.id]}</span></button>)}
+        {TABS.map(t => <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? 'on' : ''} onClick={() => change({ tab: t.id })}>{t.label}<span className="ct">{counts[t.id]}</span></button>)}
       </div>
-      {tab === 'statement' ? <StatementsTable /> : tab === 'entity' ? <EntitiesTable /> : <NamesTable />}
+      {tab === 'statement' ? <StatementsTable filters={filters} change={change} /> : tab === 'entity' ? <EntitiesTable /> : <NamesTable />}
     </main>
   );
 }

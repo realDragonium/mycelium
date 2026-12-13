@@ -38,10 +38,10 @@ def get_graph_concepts() -> dict[str, Any]:
 
 
 @router.get("/api/graph/neighbourhood")
-def get_graph_neighbourhood(focus: str) -> dict[str, Any]:
+def get_graph_neighbourhood(focus: str, detail: bool = False) -> dict[str, Any]:
     """The part of `/api/data` around one entity or statement, which is what
     a graph view shows unless asked for everything."""
-    part = store.dump_neighbourhood(store.substrate_connection(), focus)
+    part = store.dump_neighbourhood(store.substrate_connection(), focus, detail=detail)
     if part is None:
         raise HTTPException(status_code=404, detail=f"no entity or statement {focus}")
     return part

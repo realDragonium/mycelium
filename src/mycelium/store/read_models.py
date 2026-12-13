@@ -32,7 +32,9 @@ def substrate_dump(conn: sqlite3.Connection) -> GraphData:
     return _graph_data(conn, None, None)
 
 
-def dump_neighbourhood(conn: sqlite3.Connection, focus: str) -> GraphData | None:
+def dump_neighbourhood(
+    conn: sqlite3.Connection, focus: str, *, detail: bool = False
+) -> GraphData | None:
     """One hop in either direction, plus every entity the selected statements mention."""
     if conn.execute("SELECT 1 FROM entities WHERE id = ?", (focus,)).fetchone():
         statement_ids = [
@@ -43,6 +45,13 @@ def dump_neighbourhood(conn: sqlite3.Connection, focus: str) -> GraphData | None
                 (focus,),
             )
         ]
+        if detail:
+            statement_ids.extend(
+                row[0]
+                for row in conn.execute(
+                    "SELECT id FROM statements WHERE system_entity_id = ?", (focus,)
+                )
+            )
         entity_ids = {focus}
         for row in conn.execute(
             "SELECT to_entity_id FROM entity_links WHERE from_entity_id = ? "
@@ -63,6 +72,42 @@ def dump_neighbourhood(conn: sqlite3.Connection, focus: str) -> GraphData | None
         if not statement_ids:
             return None
         entity_ids = set()
+        if detail:
+            # The detail page shows six levels of lineage, conditions on the
+            # displayed edges and the edges this statement itself gates.
+            statement_ids.extend(
+                row[0]
+                for row in conn.execute(
+                    """
+                WITH RECURSIVE ancestors(id, depth) AS (
+                    SELECT :focus, 0
+                    UNION
+                    SELECT l.from_statement_id, a.depth + 1 FROM ancestors a
+                    JOIN statement_links l ON l.to_statement_id = a.id
+                    WHERE l.link_type = 'contains' AND a.depth < 6
+                ), gated AS (
+                    SELECT from_statement_id, to_statement_id FROM statement_links
+                    JOIN when_nodes USING(link_id) WHERE statement_id = :focus
+                )
+                SELECT id FROM ancestors
+                UNION SELECT from_statement_id FROM gated
+                UNION SELECT to_statement_id FROM gated
+                UNION SELECT w.statement_id FROM statement_links l JOIN when_nodes w USING(link_id)
+                    WHERE (l.from_statement_id = :focus OR l.to_statement_id = :focus)
+                      AND w.statement_id IS NOT NULL
+                """,
+                    {"focus": focus},
+                )
+            )
+    if detail:
+        entity_ids.update(
+            row[0]
+            for row in conn.execute(
+                "SELECT DISTINCT system_entity_id FROM statements WHERE system_entity_id IS NOT NULL "
+                "AND id IN (SELECT value FROM json_each(?))",
+                (json.dumps(statement_ids),),
+            )
+        )
     return _graph_data(conn, statement_ids, entity_ids)
 
 

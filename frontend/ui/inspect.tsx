@@ -1,20 +1,19 @@
 // Statement and entity detail: where provenance links and graph clicks land.
 import { Fragment, useCallback, useState, type FormEvent, type MouseEvent } from 'react';
-import { EditableStatementText, EmptyState, EntityChip, I, KindTag, LoadError, Loading, Notice, PageHeader, formatDate, useAskExternal, useDataCtx } from './lib';
+import { DataCtx, RecordIndex, useRecordIndex, useEntityMatches, EditableStatementText, EmptyState, EntityChip, I, KindTag, LoadError, Loading, Notice, PageHeader, formatDate, useAskExternal, useDataCtx } from './lib';
 import { Link, useRouter } from './router';
-import { deleteJSON, enc, errorMessage, getJSON, isAuthError, putJSON, setStatementSystem, upsertEntity, upsertName } from './api';
-import { layerOf, matchEntities, refreshStatement, substrate, type Entity, type EntityLink, type Link as SubstrateLink, type Statement, type SubstrateIndex, type When } from './data';
+import { HttpError, deleteJSON, enc, errorMessage, getJSON, isAuthError, putJSON, setStatementSystem, upsertEntity, upsertName } from './api';
+import { layerOf, loadNeighbourhood, invalidateSubstrate, refreshStatement, substrate, type Entity, type EntityLink, type Link as SubstrateLink, type Statement, type SubstrateIndex, type When } from './data';
 import { AudienceIdentity, PendingGrantActions, TextChangedActions, type AudienceLabel, type AudienceRef } from './audiences';
 import { useAsync } from './use-async';
 import { MediaPanel } from './media';
 
 /* ============================ when-conditions ============================ */
 // A when-tree as one line: leaves are statement titles, groups use AND / OR.
-function whenText(when: When): string {
-  const idx = substrate.index;
+function whenText(when: When, idx: SubstrateIndex): string {
   if ('statement_id' in when) return idx.statements[when.statement_id]?.title || when.statement_id;
-  if (when.op === 'not') return `NOT (${whenText(when.of[0])})`;
-  return `(${when.of.map(whenText).join(when.op === 'and' ? ' AND ' : ' OR ')})`;
+  if (when.op === 'not') return `NOT (${whenText(when.of[0], idx)})`;
+  return `(${when.of.map(child => whenText(child, idx)).join(when.op === 'and' ? ' AND ' : ' OR ')})`;
 }
 
 // The single statement a leaf condition points at; composite trees have none.
@@ -24,7 +23,7 @@ function whenLeafId(when: When): string | null {
 
 // A when-tree as nested blocks: each group labelled, its children stacked.
 function WhenTree({ when }: { when: When }) {
-  const idx = substrate.index;
+  const idx = useRecordIndex();
   if ('statement_id' in when) {
     const id = when.statement_id;
     return <span className="leaf">{idx.statements[id]?.title || id}</span>;
@@ -142,6 +141,7 @@ function ConnectionsGraph({ incoming, outgoing, center }: { incoming: Conn[]; ou
 }
 
 function ConnectionsList({ incoming, outgoing }: { incoming: Conn[]; outgoing: Conn[] }) {
+  const idx = useRecordIndex();
   const { go } = useRouter();
   const column = (items: Conn[], dir: 'in' | 'out') => {
     const groups = new Map<string, Conn[]>();
@@ -163,8 +163,8 @@ function ConnectionsList({ incoming, outgoing }: { incoming: Conn[]; outgoing: C
                     <span className="iid">{c.target.id}</span>
                   </Link>
                   {c.link.when && (
-                    <button className="when-line" disabled={!leaf || !substrate.index.statements[leaf]} onClick={() => leaf && go({ view: 'statement', id: leaf })}>
-                      ↳ when: {whenText(c.link.when)}
+                    <button className="when-line" disabled={!leaf || !idx.statements[leaf]} onClick={() => leaf && go({ view: 'statement', id: leaf })}>
+                      ↳ when: {whenText(c.link.when, idx)}
                     </button>
                   )}
                 </div>
@@ -179,7 +179,7 @@ function ConnectionsList({ incoming, outgoing }: { incoming: Conn[]; outgoing: C
 }
 
 function Connections({ statement }: { statement: Statement }) {
-  const idx = substrate.index;
+  const idx = useRecordIndex();
   const id = statement.id;
   const allOut = (idx.outgoing[id] || []).filter(l => idx.statements[l.to]);
   const allIn = (idx.incoming[id] || []).filter(l => idx.statements[l.from]);
@@ -262,7 +262,7 @@ function AddMention() {
   const [done, setDone] = useState<{ label: string; draftId: string | null } | null>(null);
 
   const q = query.trim();
-  const matches = matchEntities(query);
+  const matches = useEntityMatches(query);
   const canSubmit = mode === 'existing' ? !!(entity && alias.trim()) : !!name.trim();
   const reset = () => { setQuery(''); setEntity(null); setAlias(''); setName(''); setDesc(''); setErr(null); };
 
@@ -350,7 +350,8 @@ function SystemField({ statement, onSaved }: { statement: Statement; onSaved: ()
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [staged, setStaged] = useState<string | null>(null);
-  const entity = system ? substrate.index.entities[system] : undefined;
+  const idx = useRecordIndex();
+  const entity = system ? idx.entities[system] : undefined;
 
   const save = async (next: string | null) => {
     if (busy) return;
@@ -368,7 +369,7 @@ function SystemField({ statement, onSaved }: { statement: Statement; onSaved: ()
     }
   };
 
-  const matches = matchEntities(query);
+  const matches = useEntityMatches(query);
   return (
     <section className="sec stmt-system" aria-label="System">
       <div className="sec-head"><span className="sh-title">System</span></div>
@@ -449,11 +450,33 @@ function StatementAudiences({ id }: { id: string }) {
   </section>;
 }
 
-export function StatementDetail({ id }: { id: string }) {
+export function RecordDetail({ id, kind }: { id: string; kind: 'statement' | 'entity' }) {
+  const load = useCallback((signal: AbortSignal) => loadNeighbourhood(id, true, signal), [id]);
+  const { state, update, reload } = useAsync(load);
+  const local = state.status === 'ready' ? state.data : state.previous;
+  if (state.status === 'error' && state.error instanceof HttpError && state.error.status === 404) {
+    return <main className="page"><EmptyState title={kind === 'entity' ? 'Entity not found' : 'Statement not found'} blurb="It may have been merged or deleted."><Link to={{ view: 'browse' }}>Browse records</Link></EmptyState></main>;
+  }
+  const refresh = async () => {
+    invalidateSubstrate();
+    const next = await loadNeighbourhood(id, true);
+    update(() => next);
+  };
+  return <>
+    {state.status === 'error' && <LoadError error={state.error} what="this record" onRetry={reload} />}
+    {!local && state.status === 'loading' && <Loading what="this record" />}
+    {local && <DataCtx.Provider value={{ version: 0, refresh }}><RecordIndex.Provider value={local.index}>
+      {kind === 'statement' ? <StatementDetail id={id} onChanged={reload} /> : <EntityDetail id={id} />}
+    </RecordIndex.Provider></DataCtx.Provider>}
+  </>;
+}
+
+function StatementDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
   const { go } = useRouter();
   const askExternal = useAskExternal();
   const [edits, setEdits] = useState(0);
-  const idx = substrate.index;
+  const changed = () => { setEdits(n => n + 1); onChanged(); };
+  const idx = useRecordIndex();
   const s = idx.statements[id];
   if (!s) return <main className="page narrow"><EmptyState title="Statement not found" blurb={`No statement has the id ${id}. It may have been merged or deleted.`}><Link to={{ view: 'browse' }} className="btn">Browse records</Link></EmptyState></main>;
 
@@ -478,7 +501,7 @@ export function StatementDetail({ id }: { id: string }) {
         <div>
           <header className="stmt-head">
             <div className="stmt-meta"><KindTag kind={s.kind} /><span className="sm-id">{s.id}</span></div>
-            <EditableStatementText statement={s} className="stmt-text" onSaved={() => setEdits(n => n + 1)} />
+            <EditableStatementText statement={s} className="stmt-text" onSaved={changed} />
             {chain.length > 0 && (
               <nav className="lineage" aria-label="Contained in">
                 <span className="lt lt-contains">contains</span><span className="muted small">chain</span>
@@ -488,7 +511,7 @@ export function StatementDetail({ id }: { id: string }) {
             )}
           </header>
 
-          <SystemField key={`${s.id}:${s.system ?? ''}`} statement={s} onSaved={() => setEdits(n => n + 1)} />
+          <SystemField key={`${s.id}:${s.system ?? ''}`} statement={s} onSaved={changed} />
 
           <section className="sec">
             <div className="sec-head"><span className="sh-title">Mentions · entities</span><span className="sh-count">{mentions.length}</span></div>
@@ -533,7 +556,7 @@ export function StatementDetail({ id }: { id: string }) {
 
 /* ============================ entity ============================ */
 function EntityLinks({ title, links, dir }: { title: string; links: EntityLink[]; dir: 'in' | 'out' }) {
-  const idx = substrate.index;
+  const idx = useRecordIndex();
   return (
     <div>
       <div className="col-head">{title} · {links.length}</div>
@@ -551,8 +574,8 @@ function EntityLinks({ title, links, dir }: { title: string; links: EntityLink[]
   );
 }
 
-export function EntityDetail({ id }: { id: string }) {
-  const idx = substrate.index;
+function EntityDetail({ id }: { id: string }) {
+  const idx = useRecordIndex();
   const e = idx.entities[id];
   if (!e) return <main className="page narrow"><EmptyState title="Entity not found" blurb={`No entity has the id ${id}. It may have been merged or deleted.`}><Link to={{ view: 'browse' }} className="btn">Browse records</Link></EmptyState></main>;
 
@@ -560,7 +583,7 @@ export function EntityDetail({ id }: { id: string }) {
   const mentionedBy = idx.mentionsByEntity[id] || [];
   const outLinks = idx.entityOutgoing[id] || [];
   const inLinks = idx.entityIncoming[id] || [];
-  const inSystem = substrate.data.statements.filter(s => s.system === id);
+  const inSystem = Object.values(idx.statements).filter(s => s.system === id);
 
   return (
     <main className="page">

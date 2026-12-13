@@ -76,6 +76,35 @@ def test_an_entity_brings_its_statements_their_entities_and_its_links(conn):
     }
 
 
+def test_detail_includes_system_lineage_and_conditions_without_unrelated_records(conn):
+    system = store.create_entity(conn, "")
+    root, parent, child, target, gate, _other = [
+        store.create_statement(conn, "state", text)
+        for text in ("Root", "Section", "Item", "Export", "Condition", "Other")
+    ]
+    conn.execute(
+        "UPDATE statements SET system_entity_id = ? WHERE id = ?", (system, child)
+    )
+    store.insert_links(
+        conn,
+        [
+            (root, parent, "contains", None),
+            (parent, child, "contains", None),
+            (child, target, "requires", {"statement_id": gate}),
+        ],
+    )
+    record = store.dump_neighbourhood(conn, child, detail=True)
+    assert record is not None
+    assert _ids(record["statements"]) == {root, parent, child, target, gate}
+    assert _ids(record["entities"]) == {system}
+    condition = store.dump_neighbourhood(conn, gate, detail=True)
+    assert condition is not None
+    assert _ids(condition["statements"]) == {child, target, gate}
+    platform = store.dump_neighbourhood(conn, system, detail=True)
+    assert platform is not None
+    assert _ids(platform["statements"]) == {child}
+
+
 def test_a_statement_keeps_links_between_neighbours_but_stops_at_one_hop(conn):
     workspace = store.create_entity(conn, "")
     name = store.create_name(conn, "Workspace", workspace)
