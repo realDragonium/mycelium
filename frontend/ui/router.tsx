@@ -24,7 +24,7 @@ export type Route =
   | { view: 'statement'; id: string }
   | { view: 'entity'; id: string }
   | { view: 'documentation' }
-  | { view: 'ingest' }
+  | { view: 'ingest'; run?: string; page?: number }
   | { view: 'drafts'; filter?: DraftFilter }
   | { view: 'draft'; id: string; filter?: DraftFilter }
   | { view: 'gaps' }
@@ -64,7 +64,7 @@ export function parseHash(hash: string): Route {
       const tab = p.get('tab');
       return tab === 'settings' || tab === 'profiles' ? { view: 'settings', section: 'documentation' } : { view: 'documentation' };
     }
-    case 'ingest': return { view: 'ingest' };
+    case 'ingest': return { view: 'ingest', run: param('run'), page: Math.max(1, parseInt(param('page'), 10) || 1) };
     case 'drafts': case 'draft': {
       const selected = param('filter');
       const filter = selected === 'attention' || selected === 'questions' || selected === 'corrections' || selected === 'completed' || selected === 'all' ? selected : 'active';
@@ -104,7 +104,7 @@ export function routeToHash(route: Route): string {
     case 'statement': return `#/s/${e(route.id)}`;
     case 'entity': return `#/e/${e(route.id)}`;
     case 'documentation': return '#/documentation';
-    case 'ingest': return '#/ingest';
+    case 'ingest': return '#/ingest' + (route.run ? '?run=' + encodeURIComponent(route.run) : route.page && route.page > 1 ? '?page=' + route.page : '');
     case 'drafts': case 'draft': {
       const base = route.view === 'draft' ? '#/drafts/' + e(route.id) : '#/drafts';
       return route.filter && route.filter !== 'active' ? base + '?filter=' + route.filter : base;

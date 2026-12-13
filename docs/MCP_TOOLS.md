@@ -91,7 +91,7 @@ records stay off MCP: they run in-process.
 | `get_history` | Reads the Activity feed: who created, edited, linked or deleted what, with before and after snapshots, filtered by operation, kind or id. |
 | `ask` | Runs the server's answer loop. Hidden while Ask is set to External agent. |
 | `request_ingestion` | Starts a background extraction. Reuse the same request ID when the response is lost. |
-| `list_ingestions` | Shows one of your runs by ID or your 20 most recently updated runs, including draft links. |
+| `list_ingestions` | Shows a run by ID or a page of 20 runs including draft links and warning counts. Pass offset to page through older runs. |
 | `retry_ingestion` | Retries the specified failed attempt only if no draft was created. |
 | `ingest` | Turns prose into a reviewable draft, submitted at once while internal draft review is on. While Ingest is set to External agent it queues the work for an outside agent instead. `system` stamps every statement the draft creates with the app or platform the text is about. |
 | `upsert_entity` | Creates or describes the entity a statement names. |

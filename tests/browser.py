@@ -42,7 +42,12 @@ def run(data_dir: str) -> None:
             kind="upsert_entity",
             payload={"name": "Workspace export", "description": "Updated export."},
         )
-        return ingest.DraftCreated(draft_id=draft)
+        return ingest.DraftCreated(
+            draft_id=draft,
+            ops=[ingest.ProposedOp(op="upsert_entity", payload={}, rationale="update")],
+            flagged=["edge dropped: incorrect direction"],
+            skipped_duplicates=["already known"],
+        )
 
     attempts = 0
 

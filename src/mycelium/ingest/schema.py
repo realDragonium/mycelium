@@ -70,3 +70,57 @@ class NothingToIngest(BaseModel):
 
 
 IngestResult = DraftCreated | NothingToIngest
+
+
+class ExtractionSummary(BaseModel):
+    proposed: int
+    compared: int
+    duplicates: int
+    warnings: dict[str, int]
+
+
+def summarize(result: IngestResult) -> ExtractionSummary:
+    """Keep useful counts without copying source excerpts or provider errors."""
+    from collections import Counter
+
+    trace = result.trace
+    warnings: Counter[str] = Counter()
+    flags = result.flagged if isinstance(result, DraftCreated) else trace.get("flagged")
+    if isinstance(flags, list):
+        for flag in flags:
+            if not isinstance(flag, str):
+                continue
+            if flag.startswith("edge dropped"):
+                warnings["Relationship dropped during direction checks"] += 1
+            elif "draft store error" in flag:
+                warnings["Change could not be saved to the draft"] += 1
+            elif "dropped" in flag:
+                warnings["Proposed change failed validation"] += 1
+            elif "left unsubmitted" in flag:
+                warnings["Alias suggestions need manual submission"] += 1
+            else:
+                warnings["Extraction flagged a potential issue for review"] += 1
+    gaps = trace.get("gaps")
+    if isinstance(gaps, list) and gaps:
+        warnings["Candidate left unprocessed"] = len(gaps)
+    if trace.get("degraded"):
+        warnings["Extraction ended early"] += 1
+    ledger = trace.get("candidate_ledger")
+    compared: set[str] = set()
+    if isinstance(ledger, list):
+        for row in ledger:
+            if isinstance(row, dict) and isinstance(
+                ids := row.get("matched_against"), list
+            ):
+                compared.update(i for i in ids if isinstance(i, str))
+    duplicates = (
+        result.skipped_duplicates
+        if isinstance(result, DraftCreated)
+        else trace.get("skipped_duplicates")
+    )
+    return ExtractionSummary(
+        proposed=len(result.ops) if isinstance(result, DraftCreated) else 0,
+        compared=len(compared),
+        duplicates=len(duplicates) if isinstance(duplicates, list) else 0,
+        warnings=dict(warnings),
+    )

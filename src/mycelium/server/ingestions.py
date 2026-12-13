@@ -10,6 +10,7 @@ from pydantic import BaseModel
 
 from .. import admission, ingest, model_settings, store, timestamps, workers
 from ..ingest.draft import InProcessDraftEmitter
+from ..ingest.schema import ExtractionSummary, summarize
 from ..runtime import drafts_db
 from . import systems
 from .drafts import _auto_submit
@@ -26,6 +27,8 @@ class Ingestion(BaseModel):
         "queued", "running", "waiting", "claimed", "in_review", "done", "failed"
     ]
     attempt: int
+    title: str | None
+    summary: ExtractionSummary | None
     updated_at: str
     reason: str | None
     draft_id: str | None
@@ -36,10 +39,11 @@ class Ingestion(BaseModel):
 
 class History(BaseModel):
     runs: list[Ingestion]
+    has_more: bool
 
 
 _HISTORY = """
-SELECT i.id, i.attempt, coalesce(a.updated_at, i.updated_at) AS updated_at,
+SELECT i.id, i.attempt, i.title, coalesce(i.summary, json_extract(a.result, '$.summary')) AS summary, coalesce(a.updated_at, i.updated_at) AS updated_at,
     CASE WHEN a.status = 'claimed' AND a.expires_at <= :now THEN 'waiting'
          ELSE coalesce(a.status, i.status) END AS status,
     coalesce(i.draft_id, i.alias_draft_id) AS draft_id, i.alias_draft_id,
@@ -50,26 +54,41 @@ FROM ingest_runs i LEFT JOIN agent_tasks a ON i.status = 'agent' AND a.id = (
     SELECT id FROM agent_tasks WHERE subject_id = i.id ORDER BY created_at DESC, rowid DESC LIMIT 1
 )
 WHERE i.requested_by IS :owner AND (:id IS NULL OR i.id = :id)
-ORDER BY updated_at DESC, i.rowid DESC LIMIT 20
+ORDER BY updated_at DESC, i.rowid DESC LIMIT 21 OFFSET :offset
 """
 
 
-def _recent(run_id: str | None) -> list[Ingestion]:
+def _recent(run_id: str | None, offset: int = 0) -> list[Ingestion]:
     rows = drafts_db().execute(
-        _HISTORY, {"owner": _requester(), "id": run_id, "now": timestamps.now()}
+        _HISTORY,
+        {
+            "owner": _requester(),
+            "id": run_id,
+            "now": timestamps.now(),
+            "offset": offset,
+        },
     )
-    return [Ingestion.model_validate(dict(row)) for row in rows]
+    result = []
+    for row in rows:
+        item = dict(row)
+        if item["summary"]:
+            item["summary"] = ExtractionSummary.model_validate_json(item["summary"])
+        result.append(Ingestion.model_validate(item))
+    return result
 
 
 @tool(role="writer")
-def list_ingestions(run_id: str | None = None) -> History:
-    """Follow one of your ingestion runs, or list your 20 most recently updated runs."""
-    return History(runs=_recent(run_id))
+def list_ingestions(run_id: str | None = None, offset: int = 0) -> History:
+    """Follow a run or page through your ingestions, 20 at a time, newest update first."""
+    if offset < 0:
+        raise ValueError("Offset must be non-negative.")
+    runs = _recent(run_id, 0 if run_id else offset)
+    return History(runs=runs[:20], has_more=len(runs) > 20)
 
 
 @tool(role="writer")
 def request_ingestion(
-    text: str, request_id: str, system: str | None = None
+    text: str, request_id: str, system: str | None = None, title: str | None = None
 ) -> Ingestion:
     """Extract prose into a draft in the background. Supply ing_ and 32 random
     lowercase hex digits. Reuse that id only to replay the same request."""
@@ -77,7 +96,10 @@ def request_ingestion(
         raise ValueError(
             "Provide text and a request_id of ing_ followed by 32 lowercase hex digits."
         )
-    return _start(request_id, text, system, None)
+    label = (title or "").strip() or f"Extraction of {len(text.split())} words"
+    if len(label) > 120:
+        raise ValueError("Title must be at most 120 characters.")
+    return _start(request_id, text, system, None, label)
 
 
 @tool(role="writer")
@@ -87,7 +109,11 @@ def retry_ingestion(run_id: str, attempt: int) -> Ingestion:
 
 
 def _start(
-    run_id: str, text: str | None, system: str | None, attempt: int | None
+    run_id: str,
+    text: str | None,
+    system: str | None,
+    attempt: int | None,
+    title: str | None = None,
 ) -> Ingestion:
     conn = drafts_db()
     with store.transaction(conn):
@@ -107,7 +133,7 @@ def _start(
             if not text:
                 raise ValueError("The original text is unavailable.")
             conn.execute(
-                """UPDATE ingest_runs SET status='queued', source=?, reason=NULL,
+                """UPDATE ingest_runs SET status='queued', source=?, reason=NULL, summary=NULL,
                    updated_at=?, attempt=attempt+1 WHERE id=?""",
                 (text, now, run_id),
             )
@@ -116,9 +142,9 @@ def _start(
                 raise ValueError("Ingestion not found.")
             system = systems.resolve(system)
             if not conn.execute(
-                """INSERT INTO ingest_runs(id, requested_by, source, system, status, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, 'queued', ?, ?) ON CONFLICT(id) DO NOTHING""",
-                (run_id, _requester(), text, system, now, now),
+                """INSERT INTO ingest_runs(id, requested_by, source, system, status, created_at, updated_at, title)
+                   VALUES (?, ?, ?, ?, 'queued', ?, ?, ?) ON CONFLICT(id) DO NOTHING""",
+                (run_id, _requester(), text, system, now, now, title),
             ).rowcount:
                 raise ValueError("Request id unavailable.")
         selected = model_settings.require("ingest")
@@ -189,8 +215,14 @@ def _extract(
         with store.transaction(drafts_db()) as conn:
             conn.execute(
                 """UPDATE ingest_runs SET status='done', updated_at=?, reason=?,
-                   submitted_for_review=?, source=NULL WHERE id=?""",
-                (timestamps.now(), reason, submitted, run_id),
+                   submitted_for_review=?, summary=?, source=NULL WHERE id=?""",
+                (
+                    timestamps.now(),
+                    reason,
+                    submitted,
+                    summarize(result).model_dump_json(),
+                    run_id,
+                ),
             )
     except Exception:
         _log.exception("Ingestion %s failed", run_id)
