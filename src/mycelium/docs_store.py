@@ -42,6 +42,7 @@ import sqlite3
 import uuid as _uuid
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import NamedTuple
 
 from . import agent_tasks, doc_plans, errors, timestamps
 
@@ -179,6 +180,16 @@ def connect(db_path: Path | str) -> sqlite3.Connection:
 
 def migrate(conn: sqlite3.Connection) -> None:
     conn.executescript(DOCUMENTATION_RUNS_SCHEMA)
+    columns = {r[1] for r in conn.execute("PRAGMA table_info(documentation_runs)")}
+    for column in ("request_key", "request_hash"):
+        if column not in columns:
+            conn.execute(f"ALTER TABLE documentation_runs ADD COLUMN {column} TEXT")
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS documentation_request ON documentation_runs(request_key) WHERE request_key IS NOT NULL"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS documentation_retries ON documentation_runs(retry_of) WHERE retry_of IS NOT NULL"
+    )
     conn.executescript(GENERATED_DOCUMENTS_SCHEMA)
     conn.executescript(DOCUMENT_REVISIONS_SCHEMA)
     _backfill_revisions(conn)
@@ -395,6 +406,48 @@ def _now() -> str:
     return timestamps.now()
 
 
+class RunRequest(NamedTuple):
+    key: str
+    digest: str
+
+
+def run_request(
+    owner: str | None, request_id: str | None, *inputs: object
+) -> RunRequest | None:
+    if request_id is None:
+        return None
+    if not request_id.strip() or len(request_id) > 128:
+        raise ValueError("request_id must be nonempty and at most 128 characters")
+    return RunRequest(
+        json.dumps([owner, request_id]),
+        hashlib.sha256(json.dumps(inputs).encode()).hexdigest(),
+    )
+
+
+def prior_run(
+    conn: sqlite3.Connection,
+    request: RunRequest | None = None,
+    retry_of: str | None = None,
+) -> str | None:
+    if retry_of is not None:
+        row = conn.execute(
+            "SELECT id FROM documentation_runs WHERE retry_of=? ORDER BY rowid DESC LIMIT 1",
+            (retry_of,),
+        ).fetchone()
+        return str(row[0]) if row else None
+    if request is None:
+        return None
+    row = conn.execute(
+        "SELECT id, request_hash FROM documentation_runs WHERE request_key=?",
+        (request.key,),
+    ).fetchone()
+    if row and row[1] != request.digest:
+        raise errors.Conflict(
+            "That request ID was already used for a different documentation request."
+        )
+    return str(row[0]) if row else None
+
+
 def create_run(
     conn: sqlite3.Connection,
     *,
@@ -411,6 +464,7 @@ def create_run(
     review_notes: Sequence[Mapping[str, object]] = (),
     retry_of: str | None = None,
     attempt: int = 0,
+    request: RunRequest | None = None,
 ) -> str:
     run_id = "drn_" + _uuid.uuid4().hex[:12]
     with conn:
@@ -423,8 +477,8 @@ def create_run(
             require_revision(conn, target_document_id, target_revision)
         conn.execute(
             "INSERT INTO documentation_runs "
-            "(id, prompt, guideline_set, document_type, created_at, created_by, provider, model, reasoning_effort, target_document_id, target_revision, anchor_entity_id, review_notes, retry_of, attempt) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "(id, prompt, guideline_set, document_type, created_at, created_by, provider, model, reasoning_effort, target_document_id, target_revision, anchor_entity_id, review_notes, retry_of, attempt, request_key, request_hash) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 run_id,
                 prompt,
@@ -441,28 +495,31 @@ def create_run(
                 json.dumps(list(review_notes)) if review_notes else None,
                 retry_of,
                 attempt,
+                request.key if request else None,
+                request.digest if request else None,
             ),
         )
+        if retry_of:
+            _follow_retry(conn, retry_of, run_id)
     return run_id
 
 
-def follow_retry(conn: sqlite3.Connection, run_id: str, retry_id: str) -> None:
+def _follow_retry(conn: sqlite3.Connection, run_id: str, retry_id: str) -> None:
     """Point what followed a run that wrote nothing, its plan item or its
     automatic revision, at the run retrying it."""
-    with conn:
-        conn.execute(
-            "UPDATE documentation_runs SET recovery = 'retried' "
-            "WHERE id = ? AND recovery IS NULL",
-            (run_id,),
-        )
-        conn.execute(
-            "UPDATE documentation_plan_items SET run_id = ? WHERE run_id = ?",
-            (retry_id, run_id),
-        )
-        conn.execute(
-            "UPDATE document_maintenance SET run_id = ? WHERE run_id = ?",
-            (retry_id, run_id),
-        )
+    conn.execute(
+        "UPDATE documentation_runs SET recovery = 'retried' "
+        "WHERE id = ? AND recovery IS NULL",
+        (run_id,),
+    )
+    conn.execute(
+        "UPDATE documentation_plan_items SET run_id = ? WHERE run_id = ?",
+        (retry_id, run_id),
+    )
+    conn.execute(
+        "UPDATE document_maintenance SET run_id = ? WHERE run_id = ?",
+        (retry_id, run_id),
+    )
 
 
 def readmit_run(

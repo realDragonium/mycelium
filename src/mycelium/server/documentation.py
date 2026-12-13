@@ -74,6 +74,7 @@ def request_documentation(
     document_type: str | None = None,
     provider: Literal["claude", "openai", "agent"] | None = None,
     anchor_entity_id: str | None = None,
+    request_id: str | None = None,
 ) -> dict[str, Any]:
     """Request a background documentation run: generate one document from
     `prompt` and store it as a generated document.
@@ -82,6 +83,8 @@ def request_documentation(
     apply. A drafter clears write gates because the wrapper redirects their
     writes onto a reviewable draft, and this tool sits outside that machinery:
     what it produces lands live and is served to readers as it stands.
+
+    Reuse request_id to recover the same run after a lost response.
 
     Returns immediately with the serialized run row: `status` "running", or
     "queued" with its `queue_position` (1 starts next) when the saved
@@ -104,9 +107,24 @@ def request_documentation(
     Returns {run row: id, prompt, guideline_set, document_type, provider, model, status,
     created_at, created_by, started_at, finished_at, outcome, document_id,
     error}."""
-    from .. import auth as _auth
-    from .. import doc_runs, docs_store
+    from .. import auth, doc_runs, docs_store
 
+    principal = auth.current_principal.get()
+    created_by = principal.id if principal is not None else None
+    request = docs_store.run_request(
+        created_by,
+        request_id,
+        "generate",
+        prompt,
+        guideline_set,
+        document_type,
+        provider,
+        anchor_entity_id,
+    )
+    if prior := docs_store.prior_run(drafts_db(), request):
+        return docs_store.serialize_run(
+            require(docs_store.get_run(drafts_db(), prior), "prior run")
+        )
     text = prompt.strip()
     if not text:
         raise ValueError("prompt is required")
@@ -126,9 +144,8 @@ def request_documentation(
     ):
         raise ValueError(f"anchor entity not found: {anchor_entity_id}")
 
-    principal = _auth.current_principal.get()
-    created_by = principal.id if principal is not None else None
     run_id = doc_runs.start_run(
+        request=request,
         prompt=text,
         guideline_set=guideline_set,
         document_type=document_type,
@@ -150,15 +167,33 @@ def revise_document(
     prompt: str = "",
     provider: Literal["claude", "openai", "agent"] | None = None,
     update_sources: bool = False,
+    request_id: str | None = None,
 ) -> dict[str, object]:
     """Iterate on exactly the selected internal document version.
 
     `update_sources` brings an out-of-date document (see `stale` on
     get_generated_document) up to date: the run is briefed with the cited
     statements that changed, after any `prompt`, which may then be blank.
+    Reuse request_id for the same revision request after a lost response.
     Returns the serialized run row."""
     from .. import auth, doc_runs, docs_store, document_freshness
 
+    principal = auth.current_principal.get()
+    created_by = principal.id if principal is not None else None
+    request = docs_store.run_request(
+        created_by,
+        request_id,
+        "revise",
+        document_id,
+        expected_revision,
+        prompt,
+        provider,
+        update_sources,
+    )
+    if prior := docs_store.prior_run(drafts_db(), request):
+        return docs_store.serialize_run(
+            require(docs_store.get_run(drafts_db(), prior), "prior run")
+        )
     text = prompt.strip()
     if not text and not update_sources:
         raise ValueError("prompt is required")
@@ -181,12 +216,12 @@ def revise_document(
             freshness.changes, freshness.media_changes, freshness.flow_changes
         )
         text = f"{text}\n\n{brief}" if text else brief
-    principal = auth.current_principal.get()
     run_id = doc_runs.start_run(
+        request=request,
         prompt=text,
         guideline_set=str(row["guideline_set"]),
         document_type=str(row["document_type"]),
-        created_by=principal.id if principal is not None else None,
+        created_by=created_by,
         conn=drafts_db(),
         provider=provider,
         target_document_id=document_id,
@@ -218,6 +253,10 @@ def retry_documentation_run(
     row = docs_store.get_run(drafts_db(), run_id)
     if row is None:
         raise LookupError(f"documentation run not found: {run_id}")
+    if replacement := docs_store.prior_run(drafts_db(), retry_of=run_id):
+        return docs_store.serialize_run(
+            require(docs_store.get_run(drafts_db(), replacement), "replacement run")
+        )
     refusal = _retry_refusal(row)
     if refusal is not None:
         raise ValueError(refusal)
@@ -245,7 +284,6 @@ def retry_documentation_run(
         retry_of=run_id,
         attempt=int(row["attempt"]) + 1 if automatic else 0,
     )
-    docs_store.follow_retry(drafts_db(), run_id, new_id)
     return docs_store.serialize_run(
         require(docs_store.get_run(drafts_db(), new_id), "new documentation run")
     )
@@ -356,9 +394,11 @@ def get_documentation_run(run_id: str) -> dict[str, Any]:
     row = docs_store.get_run(drafts_db(), run_id)
     if row is None:
         raise ValueError(f"documentation run not found: {run_id}")
+    replacement = docs_store.prior_run(drafts_db(), retry_of=run_id)
     return {
         **docs_store.serialize_run_detail(row),
-        "retryable": _retry_refusal(row) is None,
+        "replacement_id": replacement,
+        "retryable": replacement is None and _retry_refusal(row) is None,
     }
 
 

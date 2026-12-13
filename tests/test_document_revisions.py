@@ -688,21 +688,22 @@ def test_a_retry_with_review_notes_hands_the_writer_the_refused_draft(
     monkeypatch.setattr(docgen, "run_docgen", _refusing(seen))
     notes = [{"check": "conformance", "where": "Steps", "problem": "Not numbered."}]
 
-    def retry(**extra: object) -> None:
-        doc_runs.start_run(
+    def retry(parent: str, **extra: object) -> str:
+        run = doc_runs.start_run(
             prompt="Explain exports",
             guideline_set=None,
             document_type=None,
             created_by=None,
             conn=db,
-            retry_of=source,
+            retry_of=parent,
             **extra,
         )
         doc_runs.runs.wait_all()
+        return run
 
-    retry(review_notes=notes)
+    replacement = retry(source, review_notes=notes)
     assert seen["refused_draft"] == RefusedDraft(
         title="Exports", body=FLOW_BODY, flows=(flow,)
     )
-    retry()
+    retry(replacement)
     assert seen["refused_draft"] is None

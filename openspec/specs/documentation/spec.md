@@ -1035,3 +1035,14 @@ Publication MUST be refused when the file was deleted in the open pull request, 
 #### Scenario: Publishing the same revision again
 - **WHEN** a writer publishes a revision whose text the open pull request branch already holds
 - **THEN** no commit is made and the result names the same pull request
+
+### Requirement: Documentation request identity
+Generation and revision requests SHALL accept an optional caller-scoped request ID. Repeating the same request SHALL return the admitted run, and changing its inputs under that ID SHALL fail. Each failed or refused run SHALL have at most one new replacement, including when a person and maintenance request a retry together.
+
+#### Scenario: An external request loses its response
+- **WHEN** a caller repeats a request with the same ID after its task was queued
+- **THEN** the existing run and task are returned without queuing a second writer
+
+#### Scenario: A writer changes to external generation
+- **WHEN** a previously failed provider run is retried after external writing is selected
+- **THEN** the retry queues an external task with the configured review policy

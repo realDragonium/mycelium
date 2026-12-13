@@ -87,6 +87,7 @@ def start_run(
     restart_run_id: str | None = None,
     retry_of: str | None = None,
     attempt: int = 0,
+    request: docs_store.RunRequest | None = None,
 ) -> str:
     """Admit a run, deciding first which document it writes.
 
@@ -100,7 +101,10 @@ def start_run(
     of starting a worker.
     """
     selection = model_settings.get("docgen")
-    agent = provider == "agent" or (provider is None and selection.external_agent)
+    agent = provider == "agent" or (
+        selection.external_agent
+        and (provider is None or retry_of is not None or restart_run_id is not None)
+    )
     review = selection.agent_review if agent else "server"
     config = DocgenConfig.from_env(
         provider=None if provider == "agent" else provider, selection=selection
@@ -142,8 +146,11 @@ def start_run(
 
     with _spawn_lock:
         if restart_run_id is None:
+            if existing := docs_store.prior_run(conn, request, retry_of):
+                return existing
             run_id = docs_store.create_run(
                 conn,
+                request=request,
                 prompt=prompt,
                 guideline_set=guideline_set,
                 document_type=document_type,

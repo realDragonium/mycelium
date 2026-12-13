@@ -29,7 +29,7 @@ interface DocumentationRun {
   target_document_id: string | null; target_revision: number | null;
   error: string | null; draft_title?: string | null; draft_body?: string | null;
   summary: RunSummary | null; review_notes: ReviewNote[]; retryable?: boolean; agent_task?: AgentTask | null;
-  retry_of: string | null; attempt: number; recovery: 'none' | 'retried' | 'gave_up' | null; recovery_note: string | null;
+  replacement_id?: string | null; retry_of: string | null; attempt: number; recovery: 'none' | 'retried' | 'gave_up' | null; recovery_note: string | null;
   delivery: 'none' | 'publishing' | 'published' | 'failed' | null; delivery_error: string | null;
 }
 interface RunSummary {
@@ -99,6 +99,22 @@ interface RevisionDiff { from_revision: number; to_revision: number; lines: { op
 
 const docGet = <T,>(path: string, signal?: AbortSignal) => getJSON<T>('/api/documentation/' + path, signal);
 const docPost = <T,>(path: string, body: unknown) => postJSON<T>('/api/documentation/' + path, body);
+
+function useStartDocument() {
+  const pending = React.useRef<{ input: string; id: string } | null>(null);
+  return async (path: string, body: Record<string, string | number | boolean | null>) => {
+    const input = JSON.stringify([path, body]);
+    if (pending.current?.input !== input) {
+      pending.current = { input, id: Array.from(crypto.getRandomValues(new Uint8Array(16)),
+        b => b.toString(16).padStart(2, '0')).join('') };
+    }
+    const request = pending.current;
+    const run = await docPost<DocumentationRun>(path, { ...body, request_id: request.id });
+    if (pending.current === request) pending.current = null;
+    return run;
+  };
+}
+
 const RUN_STATUSES: Record<string, string> = { queued: 'Queued', waiting_for_agent: 'Waiting for an agent', running: 'Generating and reviewing', document_written: 'Saved', document_superseded: 'Saved · newer revision exists', nothing_written: 'No document saved', failed: 'Failed' };
 const DELIVERY_STATUSES: Record<string, string> = { unpublished: 'Internal only', published: 'Published to GitHub', changes_pending: 'Changes awaiting publication', merged: 'Pull request merged', closed: 'Pull request closed without merging' };
 const PULL_REQUEST_STATES: Record<string, string> = { open: 'Open for review', merged: 'Merged', closed: 'Closed without merging' };
@@ -200,6 +216,7 @@ function DocumentationModel({ options, value, onChange, disabled }: {
 function DocumentationGenerator({ options, document, documents = [], onStarted }: {
   options: DocumentationOptions; document?: DocumentationDocument; documents?: DocumentationSummary[]; onStarted: (run: DocumentationRun) => void;
 }) {
+  const startDocument = useStartDocument();
   const [prompt, setPrompt] = React.useState('');
   useUnsavedChanges(!!prompt.trim());
   const [provider, setProvider] = React.useState(options.default_provider);
@@ -226,7 +243,7 @@ function DocumentationGenerator({ options, document, documents = [], onStarted }
     if (anchor.trim() && !anchorEntity) { setError('Choose a concept from the list, or clear the field.'); return; }
     submitting.current = true; setBusy(true); setError(null);
     try {
-      const run = await docPost<DocumentationRun>(document ? `documents/${encodeURIComponent(document.id)}/revisions` : 'runs', document
+      const run = await startDocument(document ? `documents/${encodeURIComponent(document.id)}/revisions` : 'runs', document
         ? { prompt: prompt.trim(), provider, expected_revision: document.current_revision }
         : { prompt: prompt.trim(), provider, guideline_set: profile || null, document_type: type || null, anchor_entity_id: anchorEntity?.id || null });
       setPrompt('');
@@ -320,6 +337,7 @@ const STATEMENT_CHANGES: Record<StatementChange['change'], string> = { edited: '
 function DocumentationStaleness({ document, options, onStarted }: {
   document: DocumentationDocument; options: DocumentationOptions; onStarted: (run: DocumentationRun) => void;
 }) {
+  const startDocument = useStartDocument();
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const submitting = React.useRef(false);
@@ -329,7 +347,7 @@ function DocumentationStaleness({ document, options, onStarted }: {
     if (submitting.current) return;
     submitting.current = true; setBusy(true); setError(null);
     try {
-      onStarted(await docPost<DocumentationRun>(`documents/${encodeURIComponent(document.id)}/revisions`, { expected_revision: document.current_revision, provider: options.default_provider, update_sources: true }));
+      onStarted(await startDocument(`documents/${encodeURIComponent(document.id)}/revisions`, { expected_revision: document.current_revision, provider: options.default_provider, update_sources: true }));
     } catch (error) { setError(errorMessage(error)); }
     finally { submitting.current = false; setBusy(false); }
   };
@@ -424,7 +442,7 @@ function DocumentationRun({ id, onCompleted, options, onStarted }: {
     : <>{run.provider} · {run.model} · Effort: {run.reasoning_effort ?? 'Model default'}</>} · {docDate(run.created_at)}</p><p>{run.prompt}</p>
     {run.target_document_id && <p>Revises <a href={'#/documentation?document=' + encodeURIComponent(run.target_document_id)}>an existing document</a>, starting from its revision {run.target_revision}.</p>}
     {run.retry_of && <p>{run.attempt ? `Automatic retry ${run.attempt}` : 'Retry'} of <a href={'#/documentation?run=' + encodeURIComponent(run.retry_of)}>an earlier run</a>.</p>}
-    {run.recovery === 'retried' && <p>Retried in a later run.</p>}
+    {run.replacement_id && <p>Retried. <a href={'#/documentation?run=' + encodeURIComponent(run.replacement_id)}>Open replacement run</a></p>}
     {run.recovery === 'gave_up' && run.recovery_note && <p role="alert">{run.recovery_note}</p>}
     {run.delivery === 'published' && <p>Published automatically after review.</p>}
     {run.delivery === 'failed' && run.delivery_error && <p role="alert">Automatic publication failed: {run.delivery_error}</p>}
@@ -472,6 +490,7 @@ const WROTE_NOTHING = ['nothing_written', 'failed'];
 const planRunning = (plan: DocumentationPlan) => planActive(plan) || plan.items.some(item => item.run && ['queued', 'waiting_for_agent', 'running'].includes(item.run.status));
 
 function DocumentationPlanner({ options, profile }: { options: DocumentationOptions; profile: string | null }) {
+  const startDocument = useStartDocument();
   const profiles = Object.keys(options.guideline_sets);
   const selected = profile && profiles.includes(profile) ? profile : profiles[0] || '';
   const [plan, setPlan] = React.useState<DocumentationPlan | null>(null);
@@ -505,7 +524,7 @@ function DocumentationPlanner({ options, profile }: { options: DocumentationOpti
     setChosen([]);
     setNotes(results.filter(result => result.error).map(result => `${plan?.items.find(item => item.id === result.item_id)?.title || result.item_id}: ${result.error}`));
   });
-  const reviseStale = (documentId: string, revision: number) => act(() => docPost(`documents/${encodeURIComponent(documentId)}/revisions`, { expected_revision: revision, provider: options.default_provider, update_sources: true }));
+  const reviseStale = (documentId: string, revision: number) => act(() => startDocument(`documents/${encodeURIComponent(documentId)}/revisions`, { expected_revision: revision, provider: options.default_provider, update_sources: true }));
   if (!profiles.length) return <section className="docw-panel"><p>Add a writing profile in Settings before planning documentation.</p></section>;
   const latest = plan?.latest;
   const active = !!plan && planActive(plan);
