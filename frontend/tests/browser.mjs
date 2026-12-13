@@ -222,7 +222,12 @@ async function browseAndReturn() {
   page.off('request', check);
   assert.deepEqual(dumps, []);
   const { statement_id } = await post('/upsert-statement', { kind: 'event', text: 'Transfers support deposits.', links: [] });
-  await go('find?mode=grep&q=deposits');
+  await go('find?mode=grep&q=deposits&kind=retired&system=ent_missing');
+  await page.getByText('0 matching statements').waitFor();
+  assert.equal(await page.getByLabel('Statement kind', { exact: true }).inputValue(), 'retired');
+  assert.equal(await page.getByLabel('Statement system', { exact: true }).inputValue(), 'ent_missing');
+  await button('Clear filters').click();
+  await page.getByText('1 matching statement').waitFor();
   await page.getByLabel('Statement kind', { exact: true }).selectOption('event');
   await page.getByLabel('Statement system', { exact: true }).selectOption('main');
   await page.getByText('1 matching statement').waitFor();
