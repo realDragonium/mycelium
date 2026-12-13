@@ -178,6 +178,7 @@ def _replay_draft_op(
     op: sqlite3.Row,
     tools_by_name: dict[str, Callable[..., Any]],
     results_by_seq: dict[int, Any],
+    checked_text: set[tuple[str, str]],
 ) -> tuple[dict[str, Any], list[RejectedStatement]]:
     """Resolve and replay one draft operation with contextual errors, and say
     which of its statements the tool refused."""
@@ -197,6 +198,15 @@ def _replay_draft_op(
         payload = _resolve_draft_refs(payload, results_by_seq)
     except ValueError as ex:
         raise RuntimeError(f"op seq={seq} references {ex}") from ex
+
+    # Several proposals can share the same live baseline. Check it once
+    # inside this replay transaction, before the draft itself changes it.
+    if kind == "replace_text" and isinstance(payload.get("expected_text"), str):
+        baseline = (payload["id"], payload["expected_text"])
+        if baseline in checked_text:
+            del payload["expected_text"]
+        else:
+            checked_text.add(baseline)
 
     if kind == "add_links":
         try:
@@ -229,9 +239,12 @@ def _replay_draft_ops(ops: list[sqlite3.Row]) -> list[dict[str, Any]]:
     results: list[dict[str, Any]] = []
     results_by_seq: dict[int, Any] = {}
     rejections: list[RejectedStatement] = []
+    checked_text: set[tuple[str, str]] = set()
     for op in ops:
         try:
-            item, refused = _replay_draft_op(op, tools_by_name, results_by_seq)
+            item, refused = _replay_draft_op(
+                op, tools_by_name, results_by_seq, checked_text
+            )
         except RuntimeError:
             # Usually a reference to a statement refused above; the refusal
             # is the reason worth reporting.

@@ -21,6 +21,7 @@ export function useProposeMode(me: Me): [boolean, (on: boolean) => void] {
   const on = stored && mayPropose(me);
   setProposing(on);
   const set = useCallback((next: boolean) => {
+    if (!canLeave()) return;
     try { localStorage.setItem(KEY, next ? 'on' : 'off'); } catch { /* storage blocked: keep in memory */ }
     setStored(next);
   }, []);
@@ -30,7 +31,7 @@ export function useProposeMode(me: Me): [boolean, (on: boolean) => void] {
 export function ProposeToggle({ me, on, onChange }: { me: Me; on: boolean; onChange: (on: boolean) => void }) {
   if (!mayPropose(me)) return null;
   return (
-    <button className={`propose-btn btn sm${on ? ' write' : ' ghost'}`} aria-pressed={on} onClick={() => { if (canLeave()) onChange(!on); }}
+    <button className={`propose-btn btn sm${on ? ' write' : ' ghost'}`} aria-pressed={on} onClick={() => onChange(!on)}
       title={on ? 'Your edits stage on your draft. Click to write live again.' : 'Stage your edits on a draft for review instead of writing live.'}>
       <I.edit width="14" height="14" />Propose as draft
     </button>

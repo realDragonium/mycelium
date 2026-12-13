@@ -146,19 +146,22 @@ function readLocation(): Route {
   return route;
 }
 
-let dirtyEditors = 0;
+const dirtyEditors = new Set<{ id?: string }>();
 
-export function useUnsavedChanges(dirty: boolean) {
+export function useUnsavedChanges(dirty: boolean, id?: string) {
   useEffect(() => {
     if (!dirty) return;
-    dirtyEditors++;
+    const editor = { id };
+    dirtyEditors.add(editor);
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener('beforeunload', warn);
-    return () => { dirtyEditors--; window.removeEventListener('beforeunload', warn); };
-  }, [dirty]);
+    return () => { dirtyEditors.delete(editor); window.removeEventListener('beforeunload', warn); };
+  }, [dirty, id]);
 }
 
-export const canLeave = () => !dirtyEditors || window.confirm('Discard unsaved changes?');
+export const canLeave = (removed?: Set<string>) =>
+  ![...dirtyEditors].some(editor => !removed || (editor.id && removed.has(editor.id)))
+  || window.confirm('Discard unsaved changes?');
 
 export function useHashRouter(): Router {
   const [route, setRoute] = useState(readLocation);
