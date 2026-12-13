@@ -88,9 +88,11 @@ This does four things:
    which installs the exact dependency versions from `uv.lock` into a venv
    owned by the `mycelium` user. If this fails, the previous build's code is
    put back from the snapshot and started, and the deploy exits non-zero.
-4. Starts the `mycelium` systemd service and checks it is still running a
-   few seconds later, so a migration that refuses at startup fails the
-   deploy.
+4. Restarts the service and waits up to ten minutes for the local
+   `/api/server-info` response to report `ready`. Set `MYC_HTTP_PORT` when
+   deploying to a loopback port other than 8765. A stopped service, failed
+   startup or timeout fails the deploy. A slow rebuild can still finish
+   after the timeout. Check its state before restarting or rolling back.
 
 On the **first** deploy there is no env file and no data yet, so skip the
 restart — we'll start the service for real at the end:

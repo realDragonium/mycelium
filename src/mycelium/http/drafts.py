@@ -112,16 +112,20 @@ def remove_draft_op_http(
 
 
 @router.post("/api/drafts/{draft_id}/submit")
-def submit_draft_http(draft_id: str, request: Request) -> dict[str, Any]:
+def submit_draft_http(
+    draft_id: str, request: Request, expected_revision: int | None = None
+) -> dict[str, Any]:
     try:
-        submit(draft_id, _require_principal(request))
+        submit(draft_id, _require_principal(request), expected_revision)
     except LookupError as ex:
         raise HTTPException(status_code=404, detail="draft not found") from ex
     return {"ok": True}
 
 
 @router.post("/api/drafts/{draft_id}/approve")
-def approve_draft(draft_id: str, request: Request) -> dict[str, Any]:
+def approve_draft(
+    draft_id: str, request: Request, expected_revision: int | None = None
+) -> dict[str, Any]:
     """Replay the draft's ops against the substrate as the curator.
 
     Requires real writer+ (not drafter — see `_enforce_curator`).
@@ -135,9 +139,15 @@ def approve_draft(draft_id: str, request: Request) -> dict[str, Any]:
 
     try:
         result = server.approve_draft(
-            draft_id, decided_by=p.id, note=drafts_store.decision_note(p.id)
+            draft_id,
+            decided_by=p.id,
+            note=drafts_store.decision_note(p.id),
+            expected_revision=expected_revision,
         )
-    except drafts_store.ActiveApplicationError as ex:
+    except (
+        drafts_store.ActiveApplicationError,
+        drafts_store.StaleDraftRevisionError,
+    ) as ex:
         raise HTTPException(status_code=409, detail=str(ex)) from ex
     except server.DraftOpsRejectedError as ex:
         raise HTTPException(
@@ -154,13 +164,17 @@ def approve_draft(draft_id: str, request: Request) -> dict[str, Any]:
 
 
 @router.post("/api/drafts/{draft_id}/reject")
-def reject_draft(draft_id: str, request: Request) -> dict[str, Any]:
+def reject_draft(
+    draft_id: str, request: Request, expected_revision: int | None = None
+) -> dict[str, Any]:
     p = _enforce_curator(request)
     from .. import drafts_store
 
     if drafts_store.get_draft(runtime.drafts_db(), draft_id) is None:
         raise HTTPException(status_code=404, detail="draft not found")
-    draft_decisions.reject(draft_id, drafts_store.decision_note(p.id))
+    draft_decisions.reject(
+        draft_id, drafts_store.decision_note(p.id), expected_revision
+    )
     return {"ok": True}
 
 
@@ -185,9 +199,11 @@ def reopen_draft(
 
 
 @router.post("/api/drafts/{draft_id}/withdraw")
-def withdraw_draft(draft_id: str, request: Request) -> dict[str, Any]:
+def withdraw_draft(
+    draft_id: str, request: Request, expected_revision: int | None = None
+) -> dict[str, Any]:
     try:
-        withdraw(draft_id, _require_principal(request))
+        withdraw(draft_id, _require_principal(request), expected_revision)
     except LookupError as ex:
         raise HTTPException(status_code=404, detail=str(ex)) from ex
     return {"ok": True}

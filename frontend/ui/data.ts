@@ -147,6 +147,7 @@ async function loadSubstrate(): Promise<void> {
   const [raw] = await Promise.all([getJSON<RawDump>('/api/data'), loadKindGlosses()]);
   substrate.data = fromWire(raw);
   substrate.index = buildIndex(substrate.data);
+  loaded = true;
 }
 
 // Entities any of whose names contains the query, case-insensitively.
@@ -158,12 +159,19 @@ export function matchEntities(query: string, limit = 8): Entity[] {
 }
 
 let first: Promise<void> | null = null;
-export const substrateLoaded = () => substrate.data !== EMPTY;
+let loaded = false;
+export function invalidateSubstrate() {
+  first = null;
+  loaded = false;
+}
+
+export const substrateLoaded = () => loaded;
 
 export async function refreshSubstrate(): Promise<void> {
   if (!first) return;
   await first;
-  await loadSubstrate();
+  invalidateSubstrate();
+  await ensureSubstrate();
 }
 
 // The first load, shared by every screen that needs the dump. A failed load

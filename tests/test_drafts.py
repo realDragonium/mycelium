@@ -428,6 +428,11 @@ def test_http_edit_and_removal_return_revision_and_reject_stale(tmp_path, monkey
         assert edited.status_code == 200
         assert edited.json()["revision"] == 2
 
+        for action in ("approve", "reject", "withdraw", "submit"):
+            stale = client.post(f"/api/drafts/{draft_id}/{action}?expected_revision=1")
+            assert stale.status_code == 409, stale.text
+        assert client.get(f"/api/drafts/{draft_id}").json()["draft"]["status"] == "open"
+
         stale = client.delete(f"/api/drafts/{draft_id}/ops/{ref}?expected_revision=1")
         assert stale.status_code == 409
         assert len(drafts_store.list_ops(runtime.drafts_db(), draft_id)) == 1

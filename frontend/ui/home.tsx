@@ -1,23 +1,22 @@
 // Home: the Ask | Find entry point, what the knowledge base holds, and what
 // is waiting for a person.
 import { CommandBar } from './command-bar';
-import { I, useAskExternal, useGoIngest } from './lib';
+import { I, LoadError, Loading, useAskExternal, useGoIngest } from './lib';
 import { Link } from './router';
 import { getSubstrateCounts, type QueueSummary } from './api';
 import { HomeSetup } from './setup';
-import { useAsync } from './use-async';
+import { dataOf, useAsync, type Async } from './use-async';
 
-export function HomeScreen({ queue }: { queue: QueueSummary | undefined }) {
+export function HomeScreen({ queue, refreshQueue }: { queue: Async<QueueSummary>; refreshQueue: () => void }) {
   const askExternal = useAskExternal();
   const goIngest = useGoIngest();
-  const counts = useAsync(getSubstrateCounts).state;
-  const { open = 0, submitted = 0, questions = 0, gaps = 0 } = queue ?? {};
-
-  const n = counts.status === 'ready' ? counts.data : { statements: 0, entities: 0, names: 0, links: 0, entity_links: 0 };
-  const stats: [number, string][] = [
+  const { state: counts, reload } = useAsync(getSubstrateCounts);
+  const pending = dataOf(queue);
+  const n = dataOf(counts);
+  const stats: [number, string][] = n ? [
     [n.statements, 'statements'], [n.entities, 'entities'], [n.names, 'names'],
     [n.links, 'links'], [n.entity_links, 'entity links'],
-  ];
+  ] : [];
 
   return (
     <main className="page home">
@@ -49,22 +48,26 @@ export function HomeScreen({ queue }: { queue: QueueSummary | undefined }) {
 
       <section className="home-section" aria-labelledby="home-attention">
         <h2 id="home-attention" className="section-label">Waiting for you</h2>
+        {queue.status === 'error' && <LoadError error={queue.error} what="the review queue" onRetry={refreshQueue} />}
+        {!pending && queue.status === 'loading' && <Loading what="the review queue" />}
         <div className="attention-grid">
-          {questions > 0 && <Link to={{ view: 'drafts' }} className="attention-card asks">
-            <span className="ac-n">{questions}</span>
-            <span className="ac-l">reviewer question{questions === 1 ? '' : 's'} for you</span>
-            <span className="ac-sub">the AI reviewer is waiting on a curator's answer</span>
-          </Link>}
-          <Link to={{ view: 'drafts' }} className="attention-card write">
-            <span className="ac-n">{submitted}</span>
-            <span className="ac-l">draft{submitted === 1 ? '' : 's'} awaiting a decision</span>
-            <span className="ac-sub">{open} still open with their authors</span>
-          </Link>
-          <Link to={{ view: 'gaps' }} className="attention-card warn">
-            <span className="ac-n">{gaps}</span>
-            <span className="ac-l">open knowledge gap{gaps === 1 ? '' : 's'}</span>
-            <span className="ac-sub">reported by agents and people</span>
-          </Link>
+          {pending && <>
+            {pending.questions > 0 && <Link to={{ view: 'drafts' }} className="attention-card asks">
+              <span className="ac-n">{pending.questions}</span>
+              <span className="ac-l">reviewer question{pending.questions === 1 ? '' : 's'} for you</span>
+              <span className="ac-sub">the AI reviewer is waiting on a curator's answer</span>
+            </Link>}
+            <Link to={{ view: 'drafts' }} className="attention-card write">
+              <span className="ac-n">{pending.submitted}</span>
+              <span className="ac-l">draft{pending.submitted === 1 ? '' : 's'} awaiting a decision</span>
+              <span className="ac-sub">{pending.open} still open with their authors</span>
+            </Link>
+            <Link to={{ view: 'gaps' }} className="attention-card warn">
+              <span className="ac-n">{pending.gaps}</span>
+              <span className="ac-l">open knowledge gap{pending.gaps === 1 ? '' : 's'}</span>
+              <span className="ac-sub">reported by agents and people</span>
+            </Link>
+          </>}
           <button className="attention-card ingest" onClick={goIngest}>
             <span className="ac-icon"><I.ingest width="20" height="20" /></span>
             <span className="ac-l">Ingest raw text</span>
@@ -75,9 +78,11 @@ export function HomeScreen({ queue }: { queue: QueueSummary | undefined }) {
 
       <section className="home-section" aria-labelledby="home-holds">
         <h2 id="home-holds" className="section-label">What it holds</h2>
-        <Link to={{ view: 'browse' }} className="stat-strip" title="Browse every record">
+        {counts.status === 'error' && <LoadError error={counts.error} what="knowledge base totals" onRetry={reload} />}
+        {counts.status === 'loading' && <Loading what="knowledge base totals" />}
+        {n && <Link to={{ view: 'browse' }} className="stat-strip" title="Browse every record">
           {stats.map(([n, label]) => <span key={label} className="stat"><span className="stat-n">{n}</span><span className="stat-l">{label}</span></span>)}
-        </Link>
+        </Link>}
       </section>
     </main>
   );

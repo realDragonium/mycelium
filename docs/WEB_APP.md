@@ -37,6 +37,11 @@ focuses it.
 | | Activity | `#/activity` | The audit log of every change |
 | | Settings | `#/settings/<section>` | Everything configured, below |
 
+Draft actions carry the revision you saw. If another person or an agent
+changed the operations, review the updated draft before trying again.
+Approval invalidates the browser's cached knowledge. If Home cannot load
+its queue or totals, it offers a retry.
+
 The sidebar badges count drafts that are open or submitted, and open knowledge
 gaps. Home lists the same, plus drafts whose AI reviewer is waiting on a
 person's answer.

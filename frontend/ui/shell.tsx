@@ -26,7 +26,7 @@ import { getJSON, getServerInfo, type Me, type QueueSummary } from './api';
 import { ensureSubstrate, loadKindGlosses, refreshSubstrate, substrate, substrateLoaded } from './data';
 import { usePrefs } from './prefs';
 import { ProposalBanner, ProposeToggle, useProposeMode } from './propose';
-import { dataOf, useAsync, useRefreshWhileVisible } from './use-async';
+import { dataOf, useAsync, useRefreshWhileVisible, type Async } from './use-async';
 import { useSetup } from './setup';
 
 /* ---------------- Sidebar ---------------- */
@@ -168,7 +168,7 @@ function BlockedWorkBanner() {
 }
 
 /* ---------------- Screen for a route ---------------- */
-type ScreenProps = { route: Route; queue: QueueSummary | undefined; refreshQueue: () => void; ingestNonce: number; refresh: () => Promise<void> };
+type ScreenProps = { route: Route; queue: Async<QueueSummary>; refreshQueue: () => void; ingestNonce: number; refresh: () => Promise<void> };
 
 const FULL_DATA: View[] = ['ask', 'find', 'browse', 'statement', 'entity', 'documentation', 'draft', 'activity'];
 
@@ -194,7 +194,7 @@ function NeedsData({ load, children }: { load: () => Promise<void>; children: Re
 
 function RouteScreen({ route, queue, refreshQueue, ingestNonce, refresh }: ScreenProps) {
   switch (route.view) {
-    case 'home': return <HomeScreen queue={queue} />;
+    case 'home': return <HomeScreen queue={queue} refreshQueue={refreshQueue} />;
     case 'ask': return <AskSurface key={route.query} query={route.query} />;
     case 'find': return <FindResults query={route.query} mode={route.mode} />;
     case 'browse': return <BrowseScreen />;
@@ -206,10 +206,10 @@ function RouteScreen({ route, queue, refreshQueue, ingestNonce, refresh }: Scree
       return <EntitiesGraph focusId={route.focus} scope={<GraphScope view="entities" label={route.all ? null : `Around ${substrate.index.entities[route.focus ?? '']?.name ?? route.focus}`} />} />;
     case 'statement': return <StatementDetail id={route.id} />;
     case 'entity': return <EntityDetail id={route.id} />;
-    case 'documentation': return <DocumentationWorkspace updates={queue?.document_updates ?? 0} refreshQueue={refreshQueue} />;
+    case 'documentation': return <DocumentationWorkspace updates={dataOf(queue)?.document_updates ?? 0} refreshQueue={refreshQueue} />;
     case 'ingest': return <IngestSurface key={ingestNonce} />;
     case 'drafts': return <DraftsList />;
-    case 'draft': return <DraftReview id={route.id} />;
+    case 'draft': return <DraftReview id={route.id} refreshQueue={refreshQueue} />;
     case 'health': return <KnowledgeHealthScreen list={route.list} />;
     case 'media': return <MediaLibrary show={route.show} />;
     case 'gaps': return <KnowledgeGapsScreen />;
@@ -263,7 +263,7 @@ export function App({ me }: { me: Me }) {
                     <button className="ingest-btn" onClick={goIngest}><I.ingest width="15" height="15" />Ingest</button>
                   </header>
                   <ErrorBoundary key={`${routeToHash(route)}:${proposing}`}>
-                    <Screen route={route} queue={queue} refreshQueue={refreshQueue} ingestNonce={ingestNonce} refresh={refresh} />
+                    <Screen route={route} queue={counts} refreshQueue={refreshQueue} ingestNonce={ingestNonce} refresh={refresh} />
                   </ErrorBoundary>
                 </div>
               </div>
