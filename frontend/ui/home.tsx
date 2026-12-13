@@ -1,13 +1,14 @@
 // Home: the Ask | Find entry point, what the knowledge base holds, and what
 // is waiting for a person.
 import { CommandBar } from './command-bar';
-import { I, LoadError, Loading, useAskExternal } from './lib';
+import { I, LoadError, Loading, useCanWrite, useAskExternal } from './lib';
 import { Link } from './router';
 import { getSubstrateCounts, type QueueSummary } from './api';
 import { HomeSetup } from './setup';
 import { dataOf, useAsync, type Async } from './use-async';
 
 export function HomeScreen({ queue, refreshQueue }: { queue: Async<QueueSummary>; refreshQueue: () => void }) {
+  const canWrite = useCanWrite();
   const askExternal = useAskExternal();
   const { state: counts, reload } = useAsync(getSubstrateCounts);
   const pending = dataOf(queue);
@@ -67,11 +68,11 @@ export function HomeScreen({ queue, refreshQueue }: { queue: Async<QueueSummary>
               <span className="ac-sub">reported by agents and people</span>
             </Link>
           </>}
-          <Link className="attention-card ingest" to={{ view: 'ingest' }}>
+          {canWrite && <Link className="attention-card ingest" to={{ view: 'ingest' }}>
             <span className="ac-icon"><I.ingest width="20" height="20" /></span>
             <span className="ac-l">Ingest raw text</span>
-            <span className="ac-sub">Paste a doc or transcript; you review the draft before anything is written.</span>
-          </Link>
+            <span className="ac-sub">Paste text to propose a draft under your review settings.</span>
+          </Link>}
         </div>
       </section>
 

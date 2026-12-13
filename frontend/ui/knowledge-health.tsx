@@ -219,6 +219,15 @@ function BackgroundWork({ jobs }: { jobs: Operations }) {
   const rows = [...jobs.active, ...jobs.recent];
   return <section className="card health-agents" aria-labelledby="background-work">
     <h2 id="background-work">Background work</h2>
+    {jobs.workers.some(w => w.stopped || w.failure) && <Notice tone="warn">A worker needs attention. Check the last pass below and the server logs.</Notice>}
+    {jobs.workers.length > 0 && <details open={jobs.workers.some(w => w.stopped || w.failure)}>
+      <summary>Periodic workers · since server startup</summary>
+      <table className="tbl"><thead><tr><th>Worker</th><th>Status</th><th>Last successful pass</th></tr></thead>
+        <tbody>{jobs.workers.map(w => <tr key={w.name}><td>{w.name}</td>
+          <td>{w.stopped ? 'Stopped unexpectedly' : w.failure ? 'Pass failed · will retry' : 'Running'}{w.failure && ' · ' + w.failure}</td>
+          <td>{w.last_success ? new Date(w.last_success).toLocaleString() : 'No successful pass yet'}</td></tr>)}</tbody>
+      </table>
+    </details>}
     {jobs.quarantine && <Notice tone="warn">Background workers are paused in quarantine.</Notice>}
     {jobs.blocked.map(b => <Notice key={b.worker} tone="warn"><strong>{b.worker}</strong> · {b.reason} <Link to={{ view: 'settings', section: 'models' }}>Check models</Link></Notice>)}
     <p>{jobs.active_count} active jobs{jobs.active_count > jobs.active.length && ' (showing the latest 50)'}. {jobs.recent.length ? 'Recent failures and unsaved runs follow active jobs.' : 'No recent failures.'} Use Refresh for the latest status.</p>

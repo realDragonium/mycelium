@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { Elapsed, I, LoadError, Loading, Notice, PageHeader } from './lib';
+import { Elapsed, I, LoadError, Loading, Notice, PageHeader, useCanWrite } from './lib';
 import { Link } from './router';
 import { errorMessage, getReviewMode, HttpError, ingest, postJSON, type IngestResult, type ReviewMode } from './api';
 import { dataOf, useAsync } from './use-async';
@@ -30,7 +30,8 @@ interface AgentIngest {
 export function useIngestion(user: string, refreshQueue: () => void) {
   const key = 'mycelium.ingest.task.' + user;
   const [job, setJob] = useState<Job | null>(() => {
-    const id = sessionStorage.getItem(key);
+    let id: string | null;
+    try { id = sessionStorage.getItem(key); } catch { return null; }
     return id ? { phase: 'waiting', id } : null;
   });
   const [source, setSource] = useState('');
@@ -42,7 +43,7 @@ export function useIngestion(user: string, refreshQueue: () => void) {
       const result = await ingest(source, system.trim() || null);
       if (result.outcome === 'waiting_for_agent') {
         setJob({ phase: 'waiting', id: result.agent_task });
-        sessionStorage.setItem(key, result.agent_task);
+        try { sessionStorage.setItem(key, result.agent_task); } catch { /* Continue tracking in memory. */ }
       } else {
         setJob({ phase: 'finished', result });
         refreshQueue();
@@ -53,7 +54,7 @@ export function useIngestion(user: string, refreshQueue: () => void) {
     }
   };
   const reset = (clear: boolean) => {
-    sessionStorage.removeItem(key);
+    try { sessionStorage.removeItem(key); } catch { /* Storage is optional. */ }
     if (clear) { setSource(''); setSystem(''); }
     setJob(null);
   };
@@ -100,6 +101,7 @@ type Ingestion = ReturnType<typeof useIngestion>;
 
 export function IngestSurface({ ingestion }: { ingestion: Ingestion }) {
   const { job, reset, refreshQueue } = ingestion;
+  if (!useCanWrite()) return <main className="page"><Notice>Ingestion requires drafter, writer or admin access.</Notice></main>;
   if (!job) return <Composer ingestion={ingestion} />;
   return <main className="page"><div className="ingest-stage stack-sm">
     <PageHeader eyebrow="Add knowledge" title="Ingest text" />

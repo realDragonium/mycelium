@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { ActivityScreen } from './activity';
 import { AskSurface } from './ask';
 import { BrowseScreen } from './browse';
-import { DocumentationWorkspace, UPDATES_SEEN } from './documentation-workspace';
+import { DocumentationWorkspace, updatesSeen } from './documentation-workspace';
 import { DraftReview, DraftsList } from './draft-review';
 import { EntitiesGraph } from './entities-graph';
 import { RecordDetail } from './inspect';
@@ -57,12 +57,13 @@ function navGroups(activeDrafts: number, openGaps: number, documentUpdates: numb
 }
 
 const loadCounts = (signal: AbortSignal) =>
-  getJSON<QueueSummary>('/api/queue-summary?seen=' + encodeURIComponent(localStorage.getItem(UPDATES_SEEN) ?? ''), signal);
+  getJSON<QueueSummary>('/api/queue-summary?seen=' + encodeURIComponent(updatesSeen()), signal);
 
 function Sidebar({ me, open, onClose, queue }: { me: Me | null; open: boolean; onClose: () => void; queue: QueueSummary | undefined }) {
   const { route } = useRouter();
   const { prefs, setPref } = usePrefs();
-  const groups = navGroups(queue ? queue.open + queue.submitted : 0, queue?.gaps ?? 0, queue?.document_updates ?? 0);
+  const groups = navGroups(queue ? queue.open + queue.submitted : 0, queue?.gaps ?? 0, queue?.document_updates ?? 0)
+    .filter(group => me?.role !== 'reader' || !group.items.some(item => item.to.view === 'ingest'));
   const item = (it: NavItem) => (
     <li key={it.label}>
       <Link to={it.to} className={`side-link${it.views.includes(route.view) ? ' on' : ''}`} onNavigate={onClose}>
@@ -257,7 +258,7 @@ export function App({ me }: { me: Me }) {
                   <button className="icon-btn menu-btn" onClick={() => setNavOpen(true)} aria-label="Open navigation"><I.menu /></button>
                   {route.view !== 'home' ? <CommandBar /> : <div className="topbar-spacer" />}
                   <ProposeToggle me={me} on={proposing} onChange={setProposing} />
-                  <button className="ingest-btn" onClick={() => router.go({ view: 'ingest' })}><I.ingest width="15" height="15" />{ingestion.job?.phase === 'processing' ? 'Ingesting…' : ingestion.job ? 'View ingest' : 'Ingest'}</button>
+                  {me.role !== 'reader' && <button className="ingest-btn" onClick={() => router.go({ view: 'ingest' })}><I.ingest width="15" height="15" />{ingestion.job?.phase === 'processing' ? 'Ingesting…' : ingestion.job ? 'View ingest' : 'Ingest'}</button>}
                 </header>
                 <ErrorBoundary key={`${routeToHash(route)}:${proposing}`}>
                   <Screen route={route} queue={counts} refreshQueue={refreshQueue} ingestion={ingestion} refresh={refresh} />

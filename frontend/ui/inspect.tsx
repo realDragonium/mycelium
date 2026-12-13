@@ -1,6 +1,6 @@
 // Statement and entity detail: where provenance links and graph clicks land.
 import { Fragment, useCallback, useState, type FormEvent, type MouseEvent } from 'react';
-import { DataCtx, RecordIndex, useRecordIndex, useEntityMatches, EditableStatementText, EmptyState, EntityChip, I, KindTag, LoadError, Loading, Notice, PageHeader, formatDate, useAskExternal, useDataCtx } from './lib';
+import { DataCtx, useCanWrite, RecordIndex, useRecordIndex, useEntityMatches, EditableStatementText, EmptyState, EntityChip, I, KindTag, LoadError, Loading, Notice, PageHeader, formatDate, useAskExternal, useDataCtx } from './lib';
 import { Link, useRouter } from './router';
 import { HttpError, deleteJSON, enc, errorMessage, getJSON, isAuthError, putJSON, setStatementSystem, upsertEntity, upsertName } from './api';
 import { layerOf, loadNeighbourhood, invalidateSubstrate, refreshStatement, substrate, type Entity, type EntityLink, type Link as SubstrateLink, type Statement, type SubstrateIndex, type When } from './data';
@@ -344,6 +344,7 @@ const SYSTEM_HELP = 'The app or platform this behaviour or step belongs to, such
 
 // The statement's system: an entity, or none for our own product.
 function SystemField({ statement, onSaved }: { statement: Statement; onSaved: () => void }) {
+  const canWrite = useCanWrite();
   const [system, setSystem] = useState(statement.system);
   const [picking, setPicking] = useState(false);
   const [query, setQuery] = useState('');
@@ -376,8 +377,8 @@ function SystemField({ statement, onSaved }: { statement: Statement; onSaved: ()
       <p className="muted small">{SYSTEM_HELP}</p>
       <div className="row gap-sm wrap">
         {entity ? <EntityChip entity={entity} /> : system ? <span className="mono small">{system}</span> : <span className="muted small">Our product</span>}
-        {!picking && <button className="btn ghost sm" disabled={busy} onClick={() => { setPicking(true); setErr(null); }}>change</button>}
-        {!picking && system && <button className="btn ghost sm" disabled={busy} onClick={() => void save(null)}>clear</button>}
+        {canWrite && !picking && <button className="btn ghost sm" disabled={busy} onClick={() => { setPicking(true); setErr(null); }}>change</button>}
+        {canWrite && !picking && system && <button className="btn ghost sm" disabled={busy} onClick={() => void save(null)}>clear</button>}
       </div>
       {picking && <div className="add-mention">
         <div className="row gap-sm">
@@ -474,6 +475,7 @@ export function RecordDetail({ id, kind }: { id: string; kind: 'statement' | 'en
 function StatementDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
   const { go } = useRouter();
   const askExternal = useAskExternal();
+  const canWrite = useCanWrite();
   const [edits, setEdits] = useState(0);
   const changed = () => { setEdits(n => n + 1); onChanged(); };
   const idx = useRecordIndex();
@@ -516,7 +518,7 @@ function StatementDetail({ id, onChanged }: { id: string; onChanged: () => void 
           <section className="sec">
             <div className="sec-head"><span className="sh-title">Mentions · entities</span><span className="sh-count">{mentions.length}</span></div>
             {mentions.length > 0 && <div className="chip-row">{mentions.map(e => <EntityChip key={e.id} entity={e} />)}</div>}
-            <AddMention />
+            {canWrite && <AddMention />}
           </section>
 
           <StatementAudiences key={`${s.id}:${edits}`} id={s.id} />

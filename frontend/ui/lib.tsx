@@ -14,6 +14,10 @@ export const useDataCtx = () => useContext(DataCtx);
 /* ---------------- Who is signed in (null until /api/me answers) ---------------- */
 export const MeCtx = createContext<Me | null>(null);
 export const useMe = () => useContext(MeCtx);
+export function useCanWrite() {
+  const me = useMe();
+  return !!me && me.role !== 'reader';
+}
 
 const AskExternalCtx = createContext<boolean | undefined>(undefined);
 export const useAskExternal = () => useContext(AskExternalCtx);
@@ -210,6 +214,7 @@ export function EditableStatementText({ statement, className, onSaved, compact, 
   statement: Pick<Statement, 'id' | 'text' | 'mentions'>; className?: string; onSaved?: () => void; compact?: boolean; highlightQuery?: string;
 }) {
   const { go } = useRouter();
+  const canWrite = useCanWrite();
   const [editing, setEditing] = useState(false);
   const [val, setVal] = useState(statement.text);
   const [busy, setBusy] = useState(false);
@@ -295,7 +300,7 @@ export function EditableStatementText({ statement, className, onSaved, compact, 
         ? <p className={className}>{highlight(shown.text, highlightQuery)}</p>
         : <StatementText statement={shown} className={className} />}
       <div className="stmt-editable-foot" onClick={e => e.stopPropagation()}>
-        <button className="stmt-edit-btn" disabled={busy || reloadFailed} onClick={begin} title="Edit this statement's text"><I.edit width="13" height="13" />edit</button>
+        {canWrite && <button className="stmt-edit-btn" disabled={busy || reloadFailed} onClick={begin} title="Edit this statement's text"><I.edit width="13" height="13" />edit</button>}
         {note?.kind === 'saved' && <span className="stmt-edit-tag saved"><I.check width="12" height="12" />saved · {note.pending ? 'indexing pending' : 're-embedded'}</span>}
         {retry}
         {note?.kind === 'staged' && (

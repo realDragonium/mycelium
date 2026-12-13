@@ -18,14 +18,31 @@ import sqlite3
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, closing, contextmanager
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Generic, TypeVar
 
-from . import store
+from . import store, timestamps
 
 logger = logging.getLogger(__name__)
 
 S = TypeVar("S")
+
+
+@dataclass(frozen=True)
+class WorkerStatus:
+    name: str
+    last_success: str | None = None
+    failure: str | None = None
+    stopped: bool = False
+
+
+_status: dict[str, WorkerStatus] = {}
+
+
+def statuses() -> list[WorkerStatus]:
+    """The latest pass in this process, without provider errors or job inputs."""
+    return sorted(_status.copy().values(), key=lambda item: item.name)
 
 
 @contextmanager
@@ -101,8 +118,10 @@ class Worker(Generic[S]):
             logger.warning("%s did not stop within %.1fs", self.name, timeout)
             return
         self._thread = None
+        _status.pop(self.name, None)
 
     def _loop(self) -> None:
+        _status[self.name] = WorkerStatus(self.name)
         try:
             with self._session() as state:
                 if self._delay_first:
@@ -110,11 +129,24 @@ class Worker(Generic[S]):
                 while not self._stop.is_set():
                     try:
                         self._run_pass(state)
-                    except Exception:  # never let the thread die on one bad pass
+                    except Exception as exc:
+                        _status[self.name] = replace(
+                            _status[self.name], failure=type(exc).__name__
+                        )
                         logger.exception("%s pass failed", self.name)
+                    else:
+                        _status[self.name] = WorkerStatus(
+                            self.name, last_success=timestamps.now()
+                        )
                     self._pause()
-        except Exception:
+        except Exception as exc:
+            _status[self.name] = replace(_status[self.name], failure=type(exc).__name__)
             logger.exception("%s stopped", self.name)
+        finally:
+            if self._stop.is_set():
+                _status.pop(self.name, None)
+            else:
+                _status[self.name] = replace(_status[self.name], stopped=True)
 
     def _pause(self) -> None:
         self._wake.wait(self.interval)

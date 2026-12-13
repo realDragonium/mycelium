@@ -246,6 +246,36 @@ async function safeEditing() {
   assert.equal((await post('/get-statements', { ids: [id] })).statements[0].text, 'Revised proposal.');
 }
 
+async function readerAndDegradedSearch() {
+  const { draft_id } = await post('/open-draft', { title: 'Review controls' });
+  await post('/upsert-entity', { draft_id, name: 'Terms', description: 'Payment terms.' });
+  await page.addInitScript(() => {
+    for (const name of ['sessionStorage', 'localStorage']) Object.defineProperty(window, name, {
+      get() { throw new DOMException('Storage blocked', 'SecurityError'); },
+    });
+  });
+  await page.route('**/api/me', route => route.fulfill({ json: {
+    id: 'readonly', role: 'reader', type: 'human', name: 'Reader', auth_enabled: true,
+  } }));
+  await go('drafts/' + draft_id);
+  await page.reload();
+  await page.locator('.ops .op').first().waitFor();
+  assert.equal(await button('Approve and apply').count(), 0);
+  assert.equal(await button('Edit').count(), 0);
+  assert.equal(await button('Withdraw').count(), 0);
+  await page.route('**/search-statements', route => route.fulfill({ json: [
+    { id: 'stm_example', text: 'Example result', kind: 'event', retrieval: 'keyword', score: 0.5 },
+  ] }));
+  await page.route('**/search-entities', route => route.fulfill({ status: 503 }), { times: 1 });
+  await go('find?mode=semantic&q=example');
+  await page.getByText(/Showing keyword matches/).waitFor();
+  await page.locator('.r-text').filter({ hasText: 'Example result' }).waitFor();
+  assert.equal(await page.locator('.stmt-edit-btn').count(), 0);
+  await button('Retry search').click();
+  await page.locator('.r-text').filter({ hasText: 'Example result' }).waitFor();
+  await button('Retry search').waitFor({ state: 'hidden' });
+}
+
 async function homeRetry() {
   await page.route('**/api/queue-summary*', route => route.fulfill({ status: 503 }), { times: 1 });
   await go('');
@@ -265,6 +295,7 @@ try {
   await retryDataRefresh();
   await safeEditing();
   await browseAndReturn();
+  await readerAndDegradedSearch();
   assert.deepEqual(errors, []);
   console.log('Browser journeys passed');
 } catch (error) {

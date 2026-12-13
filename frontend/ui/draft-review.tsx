@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { draftReviewProviderName } from './ai-settings';
 import { GraphView } from './graph';
-import { EmptyState, I, KindTag, LinkTag, LoadError, Loading, Notice, PageHeader, formatDate, relTime } from './lib';
+import { EmptyState, useCanWrite, useMe, I, KindTag, LinkTag, LoadError, Loading, Notice, PageHeader, formatDate, relTime } from './lib';
 import { canLeave, hasUnsavedChanges, Link, useRouter, useUnsavedChanges, type DraftFilter, type Route } from './router';
 import { HttpError, deleteJSON, enc, errorMessage, getJSON, patchJSON, postJSON } from './api';
 import { buildIndex, invalidateSubstrate, substrate, type Entity, type EntityLink, type Link as SubstrateLink, type Name, type Statement, type SubstrateData } from './data';
@@ -549,6 +549,8 @@ function PastAnswers({ answers }: { answers: Answer[] }) {
 /* ============================ review ============================ */
 export function DraftReview({ id, queueFilter = 'active', refreshQueue }: { id: string; queueFilter?: DraftFilter; refreshQueue: () => void }) {
   const { go } = useRouter();
+  const me = useMe();
+  const curator = me?.role === 'admin' || me?.role === 'writer';
   const draftQ = useAsync(useCallback(() => drafts.get(id), [id]));
   const settingsQ = useAsync(useCallback(() => drafts.reviewSettings(), []));
   const [filter, setFilter] = useState<'all' | Category>('all');
@@ -626,6 +628,7 @@ export function DraftReview({ id, queueFilter = 'active', refreshQueue }: { id: 
 
   const ops = draft.ops;
   const active = isActive(draft);
+  const canSubmit = curator || me?.id === draft.created_by;
   const pendingAliases = ops.some(op => op.kind === 'alias_suggestion' && op.payload.status === 'pending');
   const counts: Record<'all' | Category, number> = { all: ops.length, statements: 0, entities: 0, names: 0, links: 0 };
   ops.forEach(o => { const category = categoryOf(o); if (category) counts[category]++; });
@@ -665,11 +668,11 @@ export function DraftReview({ id, queueFilter = 'active', refreshQueue }: { id: 
       )}</div></Notice>}
       {draftQ.state.status === 'error' && <LoadError error={draftQ.state.error} what="the latest draft" onRetry={reloadDraft} />}
       {moved && <Notice tone="warn">{moved}</Notice>}
-      {asksPerson(draft.review_assessment) && draft.review_assessment && draft.status === 'submitted' && (
+      {curator && asksPerson(draft.review_assessment) && draft.review_assessment && draft.status === 'submitted' && (
         <ReviewerQuestion draftId={id} assessment={draft.review_assessment}
           onAnswered={() => { setMoved(null); reloadDraft(); }} onMoved={m => { setMoved(m); reloadDraft(); }} />
       )}
-      {heldForCurator(draft.review_assessment) && draft.review_assessment && !draft.review_assessment.stale && draft.status === 'submitted' && (
+      {curator && heldForCurator(draft.review_assessment) && draft.review_assessment && !draft.review_assessment.stale && draft.status === 'submitted' && (
         <HeldCorrections canApprove={canApprove} key={draft.review_assessment.run_id} draftId={id} assessment={draft.review_assessment}
           onApplied={() => { invalidateSubstrate(); setMoved(null); reloadDraft(); }} onMoved={m => { setMoved(m); reloadDraft(); }} />
       )}
@@ -690,27 +693,29 @@ export function DraftReview({ id, queueFilter = 'active', refreshQueue }: { id: 
           {ops.length === 0 ? <EmptyState title="This draft is empty" blurb="Every operation was discarded." />
             : shown.length === 0 ? <p className="muted mono small">No operations match this filter.</p>
             : <div className="ops">{shown.map(op => (
-              <OpCard key={op.operation_ref + ':' + JSON.stringify(op.payload)} op={op} busy={busy} editable={active && op.kind !== 'alias_suggestion'}
+              <OpCard key={op.operation_ref + ':' + JSON.stringify(op.payload)} op={op} busy={busy} editable={curator && active && op.kind !== 'alias_suggestion'}
                 onDiscard={() => void run('Discard', () => drafts.discardOp(id, op.operation_ref, draft.revision))}
                 onSave={payload => run('Save', () => drafts.editOp(id, op.operation_ref, payload, draft.revision))} />
             ))}</div>}
         </div>
 
         <aside className="rail">
-          {active && (
+          {active && canSubmit && (
             <div className="rail-sec">
               <div className="rs-label">Decide</div>
               <div className="stack-sm">
                 {draft.status === 'open' && <button className="btn write" disabled={busy || !ops.length} onClick={() => void run('Submit', () => drafts.act(draft, 'submit'))}><I.check width="15" height="15" />Submit for review</button>}
+                {curator && <>
                 <button className="btn primary" disabled={busy || pendingAliases} onClick={() => decide('approve', 'Approve this draft and apply its operations to the knowledge base?')}>Approve and apply</button>
                 {draft.status === 'submitted' && <button className="btn" disabled={busy || pendingAliases} onClick={() => void decide('approve', 'Apply this draft and open the next submitted draft in this queue?', true)}>Approve and next →</button>}
                 <button className="btn danger" disabled={busy || pendingAliases} onClick={() => decide('reject', 'Reject this draft? Its operations will not be applied.')}>Reject</button>
+                </>}
                 <button className="btn ghost" disabled={busy || pendingAliases} onClick={() => decide('withdraw', 'Withdraw this draft? It closes without applying anything.')}>Withdraw</button>
               </div>
               <p className="hint">Approving and rejecting need the writer or admin role. Submitting hands an open draft to the curators.</p>
             </div>
           )}
-          {draft.status === 'rejected' && (
+          {curator && draft.status === 'rejected' && (
             <div className="rail-sec">
               <div className="rs-label">Decide</div>
               <button className="btn" disabled={busy} onClick={reopen}>Reopen</button>
@@ -721,7 +726,7 @@ export function DraftReview({ id, queueFilter = 'active', refreshQueue }: { id: 
           <div className="rail-sec">
             <div className="rs-label">AI review</div>
             {draft.review_assessment ? <AssessmentBadge assessment={draft.review_assessment} /> : <p className="muted small">Not reviewed yet.</p>}
-            {draft.status === 'submitted' && (
+            {curator && draft.status === 'submitted' && (
               <div className="stack-sm">
                 <button className="btn sm" disabled={busy || !canRunReview} onClick={() => void run('Review', () => drafts.act(draft, 'review'))}>
                   {running ? 'Review running…' : draft.review_assessment ? 'Run review again' : 'Run review'}
@@ -761,6 +766,7 @@ function ordered(list: DraftSummary[]) {
 }
 
 export function DraftsList({ filter = 'active' }: { filter?: DraftFilter }) {
+  const canWrite = useCanWrite();
   const { go } = useRouter();
   const { state, reload } = useAsync(useCallback(() => drafts.list(), []));
   const list = dataOf(state);
@@ -798,7 +804,7 @@ export function DraftsList({ filter = 'active' }: { filter?: DraftFilter }) {
     <main className="page narrow">
       <PageHeader eyebrow="Curate" title="Drafts"
         blurb="Every change from ingest, agents and drafters waits here. Open drafts are still with their authors; submitted drafts wait for a curator to approve or reject them."
-        actions={<Link className="ingest-btn" to={{ view: 'ingest' }}><I.ingest width="15" height="15" />Ingest text</Link>} />
+        actions={canWrite && <Link className="ingest-btn" to={{ view: 'ingest' }}><I.ingest width="15" height="15" />Ingest text</Link>} />
       <div className="summary-cells">{summary.map(([n, l]) => <div key={l} className="sum-cell"><div className="sum-n">{n}</div><div className="sum-l">{l}</div></div>)}</div>
       <div className="filter-row" role="group" aria-label="Filter drafts">
         {filters.map(item => (
