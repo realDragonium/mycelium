@@ -122,6 +122,12 @@ async function editTwoOperations() {
     const payload = JSON.parse(await editor.inputValue());
     await editor.fill(JSON.stringify({ ...payload, description: 'Changed ' + index }));
   }
+  discard = false;
+  await page.getByRole('button', { name: /^entities/ }).click();
+  const confirmFilter = page.waitForEvent('dialog');
+  await page.getByRole('button', { name: /^names/ }).click();
+  assert.match((await confirmFilter).message(), /Discard unsaved/);
+  discard = true;
   await ops.first().getByRole('button', { name: 'Save payload' }).click();
   await ops.first().getByText('Changed 0', { exact: true }).waitFor();
   assert.equal(JSON.parse(await ops.nth(1).getByRole('textbox').inputValue()).description, 'Changed 1');
@@ -184,6 +190,26 @@ async function safeEditing() {
   await post('/replace-text', { id, text: 'Another update arrived.' });
   await button('Retry reload').click();
   await page.locator('.stmt-text').filter({ hasText: 'Another update arrived.' }).waitFor();
+
+  await button('Propose as draft').click();
+  await page.locator('.stmt-head .stmt-edit-btn').click();
+  await input.fill('My proposal.');
+  discard = false;
+  const confirmMode = page.waitForEvent('dialog');
+  await button('Write live').click();
+  assert.match((await confirmMode).message(), /Discard unsaved/);
+  assert.equal(await input.inputValue(), 'My proposal.');
+  discard = true;
+  await button('Cancel').click();
+  await button('Write live').click();
+  const { draft_id } = await post('/open-draft', { title: 'Revised proposal' });
+  for (const text of ['First proposal.', 'Revised proposal.']) {
+    await post('/replace-text', { id, draft_id, text, expected_text: 'Another update arrived.' });
+  }
+  await go('drafts/' + draft_id);
+  await button('Approve and apply').click();
+  await page.getByText(/The operations were applied/).waitFor();
+  assert.equal((await post('/get-statements', { ids: [id] })).statements[0].text, 'Revised proposal.');
 }
 
 async function homeRetry() {
