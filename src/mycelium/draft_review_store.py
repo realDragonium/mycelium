@@ -198,6 +198,7 @@ class ReviewRun(BaseModel):
     detail: str | None = None
     started_at: str = Field(default_factory=timestamps.now)
     finished_at: str | None = None
+    progress_at: str | None = None
 
 
 def migrate(conn: sqlite3.Connection) -> None:
@@ -255,6 +256,7 @@ def get(conn: sqlite3.Connection, run_id: str) -> ReviewRun:
 
 
 def save(conn: sqlite3.Connection, run: ReviewRun) -> None:
+    run.progress_at = timestamps.now()
     body = run.model_dump_json()
     conn.execute(
         "INSERT INTO draft_review_runs(id, draft_id, status, body_json) "

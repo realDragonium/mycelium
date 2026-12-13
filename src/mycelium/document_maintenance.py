@@ -101,9 +101,9 @@ def mark_interrupted(conn: sqlite3.Connection) -> None:
             (interrupted,),
         )
         conn.execute(
-            "UPDATE documentation_runs SET delivery = 'failed', delivery_error = ? "
+            "UPDATE documentation_runs SET delivery = 'failed', delivery_error = ?, progress_at=? "
             "WHERE delivery = 'publishing'",
-            (interrupted,),
+            (interrupted, timestamps.now()),
         )
 
 
@@ -422,8 +422,9 @@ def _delivered(
     with conn:
         conn.execute(
             "UPDATE documentation_runs SET delivery = ?, delivery_error = ?, "
-            "delivery_attempts = COALESCE(?, delivery_attempts) WHERE id = ?",
-            (delivery, error, attempts, run_id),
+            "delivery_attempts = COALESCE(?, delivery_attempts), "
+            "progress_at=CASE WHEN ? IS 'none' THEN progress_at ELSE ? END WHERE id = ?",
+            (delivery, error, attempts, delivery, timestamps.now(), run_id),
         )
         conn.execute(
             "UPDATE document_maintenance SET delivery = ?, "

@@ -12,8 +12,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter
 
-from .. import auth as _auth
 from .. import (
+    agent_tasks,
     automation_stops,
     curation,
     documentation_planning,
@@ -23,6 +23,7 @@ from .. import (
     product_settings,
     store,
 )
+from .. import auth as _auth
 from ..runtime import auth_db, db, drafts_db, prompts_db
 from .registry import tool
 
@@ -111,12 +112,23 @@ def _connect() -> tuple[ConnectLimits | None, str | None]:
     )
 
 
-def health_view() -> HealthView:
+def health_view(
+    job_kind: agent_tasks.Kind | None = None,
+    job_status: operations.StatusFilter | None = None,
+    job_page: int | None = None,
+) -> HealthView:
     connect, connect_error = _connect()
     systems = knowledge_health.systems(db())
     principal = _auth.current_principal.get()
     return HealthView(
-        operations=operations.snapshot(drafts_db(), prompts_db())
+        operations=operations.snapshot(
+            drafts_db(),
+            prompts_db(),
+            owner=principal.id,
+            kind=job_kind,
+            status=job_status,
+            page=job_page,
+        )
         if principal and principal.is_admin
         else None,
         counts=knowledge_health.counts(db(), drafts_db(), store.substrate_connection),
@@ -157,6 +169,9 @@ def get_knowledge_health(
     after: str | None = None,
     limit: int = 50,
     to_connect: bool = False,
+    job_kind: agent_tasks.Kind | None = None,
+    job_status: operations.StatusFilter | None = None,
+    job_page: int | None = None,
 ) -> dict[str, JsonValue]:
     """Read the Knowledge health screen.
 
@@ -167,7 +182,7 @@ def get_knowledge_health(
     that failed too often and waits for an admin (`unblock_automation`),
     and statements per system: `systems` (`{entity_id, name, statements}`
     per entity that is a statement's system) and `main_statements` (those
-    without one). Admins also see active jobs, recent failures and blocked workers in `operations`.
+    without one). Admins also see active jobs, recent failures and blocked workers in `operations`. Filter by job_kind or job_status and set job_page (one-based, 30 per page) to include recovered work.
 
     With `which`, one page of that list: statements `isolated`,
     `unmentioned` (naming no concept) or `unlabelled` (no audience label),
@@ -175,7 +190,7 @@ def get_knowledge_health(
     `after` for the next page; `limit` is 1 to 200. `to_connect` (statement
     lists only) returns the batch the connect pass would take next."""
     if which is None:
-        return health_view().model_dump(mode="json")
+        return health_view(job_kind, job_status, job_page).model_dump(mode="json")
     return health_list(
         which, after=after, limit=limit, to_connect=to_connect
     ).model_dump(mode="json")

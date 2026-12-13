@@ -89,6 +89,10 @@ Priority = Literal["high", "medium", "low"]
 
 def migrate(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
+    if "progress_at" not in {
+        r[1] for r in conn.execute("PRAGMA table_info(documentation_plans)")
+    }:
+        conn.execute("ALTER TABLE documentation_plans ADD COLUMN progress_at TEXT")
 
 
 @dataclass(frozen=True)
@@ -137,7 +141,8 @@ def create_plan(
 
 def record_activity(conn: sqlite3.Connection, plan_id: str, activity: str) -> None:
     conn.execute(
-        "UPDATE documentation_plans SET activity = ? WHERE id = ?", (activity, plan_id)
+        "UPDATE documentation_plans SET activity = ?, progress_at=? WHERE id = ?",
+        (activity, timestamps.now(), plan_id),
     )
     conn.commit()
 

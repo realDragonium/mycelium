@@ -542,15 +542,26 @@ export interface AutomationStop { kind: AutomationKind; item_id: string; failure
 // Statements per system, most first; `main_statements` counts those of the
 // knowledge base's own product.
 export interface SystemCount { entity_id: string; name: string; statements: number }
+export const JOB_KINDS = ['documentation', 'document_review', 'documentation_planning', 'plan_review', 'audience_labelling', 'audience_review', 'ingest', 'connect', 'alias_discovery', 'draft_review'] as const;
+export type JobKind = typeof JOB_KINDS[number];
+export const JOB_STATUS = {
+  queued: 'Queued', running: 'Running', waiting: 'Waiting for an external agent', claimed: 'External agent working',
+  in_review: 'Checking agent submission', failed: 'Failed', nothing_written: 'No document saved',
+  delivery_failed: 'Publication failed', recovered: 'Recovered',
+};
+export const JOB_FILTERS = { active: 'Active', attention: 'Needs attention', agent: 'External agent tasks', ...JOB_STATUS };
+export type JobFilter = keyof typeof JOB_FILTERS;
+export const jobFilter = (value: string): value is JobFilter => Object.hasOwn(JOB_FILTERS, value);
+export const jobKind = (value: string) => JOB_KINDS.find(kind => kind === value);
 export interface BackgroundJob {
-  id: string; kind: string; updated_at: string; reason: string | null; agent_id: string | null;
-  status: 'queued' | 'running' | 'waiting' | 'claimed' | 'in_review' | 'nothing_written' | 'failed' | 'delivery_failed';
-  target: 'draft' | 'run' | 'plan' | null; target_id: string | null;
+  id: string; kind: JobKind; created_at: string; updated_at: string; reason: string | null; agent_id: string | null;
+  status: keyof typeof JOB_STATUS;
+  target: 'draft' | 'run' | 'plan' | 'ingest' | 'document' | null; target_id: string | null;
 }
 export interface Operations {
   workers: { name: string; last_success: string | null; stopped: boolean; failure: string | null }[];
   blocked: { worker: string; reason: string }[]; quarantine: boolean;
-  active_count: number; active: BackgroundJob[]; recent: BackgroundJob[];
+  total: number; as_of: string; active_count: number; active: BackgroundJob[]; recent: BackgroundJob[];
 }
 export interface HealthView { operations: Operations | null; systems: SystemCount[]; main_statements: number; counts: HealthCounts; connect: ConnectLimits | null; connect_error: string | null; curation: CurationSummary[]; uncovered_by_profile: Record<string, number>; stopped: AutomationStop[] }
 export interface HealthStatement {
@@ -564,7 +575,12 @@ export type ConnectResult =
   | (Exclude<IngestResult, { outcome: 'waiting_for_agent' }> & { tokens: number; flagged?: string[]; gaps_filed?: string[] });
 
 export const knowledgeHealth = {
-  view: () => getJSON<HealthView>('/api/knowledge-health'),
+  view: (kind: JobKind | undefined, status: JobFilter | undefined, page: number, signal: AbortSignal) => {
+    const params = new URLSearchParams({ job_page: String(page) });
+    if (kind) params.set('job_kind', kind);
+    if (status) params.set('job_status', status);
+    return getJSON<HealthView>('/api/knowledge-health?' + params, signal);
+  },
   statements: (which: StatementFilter, params: { after?: string | null; limit?: number; toConnect?: boolean } = {}) => {
     const qs = new URLSearchParams({ limit: String(params.limit ?? 50) });
     if (params.after) qs.set('after', params.after);

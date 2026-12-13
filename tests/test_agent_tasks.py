@@ -1084,3 +1084,24 @@ def test_an_agent_alias_scan_keeps_only_evidence_from_the_selection(client):  # 
     [entry] = pending["suggestions"]
     assert entry["suggestion"]["model"].startswith("agent:")
     assert entry["suggestion"]["proposal"]["alias"] == "CSV file"
+
+
+def test_health_links_an_external_ingestion_only_for_its_requester(client):  # noqa: F811
+    admin = _bearer("admin")
+    writer = _bearer("writer")
+    _select_agent(client, admin, "ingest")
+    for caller, digit in [(admin, "a"), (writer, "b")]:
+        _call(
+            client,
+            caller,
+            "request_ingestion",
+            request_id="ing_" + digit * 32,
+            text="private notes",
+        )
+    params = {"job_kind": "ingest", "job_status": "waiting", "job_page": 1}
+    jobs = _call(client, admin, "get_knowledge_health", **params)["operations"]
+    assert jobs["total"] == jobs["active_count"] == 2
+    assert {job["target_id"] for job in jobs["active"]} == {None, "ing_" + "a" * 32}
+    assert all(job["agent_id"] for job in jobs["active"])
+    assert "private notes" not in str(jobs)
+    assert _call(client, writer, "get_knowledge_health", **params)["operations"] is None

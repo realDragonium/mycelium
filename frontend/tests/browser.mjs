@@ -126,6 +126,13 @@ async function generateAndRecover() {
   const failed = page.url();
   await button('Retry').click();
   await button('Read saved revision 1').waitFor();
+  await go('health');
+  await page.getByLabel('Task status').selectOption('recovered');
+  await page.waitForURL(/health.*status=recovered/);
+  await page.getByLabel('Task type').selectOption('documentation');
+  await page.waitForURL(/health.*kind=documentation.*status=recovered/);
+  await page.getByRole('cell', { name: 'Recovered', exact: true }).waitFor();
+  assert.equal(await page.getByRole('link', { name: 'Review and retry' }).count(), 0);
   await page.goto(failed);
   await page.getByRole('link', { name: 'Open replacement run' }).click();
   await button('Read saved revision 1').click();

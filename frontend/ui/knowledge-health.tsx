@@ -4,9 +4,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { draftFate } from './ingest';
 import { Card, Elapsed, EmptyState, KindTag, LoadError, Loading, Notice, PageHeader, useMe } from './lib';
-import { Link, type Route } from './router';
+import { PageControls } from './pagination';
+import { Link, useRouter, type Route } from './router';
 import {
-  errorMessage, getReviewMode, isStatementFilter, knowledgeHealth,
+  JOB_FILTERS, JOB_KINDS, JOB_STATUS, jobFilter, jobKind, errorMessage, getReviewMode, isStatementFilter, knowledgeHealth,
   type AutomationKind, type AutomationStop, type BackgroundJob, type Operations, type ConnectLimits, type ConnectResult, type CurationSummary, type EntityFilter, type HealthCounts, type HealthEntity,
   type HealthList, type HealthStatement, type StatementFilter, type SystemCount,
 } from './api';
@@ -199,10 +200,15 @@ function AgentWork({ work, isAdmin, onChange }: { work: CurationSummary[]; isAdm
   );
 }
 
-const JOB_STATUS: Record<BackgroundJob['status'], string> = {
-  queued: 'Queued', running: 'Running', waiting: 'Waiting for an agent', claimed: 'Agent working',
-  in_review: 'Checking agent submission', failed: 'Failed', nothing_written: 'No document saved', delivery_failed: 'Publication failed',
-};
+type HealthRoute = Extract<Route, { view: 'health' }>;
+
+function duration(start: string, end: string) {
+  const seconds = Math.max(0, Math.floor((Date.parse(end) - Date.parse(start)) / 1000));
+  if (seconds < 60) return seconds + 's';
+  if (seconds < 3600) return Math.floor(seconds / 60) + 'm';
+  if (seconds < 86400) return Math.floor(seconds / 3600) + 'h ' + Math.floor(seconds % 3600 / 60) + 'm';
+  return Math.floor(seconds / 86400) + 'd ' + Math.floor(seconds % 86400 / 3600) + 'h';
+}
 
 function JobAction({ job }: { job: BackgroundJob }) {
   const id = job.target_id;
@@ -211,11 +217,14 @@ function JobAction({ job }: { job: BackgroundJob }) {
     {job.status === 'failed' || job.status === 'nothing_written' ? 'Review and retry' : 'View run'}
   </a>;
   if (id && job.target === 'plan') return <a href={'#/documentation?tab=plan&profile=' + encodeURIComponent(id)}>View plan</a>;
-  if (job.status === 'failed' && job.kind === 'ingest') return <Link to={{ view: 'ingest' }}>View your ingestions</Link>;
+  if (id && job.target === 'document') return <a href={'#/documentation?document=' + encodeURIComponent(id)}>Review publication</a>;
+  if (id && job.target === 'ingest') return <Link to={{ view: 'ingest', run: id }}>Open ingestion</Link>;
+  if (job.kind === 'ingest') return 'Requester only';
   return job.status === 'failed' ? 'No direct retry' : null;
 }
 
-function BackgroundWork({ jobs }: { jobs: Operations }) {
+function BackgroundWork({ jobs, route }: { jobs: Operations; route: HealthRoute }) {
+  const { go } = useRouter();
   const rows = [...jobs.active, ...jobs.recent];
   return <section className="card health-agents" aria-labelledby="background-work">
     <h2 id="background-work">Background work</h2>
@@ -230,16 +239,32 @@ function BackgroundWork({ jobs }: { jobs: Operations }) {
     </details>}
     {jobs.quarantine && <Notice tone="warn">Background workers are paused in quarantine.</Notice>}
     {jobs.blocked.map(b => <Notice key={b.worker} tone="warn"><strong>{b.worker}</strong> · {b.reason} <Link to={{ view: 'settings', section: 'models' }}>Check models</Link></Notice>)}
-    <p>{jobs.active_count} active jobs{jobs.active_count > jobs.active.length && ' (showing the latest 50)'}. {jobs.recent.length ? 'Recent failures and unsaved runs follow active jobs.' : 'No recent failures.'} Use Refresh for the latest status.</p>
-    {!!rows.length && <table className="tbl"><thead><tr><th>Job</th><th>Status</th><th>Updated</th><th>Action</th></tr></thead>
+    <p>{jobs.active_count} active jobs overall. Times as of {new Date(jobs.as_of).toLocaleTimeString()}. Refresh for the latest status.</p>
+    <div className="filter-row">
+      <label>Task type <select className="input" value={route.kind ?? ''} onChange={event => go({ ...route, kind: jobKind(event.target.value), page: 1 })}>
+        <option value="">All tasks</option>
+        {JOB_KINDS.map(kind => <option key={kind} value={kind}>{kind.replaceAll('_', ' ')}</option>)}
+      </select></label>
+      <label>Task status <select className="input" value={route.status ?? ''} onChange={event => {
+        const value = event.target.value;
+        go({ ...route, status: jobFilter(value) ? value : undefined, page: 1 });
+      }}>
+        <option value="">All statuses</option>
+        {Object.entries(JOB_FILTERS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+      </select></label>
+    </div>
+    {!rows.length && <p>No matching background work.</p>}
+    {!!rows.length && <table className="tbl"><thead><tr><th>Job</th><th>Status</th><th>Elapsed</th><th>Last update</th><th>Action</th></tr></thead>
       <tbody>{rows.map(job => <tr key={job.agent_id || job.id}>
         <td>{job.kind.replaceAll('_', ' ')}<div className="mono small">{job.id}</div>
           {job.agent_id && job.agent_id !== job.id && <div className="mono small">{job.agent_id}</div>}</td>
         <td>{JOB_STATUS[job.status]}{job.reason && <div className="small">{job.reason}</div>}</td>
-        <td>{new Date(job.updated_at).toLocaleString()}</td>
+        <td>{duration(job.created_at, jobs.active.includes(job) ? jobs.as_of : job.updated_at)}</td>
+        <td title={new Date(job.updated_at).toLocaleString()}>{duration(job.updated_at, jobs.as_of)} ago</td>
         <td><JobAction job={job} /></td>
       </tr>)}</tbody>
     </table>}
+    <PageControls page={route.page ?? 1} size={30} total={jobs.total} change={page => go({ ...route, page })} />
   </section>;
 }
 
@@ -364,9 +389,10 @@ function EntityRows({ which }: { which: EntityFilter }) {
   </>;
 }
 
-export function KnowledgeHealthScreen({ list }: { list: HealthList | null }) {
+export function KnowledgeHealthScreen({ route }: { route: HealthRoute }) {
+  const { list, kind, status, page = 1 } = route;
   const me = useMe();
-  const { state, reload } = useAsync(knowledgeHealth.view);
+  const { state, reload } = useAsync(useCallback((signal: AbortSignal) => knowledgeHealth.view(kind, status, page, signal), [kind, status, page]));
   const view = dataOf(state);
   const canConnect = !!me && me.role !== 'reader';
 
@@ -389,7 +415,7 @@ export function KnowledgeHealthScreen({ list }: { list: HealthList | null }) {
       {state.status === 'loading' && !view && <Loading what="knowledge health" />}
       {state.status === 'error' && <LoadError error={state.error} what="knowledge health" onRetry={reload} />}
       {view && <>
-        {view.operations && <BackgroundWork jobs={view.operations} />}
+        {view.operations && <BackgroundWork jobs={view.operations} route={route} />}
         {!!view.stopped.length && <StoppedAutomations items={view.stopped} isAdmin={me?.role === 'admin'} onChange={reload} />}
         <div className="attention-grid health-grid">
           {tiles(view.counts, view.uncovered_by_profile).map(t => (

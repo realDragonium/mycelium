@@ -207,7 +207,7 @@ function RouteScreen({ route, queue, refreshQueue, ingestion, refresh }: ScreenP
     case 'ingest': return <IngestSurface ingestion={ingestion} />;
     case 'drafts': return <DraftsList q={route.q} page={route.page} filter={route.filter} />;
     case 'draft': return <DraftReview key={route.id} q={route.q} page={route.page} queueFilter={route.filter} id={route.id} refreshQueue={refreshQueue} />;
-    case 'health': return <KnowledgeHealthScreen list={route.list} />;
+    case 'health': return <KnowledgeHealthScreen route={route} />;
     case 'media': return <MediaLibrary show={route.show} />;
     case 'gaps': return <KnowledgeGapsScreen key={location.hash} route={route} refreshQueue={refreshQueue} />;
     case 'names': return <NamesWorkspace onDataChanged={refresh} />;
