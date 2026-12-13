@@ -174,6 +174,48 @@ def _document(public: str) -> dict:
     }
 
 
+def test_repeat_document_request_returns_one_external_task(client, monkeypatch):  # noqa: F811
+    admin = _bearer("admin")
+    _external_documentation(client, admin, monkeypatch, review="agent")
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    body = {
+        "prompt": "Explain exports",
+        "guideline_set": "kb-authoring",
+        "document_type": "how-to",
+        "request_id": "one",
+    }
+    initial = _call(client, admin, "request_documentation", **body)
+    repeated = client.post("/api/documentation/runs", headers=admin, json=body)
+    assert repeated.json()["id"] == initial["id"]
+    assert repeated.json()["agent_task"]["id"] == initial["agent_task"]["id"]
+    assert initial["provider"] == "agent"
+    conflict = client.post(
+        "/api/documentation/runs",
+        headers=admin,
+        json={**body, "prompt": "A different guide"},
+    )
+    assert conflict.status_code == 409
+
+
+def test_retry_uses_external_writer_after_switching_from_api(client, monkeypatch):  # noqa: F811
+    from mycelium import runtime
+
+    admin = _bearer("admin")
+    _external_documentation(client, admin, monkeypatch, review="agent")
+    conn = runtime.drafts_db()
+    run = docs_store.create_run(
+        conn,
+        prompt="Explain exports",
+        guideline_set="kb-authoring",
+        document_type="how-to",
+        created_by=None,
+        provider="claude",
+    )
+    docs_store.finish_run(conn, run, outcome="failed", error="Interrupted")
+    retry = _call(client, admin, "retry_documentation", run_id=run)
+    assert retry["provider"] == "agent" and retry["agent_task"]["status"] == "waiting"
+
+
 def test_an_external_agent_writes_inside_the_audience_and_its_gates(
     client,  # noqa: F811
     monkeypatch,

@@ -18,6 +18,16 @@ permission denial leaves you signed in. If the connection drops during a save,
 check the saved record before retrying. The app never replays the write for you.
 A refresh error after a confirmed save only requires reloading the record.
 
+After a reload, Ask waits for **Ask again** before repeating a previously
+started question. Answers are cached in memory in this tab only.
+
+The document generator keeps the same request ID when you resubmit unchanged
+input after a lost response in the same form. Agents can pass their own
+`request_id` to `request_documentation` and `revise_document`. Replaying a retry
+opens the replacement run. Retry the replacement if that attempt also failed.
+With external writing selected, retries go to the agent queue. Choose external
+review separately to keep the review off the provider API too.
+
 ## Where things are
 
 The sidebar groups screens by what you are doing. Ask and Find are not in the

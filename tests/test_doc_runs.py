@@ -1215,6 +1215,16 @@ def test_an_anchor_must_name_an_entity_and_becomes_the_request_identity(_stores)
         again = server.request_documentation("p", anchor_entity_id=entity, **identity)
         doc_runs.runs.wait_all()
         assert again["target_document_id"] == document_id
+        revision = docs_store.get_document(drafts_conn, document_id)["current_revision"]
+        request = dict(
+            document_id=document_id,
+            expected_revision=revision,
+            prompt="Update",
+            request_id="revision",
+        )
+        started = server.revise_document(**request)
+        doc_runs.runs.wait_all()
+        assert server.revise_document(**request)["id"] == started["id"]
     finally:
         store.reset_substrate()
         substrate.close()
@@ -1291,7 +1301,12 @@ def test_a_refused_run_is_retried_with_its_notes_kept_out_of_the_request(_stores
         assert detail["retryable"] is True
 
         retry = server.retry_documentation_run(refused, with_review_notes=True)
-        plain = server.retry_documentation_run(refused)
+        duplicate = server.retry_documentation_run(refused, automatic=True)
+        assert duplicate["id"] == retry["id"]
+        assert server.get_documentation_run(refused)["replacement_id"] == retry["id"]
+        assert not server.get_documentation_run(refused)["retryable"]
+        doc_runs.runs.wait_all()
+        plain = server.retry_documentation_run(retry["id"])
         doc_runs.runs.wait_all()
     finally:
         auth.current_principal.reset(token)

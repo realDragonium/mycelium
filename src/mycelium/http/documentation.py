@@ -37,6 +37,7 @@ router = APIRouter(route_class=TimedRoute)
 
 
 class DocumentationRequestBody(BaseModel):
+    request_id: str | None = None
     prompt: str
     guideline_set: str | None = None
     document_type: str | None = None
@@ -90,6 +91,7 @@ def retry_documentation_run_http(
 
 
 class DocumentRevisionBody(BaseModel):
+    request_id: str | None = None
     prompt: str = ""
     expected_revision: int = PydField(ge=1, strict=True)
     provider: Literal["claude", "openai", "agent"] | None = None

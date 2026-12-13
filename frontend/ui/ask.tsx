@@ -241,6 +241,7 @@ function ClarificationView({ r, onPick }: { r: Clarification; onPick: (io: Clari
 }
 
 type Phase =
+  | { phase: 'unavailable' }
   | { phase: 'working'; startedAt: number }
   | { phase: 'done'; result: AskView }
   | { phase: 'error'; detail: string; cancelled: boolean };
@@ -262,11 +263,11 @@ export function AskSurface({ query }: { query: string }) {
   const [restored] = useState(() => {
     const entry: unknown = history.state;
     return entry && typeof entry === 'object' && 'answer' in entry && typeof entry.answer === 'string'
-      ? answers.get(entry.answer) : undefined;
+      ? answers.get(entry.answer) ?? null : undefined;
   });
   const [asked, setAsked] = useState(restored?.question ?? query);
   const [state, setState] = useState<Phase>(() => restored
-    ? { phase: 'done', result: restored } : { phase: 'working', startedAt: Date.now() });
+    ? { phase: 'done', result: restored } : restored === null ? { phase: 'unavailable' } : { phase: 'working', startedAt: Date.now() });
   const [attempt, setAttempt] = useState(0);
   const [progress, setProgress] = useState('');
   const [partial, setPartial] = useState('');
@@ -285,6 +286,7 @@ export function AskSurface({ query }: { query: string }) {
     if (external !== false || !working) return;
     const controller = new AbortController();
     active.current = controller;
+    history.replaceState({ answer: '' }, '');
     const onEvent = (event: AskEvent) => {
       if (event.type === 'progress') setProgress(event.message);
       if (event.type === 'answer_delta') setPartial(text => text + event.text);
@@ -312,7 +314,7 @@ export function AskSurface({ query }: { query: string }) {
   }, [asked, attempt, external, working]);
 
   const restart = (question: string) => {
-    history.replaceState(null, '');
+    history.replaceState({ answer: '' }, '');
     setProgress(''); setPartial(''); setState({ phase: 'working', startedAt: Date.now() });
     if (question === asked) setAttempt(a => a + 1); else setAsked(question);
   };
@@ -327,6 +329,10 @@ export function AskSurface({ query }: { query: string }) {
           {state.phase === 'done' && <button className="btn sm" onClick={() => restart(asked)}>Ask again</button>}
         </div>
 
+        {state.phase === 'unavailable' && <div className="card">
+          <p>The previous answer is no longer available in this tab. Asking again starts a new model request.</p>
+          <button className="btn primary" onClick={() => restart(asked)}>Ask again</button>
+        </div>}
         {working && (
           <div className="ask-working">
             <div className="aw-row">

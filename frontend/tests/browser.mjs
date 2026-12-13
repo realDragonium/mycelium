@@ -103,6 +103,9 @@ async function focusedReads() {
   await page.goBack();
   await page.locator('.pv-title').filter({ hasText: /Workspace exports/ }).waitFor();
   assert.equal(asks, 1);
+  await page.reload();
+  await page.getByText(/previous answer is no longer available/).waitFor();
+  assert.equal(asks, 1);
   await button('Ask again').click();
   await page.locator('.pv-title').filter({ hasText: /Workspace exports/ }).waitFor();
   assert.equal(asks, 2);
@@ -120,7 +123,11 @@ async function generateAndRecover() {
   await go('health');
   await page.getByRole('heading', { name: 'Background work' }).waitFor();
   await page.getByRole('link', { name: 'Review and retry' }).click();
+  const failed = page.url();
   await button('Retry').click();
+  await button('Read saved revision 1').waitFor();
+  await page.goto(failed);
+  await page.getByRole('link', { name: 'Open replacement run' }).click();
   await button('Read saved revision 1').click();
   await page.getByRole('heading', { name: 'Invoice export guide' }).first().waitFor();
   await page.getByText('Sources and review', { exact: true }).click();
