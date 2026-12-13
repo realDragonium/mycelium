@@ -128,9 +128,13 @@ def test_health_shows_delegated_work_once_and_failed_runs_without_inputs(client)
     failed = docs_store.create_run(conn, prompt="private prompt", created_by=None)
     docs_store.finish_run(conn, failed, outcome="failed", error="Review unavailable")
     with store.transaction(conn):
-        task = agent_tasks.create(
+        writer = agent_tasks.create(
             conn, "documentation", subject_id=run, state={"private": "brief"}
         )
+        conn.execute(
+            "UPDATE agent_tasks SET status = 'in_review' WHERE id = ?", (writer,)
+        )
+        task = agent_tasks.create(conn, "document_review", subject_id=run, state={})
         conn.execute(
             "UPDATE agent_tasks SET status = 'claimed', expires_at = '2000-01-01' WHERE id = ?",
             (task,),

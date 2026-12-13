@@ -66,13 +66,16 @@ WITH work(kind, id, status, updated_at, reason, target, target_id) AS (
 ), tasks AS (
     SELECT id, subject_id, kind, updated_at,
         CASE WHEN status = 'claimed' AND expires_at <= :now THEN 'waiting' ELSE status END AS status,
-        coalesce(error, release_reason) AS reason
+        coalesce(error, release_reason) AS reason,
+        -- A writer in review waits on a second task for the same run.
+        row_number() OVER (PARTITION BY subject_id ORDER BY
+            status = 'failed', status = 'in_review', updated_at DESC, id) AS priority
     FROM agent_tasks WHERE finished_at IS NULL OR status = 'failed'
 ), jobs AS (
     SELECT w.kind, w.id, coalesce(t.status, w.status) AS status,
         coalesce(t.updated_at, w.updated_at) AS updated_at,
         coalesce(t.reason, w.reason) AS reason, w.target, w.target_id, t.id AS agent_id
-    FROM work w LEFT JOIN tasks t ON w.id = t.subject_id AND t.status != 'failed'
+    FROM work w LEFT JOIN tasks t ON w.id = t.subject_id AND t.priority = 1 AND t.status != 'failed'
     UNION ALL
     SELECT kind, id, status, updated_at, reason, NULL, NULL, id
     FROM tasks WHERE subject_id IS NULL OR NOT EXISTS (SELECT 1 FROM work WHERE id = subject_id)
