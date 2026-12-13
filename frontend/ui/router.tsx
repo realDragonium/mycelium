@@ -159,9 +159,11 @@ export function useUnsavedChanges(dirty: boolean, id?: string) {
   }, [dirty, id]);
 }
 
+export const hasUnsavedChanges = (ids?: Set<string>) =>
+  [...dirtyEditors].some(editor => !ids || (editor.id !== undefined && ids.has(editor.id)));
+
 export const canLeave = (removed?: Set<string>) =>
-  ![...dirtyEditors].some(editor => !removed || (editor.id && removed.has(editor.id)))
-  || window.confirm('Discard unsaved changes?');
+  !hasUnsavedChanges(removed) || window.confirm('Discard unsaved changes?');
 
 export function useHashRouter(): Router {
   const [route, setRoute] = useState(readLocation);
