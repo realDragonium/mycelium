@@ -559,6 +559,14 @@ The system SHALL count each `skipped` release of a curation item and each lease 
 ### Requirement: Background work overview
 Knowledge health SHALL show admins active document runs and plans, draft reviews, agent tasks, blocked workers and recent failures. It SHALL expose neither the task inputs nor these operational details to non-admins. The overview SHALL link to the existing recovery actions.
 
+#### Scenario: Filtering background work
+- **WHEN** an admin selects a job kind, status and page
+- **THEN** up to 30 matching jobs include creation and latest update times and only the requester gets an ingestion link
+
+#### Scenario: A document retry completes
+- **WHEN** a replacement successfully writes a document
+- **THEN** the replacement is shown as recovered and the old failed task does not appear separately
+
 #### Scenario: A periodic worker stops
 - **WHEN** a background worker exits unexpectedly
 - **THEN** admins see which worker stopped and the time of its most recent successful pass, if any

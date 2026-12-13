@@ -181,7 +181,7 @@ def connect(db_path: Path | str) -> sqlite3.Connection:
 def migrate(conn: sqlite3.Connection) -> None:
     conn.executescript(DOCUMENTATION_RUNS_SCHEMA)
     columns = {r[1] for r in conn.execute("PRAGMA table_info(documentation_runs)")}
-    for column in ("request_key", "request_hash"):
+    for column in ("request_key", "request_hash", "progress_at"):
         if column not in columns:
             conn.execute(f"ALTER TABLE documentation_runs ADD COLUMN {column} TEXT")
     conn.execute(
@@ -599,8 +599,8 @@ def record_progress(
 ) -> None:
     """Replace a running run's summary with the latest one."""
     conn.execute(
-        "UPDATE documentation_runs SET summary = ? WHERE id = ? AND finished_at IS NULL",
-        (json.dumps(summary), run_id),
+        "UPDATE documentation_runs SET summary = ?, progress_at=? WHERE id = ? AND finished_at IS NULL",
+        (json.dumps(summary), _now(), run_id),
     )
     conn.commit()
 

@@ -189,3 +189,40 @@ def test_quarantine_does_not_count_a_destination_as_publishing(monkeypatch):
         "todo",
         "Quarantine refuses GitHub delivery, so docs gets nothing.",
     )
+
+
+def test_background_pages_follow_the_replacement_and_record_progress(client):
+    conn = runtime.drafts_db()
+    for _ in range(31):
+        run = docs_store.create_run(conn, prompt="private", created_by=None)
+        docs_store.finish_run(conn, run, outcome="failed")
+    task = agent_tasks.create(conn, "documentation", subject_id=run, state={})
+    agent_tasks.finish(conn, task, "failed", error="expired")
+    path = (
+        "/api/knowledge-health?job_kind=documentation&job_status=attention&job_page=2"
+    )
+    jobs = client.get(path).json()["operations"]
+    assert jobs["total"] == 31 and len(jobs["recent"]) == 1
+    retry = docs_store.create_run(conn, prompt="private", created_by=None, retry_of=run)
+    docs_store.record_progress(conn, retry, {"activity": "reading"})
+    assert client.get(path).json()["operations"]["total"] == 30
+    jobs = client.get("/api/knowledge-health?job_status=active").json()["operations"]
+    [active] = jobs["active"]
+    assert (
+        active["id"] == retry
+        and active["updated_at"]
+        == conn.execute(
+            "SELECT progress_at FROM documentation_runs WHERE id=?", (retry,)
+        ).fetchone()[0]
+    )
+    assert (
+        client.get("/api/knowledge-health?job_status=recovered").json()["operations"][
+            "total"
+        ]
+        == 0
+    )
+    docs_store.finish_run(conn, retry, outcome="document_written", document_id="doc_1")
+    [job] = client.get("/api/knowledge-health?job_status=recovered").json()[
+        "operations"
+    ]["recent"]
+    assert job["id"] == retry and job["target_id"] == retry

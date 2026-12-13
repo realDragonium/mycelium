@@ -1,5 +1,13 @@
 # Knowledge health
 
+Admins can filter **Background work** by task type and status, including work
+waiting for an external agent. Elapsed time starts at creation and includes
+queue time. Last update measures the age of the latest recorded change when
+the page loaded. Refresh for new progress. Open a run, document, draft or plan
+to review recovery options. Only the requester can open an ingestion.
+A retry replaces the failed attempt in this list. An active retry stays active
+until it succeeds or fails. The original remains in generation history.
+
 **Curate → Knowledge health** (`#/health`) counts what needs a curator. Each
 count opens the list behind it:
 

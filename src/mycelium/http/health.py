@@ -10,7 +10,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel
 
-from .. import automation_stops, curation, knowledge_health
+from .. import agent_tasks, automation_stops, curation, knowledge_health, operations
 from ..request_timing import TimedRoute
 from ..server import health
 from .access import _require_admin, _require_principal
@@ -19,9 +19,14 @@ router = APIRouter(route_class=TimedRoute)
 
 
 @router.get("/api/knowledge-health")
-def knowledge_health_http(request: Request) -> health.HealthView:
+def knowledge_health_http(
+    request: Request,
+    job_kind: agent_tasks.Kind | None = None,
+    job_status: operations.StatusFilter | None = None,
+    job_page: int | None = None,
+) -> health.HealthView:
     _require_principal(request)
-    return health.health_view()
+    return health.health_view(job_kind, job_status, job_page)
 
 
 @router.get("/api/knowledge-health/statements/{which}")
