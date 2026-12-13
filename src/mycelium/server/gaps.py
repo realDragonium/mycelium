@@ -14,7 +14,9 @@ import sqlite3
 from typing import Any, Literal, TypeGuard, get_args
 
 from .. import auth, docs_store, drafts_store, store
+from ..errors import Conflict
 from ..runtime import caller, db, drafts_db
+from ..store.gaps import gap_page
 from .registry import tool
 
 GapStatus = Literal["all", "open", "resolved", "dismissed"]
@@ -103,26 +105,51 @@ def _serialize_gap(row: sqlite3.Row) -> dict[str, Any]:
 
 
 @tool(role="reader")
-def list_knowledge_gaps(status: GapStatus = "all") -> dict[str, Any]:
+def list_knowledge_gaps(
+    status: GapStatus = "all",
+    query: str = "",
+    gap_id: str | None = None,
+    page: int | None = None,
+) -> dict[str, Any]:
     """List knowledge gap reports, newest first, as the Gaps page does:
     `open`, `resolved`, `dismissed` or `all`. Each gap has its text, status,
     who reported and closed it, the statement, draft or document it is
     about and the reason it was closed. `can_write` says whether the caller
-    may change a gap's status."""
-    rows = store.list_knowledge_gaps(db(), status=status)
+    may change a gap's status. Search by text, reporter, reference or reason,
+    select a gap by id or request a one-based page of 30 results."""
+    if page is not None and not 1 <= page <= 2**31:
+        raise ValueError("Invalid gap page")
+    rows, counts = gap_page(db(), status, query.strip(), gap_id, page)
     return {
+        "counts": counts,
         "gaps": [_serialize_gap(r) for r in rows],
         "can_write": auth.principal_has_real_role(caller(), "writer"),
     }
 
 
 @tool(role="writer", real_role=True)
-def update_knowledge_gap(gap_id: str, action: GapAction) -> dict[str, Any]:
+def update_knowledge_gap(
+    gap_id: str,
+    action: GapAction,
+    reason: str | None = None,
+    expected_status: Literal["open", "resolved", "dismissed"] | None = None,
+) -> dict[str, Any]:
     """Resolve, dismiss or reopen a knowledge gap, recorded as the caller's,
-    as the Gaps page does. Real writers and admins only. Returns the gap."""
+    as the Gaps page does. Real writers and admins only. Give a closing reason and pass the
+    status you saw to avoid overwriting a competing decision."""
     conn = db()
-    if store.get_knowledge_gap(conn, gap_id) is None:
-        raise LookupError("gap not found")
     with store.transaction(conn):
-        updated = store.set_knowledge_gap_status(conn, gap_id, action, caller().id)
+        row = store.get_knowledge_gap(conn, gap_id)
+        if row is None:
+            raise LookupError("gap not found")
+        if (
+            expected_status is not None
+            and _serialize_gap(row)["status"] != expected_status
+        ):
+            raise Conflict(
+                "Another reviewer changed this gap. Refresh to see the latest decision."
+            )
+        updated = store.set_knowledge_gap_status(
+            conn, gap_id, action, caller().id, (reason or "").strip() or None
+        )
     return {"gap": _serialize_gap(updated)}

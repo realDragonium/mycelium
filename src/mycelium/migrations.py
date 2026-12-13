@@ -44,10 +44,23 @@ class BelowUpgradeFloor(RuntimeError):
     """A substrate or an archive is older than this build upgrades."""
 
 
+def _gap_reasons(conn: sqlite3.Connection) -> None:
+    conn.execute("ALTER TABLE knowledge_gaps ADD COLUMN closing_reason TEXT")
+    conn.execute(
+        "UPDATE knowledge_gaps SET closing_reason = ("
+        "SELECT c.reason FROM curation_attempts c WHERE c.item_id = knowledge_gaps.id "
+        "AND c.outcome IN ('resolved', 'not_applicable') "
+        "AND c.attempted_by = COALESCE(knowledge_gaps.resolved_by, knowledge_gaps.dismissed_by)) "
+        "WHERE resolved_at IS NOT NULL OR dismissed_at IS NOT NULL"
+    )
+
+
 # Ordered registry. Tuple format: (target_version, migration_fn), with every
 # target above `FLOOR_VERSION`. The runner bumps `user_version` to the target
 # after each one commits.
-MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = []
+MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
+    (33, _gap_reasons)
+]
 
 CURRENT_VERSION: int = MIGRATIONS[-1][0] if MIGRATIONS else FLOOR_VERSION
 

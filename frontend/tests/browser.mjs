@@ -415,6 +415,23 @@ async function readerAndDegradedSearch() {
   await button('Retry search').waitFor({ state: 'hidden' });
 }
 
+async function gapDecision() {
+  const { gap_id } = await post('/report-knowledge-gap', { text: 'Missing exchange rate' });
+  await go('gaps');
+  await page.getByLabel('Search gaps').fill('exchange rate');
+  await button('Search').click();
+  await page.getByRole('link', { name: 'Gap ' + gap_id }).click();
+  await button('Propose correction').click();
+  await page.getByLabel('New statement', { exact: true }).fill('The exchange rate is fixed.');
+  await button('Stage correction').click();
+  await page.getByRole('link', { name: 'Review staged correction' }).waitFor();
+  await page.getByLabel('Closing reason').fill('Tracked in the billing guide');
+  await button('Dismiss').click();
+  await page.getByText(/dismissed .*Tracked in the billing guide/).waitFor();
+  await button('Reopen').click();
+  await button('Resolve').waitFor();
+}
+
 async function homeRetry() {
   await page.route('**/api/queue-summary*', route => route.fulfill({ status: 503 }), { times: 1 });
   await go('');
@@ -437,6 +454,7 @@ try {
   await browseAndReturn();
   await recoverSession();
   await protectForms();
+  await gapDecision();
   await readerAndDegradedSearch();
   assert.deepEqual(errors, []);
   console.log('Browser journeys passed');

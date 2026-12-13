@@ -323,15 +323,27 @@ export interface KnowledgeGap {
   created_at: string; created_by: string | null;
   resolved_at: string | null; resolved_by: string | null;
   dismissed_at: string | null; dismissed_by: string | null;
-  // Why a curation agent resolved or dismissed it.
+  // Why a person or agent closed it.
   closing_reason: string | null;
   // What the report came from, when the reporter named it.
   draft_id: string | null; statement_id: string | null; document_id: string | null;
 }
 export const knowledgeGaps = {
-  // can_write: whether the caller may resolve, dismiss or reopen a report.
-  list: () => getJSON<{ gaps: KnowledgeGap[]; can_write: boolean }>('/api/knowledge-gaps'),
-  update: (id: string, action: GapAction) => patchJSON<{ gap: KnowledgeGap }>(`/api/knowledge-gaps/${enc(id)}`, { action }).then(r => r.gap),
+  list: (status: GapStatus | 'all', query: string, page: number, id: string | undefined, signal: AbortSignal) => {
+    const params = new URLSearchParams(id ? { gap_id: id } : { status, query, page: String(page) });
+    return getJSON<{ gaps: KnowledgeGap[]; can_write: boolean; counts: Partial<Record<GapStatus | 'all', number>> }>('/api/knowledge-gaps?' + params, signal);
+  },
+  update: (gap: KnowledgeGap, action: GapAction, reason: string) =>
+    patchJSON<{ gap: KnowledgeGap }>('/api/knowledge-gaps/' + enc(gap.id), { action, reason, expected_status: gap.status }).then(r => r.gap),
+  propose: async (gap: KnowledgeGap, text: string, kind: string, original?: string) => {
+    const { draft_id } = await postJSON<{ draft_id: string }>('/open-draft', { title: 'Correction for gap ' + gap.id });
+    if (!draft_id) throw new Error('Could not open a proposal.');
+    const result = gap.statement_id
+      ? await postJSON<Written>('/replace-text', { draft_id, id: gap.statement_id, text, expected_text: original })
+      : await postJSON<Written>('/upsert-statement', { draft_id, text, kind, links: [] });
+    if (!result?.queued) throw new Error('Check the draft before trying again.');
+    return draft_id;
+  },
   report: (text: string) => postJSON<unknown>('/report-knowledge-gap', { text }),
 };
 

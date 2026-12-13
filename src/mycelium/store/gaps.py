@@ -45,32 +45,13 @@ def resolve_draft_gaps(
     return cursor.rowcount
 
 
-#: The reason a curation agent gave when it resolved or dismissed the gap
-#: and the gap still stands as it left it.
-_CLOSING_REASON = (
-    "(SELECT c.reason FROM curation_attempts c WHERE c.item_id = knowledge_gaps.id "
-    "AND c.outcome IN ('resolved', 'not_applicable') "
-    "AND c.attempted_by = COALESCE(knowledge_gaps.resolved_by, "
-    "knowledge_gaps.dismissed_by)) AS closing_reason"
-)
-_GAP_COLUMNS = (
-    "id, text, created_at, created_by, resolved_at, resolved_by, "
-    "dismissed_at, dismissed_by, draft_id, statement_id, document_id, "
-    + _CLOSING_REASON
-)
-
-_GAP_STATUS_FILTERS = {
-    "all": "",
-    "open": "WHERE resolved_at IS NULL AND dismissed_at IS NULL",
-    "resolved": "WHERE resolved_at IS NOT NULL",
-    "dismissed": "WHERE dismissed_at IS NOT NULL",
-}
+_STATUS = "CASE WHEN resolved_at IS NOT NULL THEN 'resolved' WHEN dismissed_at IS NOT NULL THEN 'dismissed' ELSE 'open' END"
 
 
 def count_open_gaps(conn: sqlite3.Connection) -> int:
     return int(
         conn.execute(
-            f"SELECT COUNT(*) FROM knowledge_gaps {_GAP_STATUS_FILTERS['open']}"
+            "SELECT COUNT(*) FROM knowledge_gaps WHERE resolved_at IS NULL AND dismissed_at IS NULL"
         ).fetchone()[0]
     )
 
@@ -78,23 +59,66 @@ def count_open_gaps(conn: sqlite3.Connection) -> int:
 def list_knowledge_gaps(
     conn: sqlite3.Connection, status: str = "all"
 ) -> list[sqlite3.Row]:
-    """Gap reports newest first. The status column is virtual — derived from
-    which terminal timestamp is set — so `status` filters on those."""
-    where = _GAP_STATUS_FILTERS[status]
-    return conn.execute(
-        f"SELECT {_GAP_COLUMNS} FROM knowledge_gaps {where} ORDER BY created_at DESC"
-    ).fetchall()
+    return gap_page(conn, status, "", None, None)[0]
+
+
+def gap_page(
+    conn: sqlite3.Connection,
+    status: str,
+    query: str,
+    gap_id: str | None,
+    page: int | None,
+) -> tuple[list[sqlite3.Row], dict[str, int]]:
+    where = "WHERE 1"
+    params: list[str] = []
+    if gap_id:
+        where += " AND id = ?"
+        params.append(gap_id)
+    if query:
+        fields = (
+            "text",
+            "id",
+            "created_by",
+            "statement_id",
+            "document_id",
+            "draft_id",
+            "closing_reason",
+        )
+        where += (
+            " AND ("
+            + " OR ".join(f"instr(lower({field}),lower(?))" for field in fields)
+            + ")"
+        )
+        params.extend([query] * len(fields))
+    counts = dict(
+        conn.execute(
+            f"SELECT {_STATUS}, COUNT(*) FROM knowledge_gaps {where} GROUP BY 1", params
+        )
+    )
+    counts["all"] = sum(counts.values())
+    if status != "all":
+        where += f" AND {_STATUS} = ?"
+        params.append(status)
+    sql = f"SELECT * FROM knowledge_gaps {where} ORDER BY created_at DESC, id"
+    if page is not None:
+        sql += " LIMIT 30 OFFSET ?"
+        return conn.execute(sql, (*params, (page - 1) * 30)).fetchall(), counts
+    return conn.execute(sql, params).fetchall(), counts
 
 
 def get_knowledge_gap(conn: sqlite3.Connection, gap_id: str) -> sqlite3.Row | None:
     row: sqlite3.Row | None = conn.execute(
-        f"SELECT {_GAP_COLUMNS} FROM knowledge_gaps WHERE id = ?", (gap_id,)
+        "SELECT * FROM knowledge_gaps WHERE id = ?", (gap_id,)
     ).fetchone()
     return row
 
 
 def set_knowledge_gap_status(
-    conn: sqlite3.Connection, gap_id: str, action: str, actor: str | None
+    conn: sqlite3.Connection,
+    gap_id: str,
+    action: str,
+    actor: str | None,
+    reason: str | None = None,
 ) -> sqlite3.Row:
     """Apply `resolve` / `dismiss` / `reopen` to a gap and return the updated
     row. Resolving clears any dismissal and vice versa; reopening clears both.
@@ -103,20 +127,20 @@ def set_knowledge_gap_status(
     if action == "resolve":
         conn.execute(
             "UPDATE knowledge_gaps SET resolved_at = ?, resolved_by = ?, "
-            "dismissed_at = NULL, dismissed_by = NULL WHERE id = ?",
-            (now, actor, gap_id),
+            "dismissed_at = NULL, dismissed_by = NULL, closing_reason = ? WHERE id = ?",
+            (now, actor, reason, gap_id),
         )
     elif action == "dismiss":
         conn.execute(
             "UPDATE knowledge_gaps SET dismissed_at = ?, dismissed_by = ?, "
-            "resolved_at = NULL, resolved_by = NULL WHERE id = ?",
-            (now, actor, gap_id),
+            "resolved_at = NULL, resolved_by = NULL, closing_reason = ? WHERE id = ?",
+            (now, actor, reason, gap_id),
         )
     elif action == "reopen":
         conn.execute(
             "UPDATE knowledge_gaps SET resolved_at = NULL, resolved_by = NULL, "
-            "dismissed_at = NULL, dismissed_by = NULL WHERE id = ?",
-            (gap_id,),
+            "dismissed_at = NULL, dismissed_by = NULL, closing_reason = ? WHERE id = ?",
+            (None, gap_id),
         )
     else:
         raise ValueError("action must be one of: resolve, dismiss, reopen")

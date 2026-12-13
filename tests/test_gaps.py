@@ -204,3 +204,35 @@ def test_only_a_real_writer_changes_a_gaps_status(tmp_path, monkeypatch):
             headers=bearers["writer"],
         )
         assert r.status_code == 200
+
+
+def test_search_page_and_competing_decisions(tmp_path, monkeypatch):
+    client = _app(tmp_path, monkeypatch, auth_mode="off")
+    with client:
+        for i in range(31):
+            server.report_knowledge_gap(f"Invoice {i}")
+        server.report_knowledge_gap("Unrelated")
+        data = client.get("/api/knowledge-gaps?query=invoice&page=2").json()
+        assert data["counts"] == {"open": 31, "all": 31}
+        [gap] = data["gaps"]
+        url = "/api/knowledge-gaps/" + gap["id"]
+        decision = {
+            "action": "dismiss",
+            "reason": "  Duplicate  ",
+            "expected_status": "open",
+        }
+        assert (
+            client.patch(url, json=decision).json()["gap"]["closing_reason"]
+            == "Duplicate"
+        )
+        assert (
+            client.patch(url, json={**decision, "action": "resolve"}).status_code == 409
+        )
+        [saved] = client.get(
+            "/api/knowledge-gaps", params={"gap_id": gap["id"]}
+        ).json()["gaps"]
+        assert saved["status"] == "dismissed"
+        assert (
+            client.patch(url, json={"action": "reopen"}).json()["gap"]["closing_reason"]
+            is None
+        )

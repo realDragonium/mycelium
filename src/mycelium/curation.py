@@ -834,6 +834,7 @@ def release(
                     item_id,
                     "resolve" if outcome == "resolved" else "dismiss",
                     claimant,
+                    reason,
                 )
             elif kind == "duplicate" and outcome == "not_applicable":
                 pair = item_id.split("~")
