@@ -4,10 +4,10 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { draftReviewProviderName } from './ai-settings';
 import { GraphView } from './graph';
-import { EmptyState, useCanWrite, useMe, I, KindTag, LinkTag, LoadError, Loading, Notice, PageHeader, formatDate, relTime } from './lib';
+import { RecordIndex, useRecordIndex, EmptyState, useCanWrite, useMe, I, KindTag, LinkTag, LoadError, Loading, Notice, PageHeader, formatDate, relTime } from './lib';
 import { canLeave, hasUnsavedChanges, Link, useRouter, useUnsavedChanges, type DraftFilter, type Route } from './router';
 import { HttpError, deleteJSON, enc, errorMessage, getJSON, patchJSON, postJSON } from './api';
-import { buildIndex, invalidateSubstrate, substrate, type Entity, type EntityLink, type Link as SubstrateLink, type Name, type Statement, type SubstrateData } from './data';
+import { buildIndex, invalidateSubstrate, fromWire, type RawDump, type Entity, type EntityLink, type Link as SubstrateLink, type Name, type Statement, type SubstrateData } from './data';
 import { dataOf, useAsync, useOnSettingsSaved } from './use-async';
 
 /* ============================ wire shapes ============================ */
@@ -58,7 +58,7 @@ interface Decision {
   reason: string | null; evidence: Evidence[]; corrections: unknown[];
 }
 type Draft = Omit<DraftSummary, 'review_assessment'> & {
-  revision: number;
+  revision: number; knowledge_version: string; context: RawDump;
   records?: { kind: 'statement' | 'entity'; id: string }[];
   ops: DraftOp[]; review_assessment: Assessment | null; source: DraftSource | null; decided_by: string | null; decisions: Decision[];
 };
@@ -73,12 +73,12 @@ interface ReviewSettings { mode: string; can_review: boolean; provider?: string 
 
 const drafts = {
   list: () => getJSON<{ drafts: DraftSummary[] }>('/api/drafts?status=all').then(r => r.drafts),
-  get: (id: string) => getJSON<{ draft: Draft }>(`/api/drafts/${enc(id)}`).then(r => r.draft),
+  get: (id: string) => getJSON<{ draft: Draft }>(`/api/drafts/${enc(id)}?preview=true`).then(r => r.draft),
   act: (draft: Draft, action: 'submit' | 'withdraw' | 'approve' | 'reject' | 'review') =>
-    postJSON<unknown>(`/api/drafts/${enc(draft.id)}/${action}${action === 'review' ? '' : '?expected_revision=' + draft.revision}`),
+    postJSON<unknown>(`/api/drafts/${enc(draft.id)}/${action}${action === 'review' ? '' : '?expected_revision=' + draft.revision + (action === 'approve' ? '&expected_knowledge=' + draft.knowledge_version : '')}`),
   reopen: (id: string, reason: string) => postJSON<unknown>(`/api/drafts/${enc(id)}/reopen`, { reason }),
   answer: (id: string, runId: string, answer: string) => postJSON<unknown>(`/api/drafts/${enc(id)}/review/answer`, { run_id: runId, answer }),
-  accept: (id: string, runId: string, corrections: Correction[]) => postJSON<unknown>(`/api/drafts/${enc(id)}/review/accept`, { run_id: runId, corrections }),
+  accept: (id: string, runId: string, corrections: Correction[], version: string) => postJSON<unknown>(`/api/drafts/${enc(id)}/review/accept`, { run_id: runId, corrections, expected_knowledge: version }),
   discardOp: (id: string, ref: string, revision: number) => deleteJSON<unknown>(`/api/drafts/${enc(id)}/ops/${enc(ref)}?expected_revision=${revision}`),
   editOp: (id: string, ref: string, payload: Payload, revision: number) => patchJSON<unknown>(`/api/drafts/${enc(id)}/ops/${enc(ref)}`, { payload, expected_revision: revision }),
   reviewSettings: () => getJSON<ReviewSettings>('/api/draft-review/settings'),
@@ -172,17 +172,11 @@ function categoryOf(op: DraftOp): Category | null {
   return null;
 }
 
-function routeFor(id: string): Route | null {
-  if (substrate.index.entities[id]) return { view: 'entity', id };
-  if (substrate.index.statements[id]) return { view: 'statement', id };
-  return null;
-}
-
 function Ref({ id }: { id: unknown }) {
   const key = str(id);
-  const idx = substrate.index;
+  const idx = useRecordIndex();
   const label = idx.statements[key]?.title || idx.entities[key]?.name || key;
-  const to = routeFor(key);
+  const to: Route | null = idx.entities[key] ? { view: 'entity', id: key } : idx.statements[key] ? { view: 'statement', id: key } : null;
   return to ? <Link to={to} className="lp" title={label}>{label}</Link> : <span className="lp" title={label}>{label}</span>;
 }
 
@@ -198,21 +192,51 @@ function KV({ obj }: { obj: Payload }) {
   return <div className="op-kv">{entries.map(([k, v]) => <span key={k}><span className="k">{k}</span> {str(v)}</span>)}</div>;
 }
 
+function LinkChanges({ op }: { op: DraftOp }) {
+  const idx = useRecordIndex();
+  const id = str(op.payload.id);
+  const items = op.kind === 'upsert_statements' ? arr(op.payload.statements) : [op.payload];
+  const lines: ReactNode[] = [];
+  const edge = (label: string, from: string, type: string, to: string, when?: unknown) => {
+    lines.push(<div className="op-link-line" key={lines.length}>
+      <strong>{label}</strong><Ref id={from} /><LinkTag type={type} hasWhen={!!when} /> → <Ref id={to} />
+      {!!when && <code>when {JSON.stringify(when)}</code>}
+    </div>);
+  };
+  if (op.kind === 'delete_statement') {
+    for (const l of [...(idx.outgoing[id] || []), ...(idx.incoming[id] || [])]) edge('Remove', l.from, l.link_type, l.to, l.when);
+  }
+  if (op.kind === 'upsert_statement' || op.kind === 'upsert_statements') {
+    items.forEach((item, i) => {
+      const source = id || (op.kind === 'upsert_statements' ? '@' + i : 'New statement');
+      const current = idx.outgoing[source] || [];
+      const next = arr(item.links);
+      const same = (l: SubstrateLink, n: Payload) => l.to === n.to_id && l.link_type === n.link_type
+        && JSON.stringify(l.when ?? null) === JSON.stringify(n.when ?? null);
+      for (const l of current) if (!next.some(n => same(l, n))) edge('Remove', source, l.link_type, l.to, l.when);
+      for (const n of next) if (!current.some(l => same(l, n))) edge('Add', source, str(n.link_type), str(n.to_id), n.when);
+      for (const n of arr(item.incoming_links)) edge('Add incoming', str(n.from_id), str(n.link_type), source, n.when);
+    });
+  }
+  return <>{lines}</>;
+}
+
 function UpdatePreview({ op }: { op: DraftOp }) {
   const p = op.payload;
+  const idx = useRecordIndex();
   const changes: [string, string, string][] = [];
   if (op.kind === 'upsert_entity') {
     const name = str(p.name).toLowerCase();
-    const match = substrate.data.names.find(n => n.text.toLowerCase() === name);
-    const current = match && substrate.index.entities[match.entity];
+    const match = Object.values(idx.namesByEntity).flat().find(n => n.text.toLowerCase() === name);
+    const current = match && idx.entities[match.entity];
     if (current) changes.push(['Description', current.description, str(p.description)]);
   } else if (['upsert_statement', 'patch_statement', 'replace_text'].includes(op.kind)) {
-    const current = substrate.index.statements[str(p.id)];
+    const current = idx.statements[str(p.id)];
     if (current) {
       if (p.text != null) changes.push(['Text', current.text, str(p.text)]);
       if (p.kind != null) changes.push(['Kind', current.kind, str(p.kind)]);
       if ('system' in p) {
-        const label = (id: string) => substrate.index.entities[id]?.name || id || 'Our product';
+        const label = (id: string) => idx.entities[id]?.name || id || 'Our product';
         changes.push(['System', label(current.system || ''), label(str(p.system))]);
       }
     }
@@ -255,13 +279,15 @@ function OpBody({ op }: { op: DraftOp }) {
       return <><div className="op-ent-name">{str(p.name)}</div><div className="op-ent-desc">{str(p.description)}</div></>;
     case 'upsert_name':
       return <div className="op-name-line"><span className="alias-q">“{str(p.text)}”</span><span className="arr">→</span><Ref id={p.entity_id} /></div>;
+    case 'remove_links':
     case 'add_links':
       return <>{arr(p.links).map((l, i) => (
-        <div key={i} className="op-link-line"><Ref id={l.from_id} /><LinkTag type={str(l.link_type)} hasWhen={!!l.when} /><Ref id={l.to_id} /></div>
+        <div key={i} className="op-link-line"><strong>{op.kind === 'add_links' ? 'Add' : 'Remove'}</strong><Ref id={l.from_id} /><LinkTag type={str(l.link_type)} hasWhen={!!l.when} /><Ref id={l.to_id} />{!!l.when && <code>when {JSON.stringify(l.when)}</code>}</div>
       ))}</>;
+    case 'remove_entity_links':
     case 'add_entity_links':
       return <>{arr(p.links).map((l, i) => (
-        <div key={i} className="op-link-line"><Ref id={l.from_entity_id ?? l.from_id} /><LinkTag type={str(l.link_type)} /><Ref id={l.to_entity_id ?? l.to_id} /></div>
+        <div key={i} className="op-link-line"><strong>{op.kind === 'add_entity_links' ? 'Add' : 'Remove'}</strong><Ref id={l.from_entity_id ?? l.from_id} /><LinkTag type={str(l.link_type)} /><Ref id={l.to_entity_id ?? l.to_id} /></div>
       ))}</>;
     case 'merge_statements':
       return <div className="op-link-line"><Ref id={p.from_id} /><span className="arr">⤳ merge into</span><Ref id={p.into_id} /></div>;
@@ -300,7 +326,10 @@ function OpCard({ op, editable, busy, onDiscard, onSave }: {
   op: DraftOp; editable: boolean; busy: boolean; onDiscard: () => void; onSave: (payload: Payload) => Promise<boolean>;
 }) {
   const [json, setJson] = useState<string | null>(null);
-  useUnsavedChanges(json !== null && json !== JSON.stringify(op.payload, null, 2), op.operation_ref);
+  const saved = JSON.stringify(op.payload, null, 2);
+  const [base, setBase] = useState(saved);
+  const conflict = json !== null && saved !== base;
+  useUnsavedChanges(json !== null && json !== saved, op.operation_ref);
   const [parseErr, setParseErr] = useState<string | null>(null);
   const save = async () => {
     let parsed: unknown;
@@ -311,23 +340,25 @@ function OpCard({ op, editable, busy, onDiscard, onSave }: {
   return (
     <div className="op">
       <div className="op-head">
-        <span className="op-plus">+</span>
+        <span className="op-plus">{/^(remove|delete)_/.test(op.kind) ? '−' : op.payload.id || op.kind.startsWith('merge_') ? '↻' : '+'}</span>
         <span className="op-type">{op.kind}</span>
         <span className="op-seq">op {String(op.seq).padStart(2, '0')}</span>
         <span className="op-spacer" />
         {editable && json == null && <>
-          <button className="btn ghost xs" disabled={busy} onClick={() => { setParseErr(null); setJson(JSON.stringify(op.payload, null, 2)); }} title="Edit this operation's payload as JSON">Edit</button>
+          <button className="btn ghost xs" disabled={busy} onClick={() => { setParseErr(null); setBase(saved); setJson(saved); }} title="Edit this operation's payload as JSON">Edit</button>
           <button className="op-discard" disabled={busy} title="Discard this operation" aria-label={`Discard operation ${op.seq}`} onClick={onDiscard}>✕</button>
         </>}
       </div>
       <div className="op-body">
-        {json == null ? <>{editable ? <UpdatePreview op={op} /> : <OpBody op={op} />}{op.evidence.length > 0 && <EvidenceList items={op.evidence} />}</> : (
+        {json == null ? <>{editable ? <UpdatePreview op={op} /> : <OpBody op={op} />}<LinkChanges op={op} />{op.evidence.length > 0 && <EvidenceList items={op.evidence} />}</> : (
           <div className="stack-sm">
-            <textarea className="code-input" value={json} spellCheck={false} rows={10} aria-label={`Payload of operation ${op.seq}`}
+            {conflict && <Notice tone="warn"><div>This operation changed. Compare your edit with the latest saved payload.
+              <pre className="code">{saved}</pre></div></Notice>}
+            <textarea disabled={busy} className="code-input" value={json} spellCheck={false} rows={10} aria-label={`Payload of operation ${op.seq}`}
               onChange={e => { setJson(e.target.value); setParseErr(null); }} />
             {parseErr && <p className="form-error" role="alert">{parseErr}</p>}
             <div className="row gap-sm">
-              <button className="btn primary sm" disabled={busy} onClick={save}>Save payload</button>
+              <button className="btn primary sm" disabled={busy || !editable} onClick={save}>{conflict ? 'Save over latest payload' : 'Save payload'}</button>
               <button className="btn ghost sm" disabled={busy} onClick={() => setJson(null)}>Cancel</button>
             </div>
           </div>
@@ -362,6 +393,8 @@ function scopedSubstrate(ops: DraftOp[], full: SubstrateData): SubstrateData {
         synthEnts.push({ id, name: str(p.name), description: str(p.description) });
         synthNames.push({ id: newId('nam'), text: str(p.name), entity: id });
       }
+    } else if (['upsert_statement', 'replace_text', 'patch_statement'].includes(op.kind) && p.id) {
+      touchedStm.add(str(p.id));
     } else if (op.kind === 'upsert_statement') {
       const id = newId('stm');
       const mentions = (Array.isArray(p.mentions) ? p.mentions : []).map(str);
@@ -374,12 +407,12 @@ function scopedSubstrate(ops: DraftOp[], full: SubstrateData): SubstrateData {
       if (p.source_id) touchedEnt.add(str(p.source_id));
       if (p.target_id) touchedEnt.add(str(p.target_id));
     } else if (op.kind === 'add_links' || op.kind === 'remove_links') {
-      for (const l of arr(p.links)) { touch(str(l.from_id)); touch(str(l.to_id)); synthLinks.push({ from: str(l.from_id), to: str(l.to_id), link_type: str(l.link_type) }); }
+      for (const l of arr(p.links)) { touch(str(l.from_id)); touch(str(l.to_id)); if (op.kind === 'add_links') synthLinks.push({ from: str(l.from_id), to: str(l.to_id), link_type: str(l.link_type) }); }
     } else if (op.kind === 'add_entity_links' || op.kind === 'remove_entity_links') {
       for (const l of arr(p.links)) {
         const from = str(l.from_entity_id ?? l.from_id), to = str(l.to_entity_id ?? l.to_id);
         touchedEnt.add(from); touchedEnt.add(to);
-        synthEntLinks.push({ from, to, link_type: str(l.link_type) });
+        if (op.kind === 'add_entity_links') synthEntLinks.push({ from, to, link_type: str(l.link_type) });
       }
     }
   }
@@ -411,8 +444,8 @@ function scopedSubstrate(ops: DraftOp[], full: SubstrateData): SubstrateData {
   };
 }
 
-function DraftGraph({ ops }: { ops: DraftOp[] }) {
-  const scoped = useMemo(() => scopedSubstrate(ops, substrate.data), [ops]);
+function DraftGraph({ ops, context }: { ops: DraftOp[]; context: SubstrateData }) {
+  const scoped = useMemo(() => scopedSubstrate(ops, context), [ops, context]);
   const index = useMemo(() => buildIndex(scoped), [scoped]);
   if (scoped.entities.length + scoped.statements.length === 0) return <p className="muted small">Nothing to draw yet.</p>;
   return <div className="draft-graph"><GraphView data={scoped} index={index} embedded /></div>;
@@ -465,8 +498,8 @@ function ReviewerQuestion({ draftId, assessment, onAnswered, onMoved }: {
 }
 
 /* ============================ corrections held for a curator ============================ */
-function HeldCorrections({ draftId, assessment, canApprove, onApplied, onMoved }: {
-  canApprove: () => boolean;
+function HeldCorrections({ draftId, assessment, version, canApprove, onApplied, onMoved }: {
+  version: string; canApprove: () => boolean;
   draftId: string; assessment: Assessment; onApplied: () => void; onMoved: (message: string) => void;
 }) {
   const [chosen, setChosen] = useState<{ on: boolean; c: Correction }[]>(() => assessment.corrections.map(c => ({ on: true, c })));
@@ -477,9 +510,9 @@ function HeldCorrections({ draftId, assessment, canApprove, onApplied, onMoved }
   const apply = async () => {
     if (busy || !picked.length || !canApprove()) return;
     setBusy(true); setError(null);
-    try { await drafts.accept(draftId, assessment.run_id, picked); onApplied(); }
+    try { await drafts.accept(draftId, assessment.run_id, picked, version); onApplied(); }
     catch (ex) {
-      if (ex instanceof HttpError && ex.status === 400 && /reload|changed|again/.test(ex.message)) onMoved(`The corrections were not applied (${ex.message.replace(/\.$/, '')}). The draft has been reloaded to show where it stands.`);
+      if (ex instanceof HttpError && (ex.status === 409 || (ex.status === 400 && /reload|changed|again/.test(ex.message)))) onMoved(`The corrections were not applied (${ex.message.replace(/\.$/, '')}). The draft has been reloaded to show where it stands.`);
       else setError(errorMessage(ex, 'The corrections could not be applied.'));
     } finally { setBusy(false); }
   };
@@ -560,6 +593,8 @@ export function DraftReview({ id, queueFilter = 'active', refreshQueue }: { id: 
   const [moved, setMoved] = useState<string | null>(null);
   const [rejections, setRejections] = useState<RejectedStatement[]>([]);
   const draft = dataOf(draftQ.state);
+  const context = useMemo(() => draft && fromWire(draft.context), [draft]);
+  const idx = useMemo(() => context && buildIndex(context), [context]);
   const settings = settingsQ.state.status === 'ready' ? settingsQ.state.data : null;
 
   // Review settings change elsewhere (Settings, another tab): re-read them
@@ -585,7 +620,7 @@ export function DraftReview({ id, queueFilter = 'active', refreshQueue }: { id: 
     if (draft?.decided_at) refreshQueue();
   }, [draft?.status, draft?.decided_at, refreshQueue]);
 
-  if (!draft) {
+  if (!draft || !context || !idx) {
     if (draftQ.state.status === 'error') return <main className="page narrow"><LoadError error={draftQ.state.error} what="this draft" onRetry={reloadDraft} /></main>;
     return <main className="page narrow"><Loading what={`draft ${id}`} /></main>;
   }
@@ -595,7 +630,7 @@ export function DraftReview({ id, queueFilter = 'active', refreshQueue }: { id: 
     try { await action(); reloadDraft(); after?.(); return true; }
     catch (e) {
       if (e instanceof HttpError && e.status === 409) {
-        setMoved('The draft changed or is being applied. Review the latest version before trying again.');
+        setMoved(e.message.includes('affected knowledge') ? e.message : 'The draft changed or is being applied. Review the latest version before trying again.');
         reloadDraft();
       } else {
         setError(label + ' failed. ' + errorMessage(e));
@@ -643,7 +678,7 @@ export function DraftReview({ id, queueFilter = 'active', refreshQueue }: { id: 
   const sourceRepositoryPath = source?.repository.split('/').map(segment => encodeURIComponent(segment)).join('/');
 
   return (
-    <main className="page">
+    <RecordIndex.Provider value={idx}><main className="page">
       <PageHeader eyebrow={<Link to={{ view: 'drafts', filter: queueFilter }}>← Drafts</Link>}
         title={draft.title || draft.id}
         blurb={<span className="mono small">{draft.id} · {ops.length} operation{ops.length === 1 ? '' : 's'} · created {formatDate(draft.created_at)}{draft.created_by ? ` by ${draft.created_by.slice(0, 8)}` : ''}</span>}
@@ -656,7 +691,7 @@ export function DraftReview({ id, queueFilter = 'active', refreshQueue }: { id: 
         <h2 className="section-label">Applied knowledge</h2>
         <div className="row gap-sm" style={{ flexWrap: 'wrap' }}>{draft.records.map(record =>
           <Link className="btn sm" key={record.id} to={{ view: record.kind, id: record.id }}>
-            Open {record.kind} · {substrate.index.entities[record.id]?.name || substrate.index.statements[record.id]?.title || record.id}
+            Open {record.kind} · {idx.entities[record.id]?.name || idx.statements[record.id]?.title || record.id}
           </Link>)}</div>
       </section>}
       {(draft.status === 'rejected' || draft.status === 'withdrawn') && <Notice>{draft.status === 'rejected' ? 'Rejected' : 'Withdrawn'} {relTime(draft.decided_at)}{draft.decided_by ? ` by ${draft.decided_by}` : ''}. The draft is closed without applying its operations{ops.some(o => o.kind === 'alias_suggestion') ? '; aliases accepted earlier stay recorded in Names & aliases' : ''}.</Notice>}
@@ -673,7 +708,7 @@ export function DraftReview({ id, queueFilter = 'active', refreshQueue }: { id: 
           onAnswered={() => { setMoved(null); reloadDraft(); }} onMoved={m => { setMoved(m); reloadDraft(); }} />
       )}
       {curator && heldForCurator(draft.review_assessment) && draft.review_assessment && !draft.review_assessment.stale && draft.status === 'submitted' && (
-        <HeldCorrections canApprove={canApprove} key={draft.review_assessment.run_id} draftId={id} assessment={draft.review_assessment}
+        <HeldCorrections version={draft.knowledge_version} canApprove={canApprove} key={draft.review_assessment.run_id} draftId={id} assessment={draft.review_assessment}
           onApplied={() => { invalidateSubstrate(); setMoved(null); reloadDraft(); }} onMoved={m => { setMoved(m); reloadDraft(); }} />
       )}
       {!!draft.review_assessment?.answers?.length && <PastAnswers answers={draft.review_assessment.answers} />}
@@ -689,11 +724,11 @@ export function DraftReview({ id, queueFilter = 'active', refreshQueue }: { id: 
             <span className="spacer" />
             {ops.length > 0 && <button className="btn ghost sm" aria-expanded={showGraph} onClick={() => setShowGraph(v => !v)}><I.graph width="14" height="14" />{showGraph ? 'Hide graph' : 'Show graph'}</button>}
           </div>
-          {showGraph && <section className="card"><p className="muted small">The records this draft touches plus one hop of existing context. Drag, zoom and click as in the statement graph.</p><DraftGraph ops={ops} /></section>}
+          {showGraph && <section className="card"><p className="muted small">Current records and nearby links, with proposed additions. See the operation list for removals. Drag, zoom and click as in the statement graph.</p><DraftGraph ops={ops} context={context} /></section>}
           {ops.length === 0 ? <EmptyState title="This draft is empty" blurb="Every operation was discarded." />
             : shown.length === 0 ? <p className="muted mono small">No operations match this filter.</p>
             : <div className="ops">{shown.map(op => (
-              <OpCard key={op.operation_ref + ':' + JSON.stringify(op.payload)} op={op} busy={busy} editable={curator && active && op.kind !== 'alias_suggestion'}
+              <OpCard key={op.operation_ref} op={op} busy={busy} editable={curator && active && op.kind !== 'alias_suggestion'}
                 onDiscard={() => void run('Discard', () => drafts.discardOp(id, op.operation_ref, draft.revision))}
                 onSave={payload => run('Save', () => drafts.editOp(id, op.operation_ref, payload, draft.revision))} />
             ))}</div>}
@@ -745,7 +780,7 @@ export function DraftReview({ id, queueFilter = 'active', refreshQueue }: { id: 
       </div>
       {draft.review_assessment && <AssessmentPanel assessment={draft.review_assessment} />}
       {!active && <p className="hint"><button className="link-btn" onClick={() => go({ view: 'drafts', filter: queueFilter })}>Back to drafts</button></p>}
-    </main>
+    </main></RecordIndex.Provider>
   );
 }
 

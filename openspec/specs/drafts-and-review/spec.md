@@ -925,3 +925,10 @@ The system SHALL return the caller's open draft from `open_draft` when one is op
 #### Scenario: Discarding an unused draft
 - **WHEN** the writer withdraws the draft they opened before staging anything
 - **THEN** the draft is withdrawn and no longer counts among the drafts open with their authors
+
+### Requirement: Review against current knowledge
+The draft screen SHALL load the live records targeted by the draft and show outgoing relationships removed by statement replacement. Approval from the screen, including with suggested corrections, SHALL check that the reviewed knowledge is unchanged before writing.
+
+#### Scenario: Another writer changes a target during review
+- **WHEN** a curator approves a draft whose live target changed since the preview
+- **THEN** the server refuses the stale approval and the screen shows the refreshed comparison

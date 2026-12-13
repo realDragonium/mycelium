@@ -274,6 +274,21 @@ def _knowledge_preconditions(ops: list[sqlite3.Row]) -> list[KnowledgePreconditi
     return out
 
 
+def knowledge_version(records: list[KnowledgePrecondition]) -> str:
+    return _fingerprint([[r["kind"], r["id"], r["fingerprint"]] for r in records])
+
+
+def check_knowledge(draft_id: str, expected: str | None) -> None:
+    from .. import drafts_store
+
+    if expected is not None:
+        ops = drafts_store.list_ops(drafts_db(), draft_id)
+        if knowledge_version(_knowledge_preconditions(ops)) != expected:
+            raise drafts_store.StaleDraftRevisionError(
+                "The affected knowledge changed. Review the latest version before approving."
+            )
+
+
 def _review_knowledge_preconditions(
     ops: list[sqlite3.Row], expected: list[KnowledgePrecondition]
 ) -> list[KnowledgePrecondition]:

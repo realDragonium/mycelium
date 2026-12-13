@@ -1151,6 +1151,26 @@ def test_curator_accepts_the_suggested_corrections(running_app, monkeypatch):
     assert server.list_entities()["entities"][0]["description"] == "Corrected fact"
 
 
+def test_changed_live_target_blocks_held_corrections(running_app, monkeypatch):
+    client, _ = running_app
+    draft_id = _held_draft(monkeypatch)
+    run_id = _result(draft_id)["run_id"]
+    path = f"/api/drafts/{draft_id}"
+    before = client.get(path + "?preview=true").json()["draft"]
+    response = client.post(
+        "/upsert-entity",
+        json={"name": "Review subject", "description": "New live fact"},
+    )
+    assert response.status_code == 200
+    response = client.post(
+        path + "/review/accept",
+        json={"run_id": run_id, "expected_knowledge": before["knowledge_version"]},
+    )
+    assert response.status_code == 409, response.text
+    assert server.get_draft(draft_id)["revision"] == before["revision"]
+    assert server.list_entities()["entities"][0]["description"] == "New live fact"
+
+
 def test_curator_applies_an_edited_suggestion(running_app, monkeypatch):
     client, _ = running_app
     draft_id = _held_draft(monkeypatch)

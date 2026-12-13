@@ -580,3 +580,13 @@ invalid output, and never fall back to another provider. The wire contracts are
 tested with isolated fake responses; live provider access and factual judgment
 have not been validated by those tests.
 
+
+### Manual review in the web app
+
+The preview loads affected records and nearby relationships when you open the draft.
+Review removed links carefully. Updating a whole statement replaces its outgoing links.
+The web app sends the returned knowledge version on approval, including approval with
+corrections. If the live records change, compare the refreshed preview and decide again.
+Conflicting edits to the same operation keep your local text beside the saved payload.
+HTTP clients can request `?preview=true` on draft detail and return `knowledge_version`
+as `expected_knowledge` alongside the draft revision for the same protection.

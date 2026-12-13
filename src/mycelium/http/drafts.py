@@ -70,7 +70,9 @@ def my_open_draft(request: Request) -> dict[str, Any]:
 
 
 @router.get("/api/drafts/{draft_id}")
-def get_draft_detail(draft_id: str, request: Request) -> dict[str, Any]:
+def get_draft_detail(
+    draft_id: str, request: Request, preview: bool = False
+) -> dict[str, Any]:
     _require_principal(request)
     from .. import drafts_store
 
@@ -79,7 +81,22 @@ def get_draft_detail(draft_id: str, request: Request) -> dict[str, Any]:
     if row is None:
         raise HTTPException(status_code=404, detail="draft not found")
     decisions = drafts_store.list_decisions(conn, draft_id)
-    draft = drafts_store.serialize_draft(row, ops=ops, decisions=decisions)
+    draft: dict[str, object] = dict(
+        drafts_store.serialize_draft(row, ops=ops, decisions=decisions)
+    )
+    if preview:
+        from .. import store
+        from ..server import draft_review
+        from ..store.read_models import review_graph
+
+        with store.write_lock():
+            records = draft_review._knowledge_preconditions(ops)
+            draft["knowledge_version"] = draft_review.knowledge_version(records)
+            draft["context"] = review_graph(
+                runtime.db(),
+                {r["id"] for r in records if r["kind"] == "statement"},
+                {r["id"] for r in records if r["kind"] == "entity"},
+            )
     if row["decision"] == "approved":
         return {
             "draft": {**draft, "records": drafts_store.applied_records(conn, draft_id)}
@@ -129,7 +146,10 @@ def submit_draft_http(
 
 @router.post("/api/drafts/{draft_id}/approve")
 def approve_draft(
-    draft_id: str, request: Request, expected_revision: int | None = None
+    draft_id: str,
+    request: Request,
+    expected_revision: int | None = None,
+    expected_knowledge: str | None = None,
 ) -> dict[str, Any]:
     """Replay the draft's ops against the substrate as the curator.
 
@@ -148,6 +168,7 @@ def approve_draft(
             decided_by=p.id,
             note=drafts_store.decision_note(p.id),
             expected_revision=expected_revision,
+            expected_knowledge=expected_knowledge,
         )
     except (
         drafts_store.ActiveApplicationError,

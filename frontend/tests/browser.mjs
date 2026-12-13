@@ -27,6 +27,18 @@ async function reviewDraft() {
   await button('Approve and apply').click();
   await page.getByText(/Review the latest version/).waitFor();
   await page.locator('.ops').getByText(/Workspace export/).first().waitFor();
+  await page.locator('.ops').getByRole('button', { name: 'Edit', exact: true }).click();
+  const local = JSON.stringify({ name: 'Workspace export', description: 'An export.' });
+  const editor = page.locator('.ops textarea');
+  await editor.fill(local);
+  await page.request.patch('/api/drafts/' + draft_id + '/ops/' + queued.operation_ref, {
+    data: { payload: { name: 'Workspace export', description: 'Concurrent edit' } }, failOnStatusCode: true,
+  });
+  await button('Save payload').click();
+  await page.locator('.ops pre').filter({ hasText: 'Concurrent edit' }).waitFor();
+  assert.equal(await editor.inputValue(), local);
+  await button('Save over latest payload').click();
+  await page.locator('.ops').getByText('An export.', { exact: true }).waitFor();
   await button('Approve and apply').click();
   await page.getByText(/The operations were applied/).waitFor();
   await page.getByRole('link', { name: /Open entity/ }).click();
@@ -112,7 +124,7 @@ async function editTwoOperations() {
   const { draft_id } = await post('/open-draft', { title: 'Two changes' });
   for (const name of ['First', 'Second']) await post('/upsert-entity', { draft_id, name, description: name });
   await post('/api/drafts/' + draft_id + '/submit', {});
-  await page.route('**/api/drafts/' + draft_id, async route => {
+  await page.route('**/api/drafts/' + draft_id + '?preview=true', async route => {
     const response = await route.fetch();
     const data = await response.json();
     data.draft.review_assessment = {
@@ -185,6 +197,24 @@ async function browseAndReturn() {
   await page.locator('.r-text').filter({ hasText: 'deposits' }).click();
   await page.waitForURL('**/s/' + statement_id);
   await page.locator('.stmt-head').filter({ hasText: 'deposits' }).waitFor();
+}
+
+async function reviewImpact() {
+  const statement = text => post('/upsert-statement', { text, kind: 'event', links: [] });
+  const { statement_id: target } = await statement('Invoices are exported.');
+  const { statement_id: id } = await post('/upsert-statement', { text: 'Reports are generated.', kind: 'event',
+    links: [{ link_type: 'contains', to_id: target }] });
+  const { draft_id } = await post('/open-draft', { title: 'Update reports' });
+  await post('/upsert-statement', { draft_id, id, text: 'Reports are ready.', kind: 'event', links: [] });
+  await go('drafts/' + draft_id);
+  await page.locator('.op-link-line').filter({ hasText: 'Remove' }).getByText(/Invoices are exported/).waitFor();
+  await post('/replace-text', { id, text: 'Reports include returns.' });
+  await button('Approve and apply').click();
+  await page.getByText(/affected knowledge changed/).waitFor();
+  await page.locator('.review-change').getByText(/Reports include returns/).waitFor();
+  assert.equal((await post('/get-statements', { ids: [id] })).statements[0].text, 'Reports include returns.');
+  await button('Approve and apply').click();
+  await page.getByText(/The operations were applied/).waitFor();
 }
 
 async function safeEditing() {
@@ -292,6 +322,7 @@ try {
   await editTwoOperations();
   await retryDataRefresh();
   await safeEditing();
+  await reviewImpact();
   await browseAndReturn();
   await readerAndDegradedSearch();
   assert.deepEqual(errors, []);
