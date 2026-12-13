@@ -54,6 +54,7 @@ async function ingestAndReview() {
   };
   const next = await submit('Next draft', 'Billing export');
   await go('ingest');
+  await page.getByLabel('Run title').fill('Export update');
   await page.getByLabel('Text to ingest').fill('Workspace export has changed.');
   await button('Extract to draft').click();
   await button('Retry extraction').waitFor();
@@ -63,6 +64,12 @@ async function ingestAndReview() {
   await button('Retry extraction').click();
   const open = page.getByRole('link', { name: /Open draft/ });
   await open.waitFor();
+  await page.getByRole('link', { name: 'Export update', exact: true }).click();
+  await page.waitForURL('**/ingest?run=*');
+  await page.reload();
+  await page.getByText('Extraction completed with warnings').waitFor();
+  await page.getByText(/Inspect warnings/).click();
+  await page.getByText(/Relationship dropped/).waitFor();
   const first = await open.locator('.rc-id').textContent();
   await post('/api/drafts/' + first + '/submit', {});
   await page.reload();

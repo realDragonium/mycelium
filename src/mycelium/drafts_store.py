@@ -56,7 +56,9 @@ CREATE TABLE IF NOT EXISTS ingest_runs (
     reason TEXT,
     draft_id TEXT,
     alias_draft_id TEXT,
-    submitted_for_review INTEGER NOT NULL DEFAULT 0
+    submitted_for_review INTEGER NOT NULL DEFAULT 0,
+    title TEXT,
+    summary TEXT
 );
 CREATE INDEX IF NOT EXISTS ingest_recent ON ingest_runs(requested_by, updated_at DESC);
 
@@ -271,6 +273,10 @@ def reset() -> None:
 
 def migrate(conn: sqlite3.Connection) -> None:
     conn.executescript(DRAFTS_SCHEMA)
+    columns = {r[1] for r in conn.execute("PRAGMA table_info(ingest_runs)")}
+    for column in ("title", "summary"):
+        if column not in columns:
+            conn.execute(f"ALTER TABLE ingest_runs ADD COLUMN {column} TEXT")
     from . import ai_usage, draft_review_store
 
     draft_review_store.migrate(conn)

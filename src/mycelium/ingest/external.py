@@ -25,7 +25,7 @@ from . import loop
 from .config import IngestConfig
 from .connect import Target, config_from_settings, connect_task
 from .draft import InProcessDraftEmitter
-from .schema import DraftCreated, IngestResult, NothingToIngest
+from .schema import DraftCreated, IngestResult, NothingToIngest, summarize
 from .tools import _EMIT_SCHEMA, EMIT_TOOL, emit_tool_def
 from .trace import TraceBuilder
 
@@ -200,7 +200,7 @@ def _close(task: Task, state: LoopState, outcome: IngestResult) -> Submitted:
         response = outcome.model_dump()
         if isinstance(outcome, DraftCreated):
             response["submitted_for_review"] = _auto_submit(outcome.draft_id)
-    kept = {
+    kept: dict[str, JsonValue] = {
         key: response[key]
         for key in (
             "outcome",
@@ -212,6 +212,8 @@ def _close(task: Task, state: LoopState, outcome: IngestResult) -> Submitted:
         )
         if key in response
     }
+    if state.run_id is not None:
+        kept["summary"] = summarize(outcome).model_dump(mode="json")
     failed = isinstance(outcome, NothingToIngest) and outcome.reason.startswith(
         "degraded"
     )

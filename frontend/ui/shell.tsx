@@ -238,7 +238,7 @@ export function App({ me }: { me: Me }) {
   const [version, setVersion] = useState(0);
   const refresh = useCallback(async () => { await refreshSubstrate(); setVersion(v => v + 1); }, []);
   const dataCtx = useMemo(() => ({ version, refresh }), [version, refresh]);
-  const ingestion = useIngestion(route.view === 'ingest' && me.role !== 'reader', refreshQueue);
+  const ingestion = useIngestion(route.view === 'ingest' && me.role !== 'reader' ? route : null, refreshQueue, router.go);
   const [navOpen, setNavOpen] = useState(false);
   const [proposing, setProposing] = useProposeMode(me);
 

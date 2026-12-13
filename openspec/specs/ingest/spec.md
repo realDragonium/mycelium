@@ -260,3 +260,10 @@ The system SHALL track a requested background ingestion across page reloads, tog
 #### Scenario: An outside agent completes the run
 - **WHEN** the requester returns to Ingest after an outside agent has completed extraction
 - **THEN** the history shows the result and links to any drafts the agent created
+
+### Requirement: Inspect extraction results
+The system SHALL offer requester-only run links and paginated ingestion history. Completed extractions SHALL report queued operations, compared records, skipped duplicates and categorized warnings without storing raw traces in history.
+
+#### Scenario: An operation is dropped
+- **WHEN** validation drops a relationship while other changes reach a draft
+- **THEN** the requester can inspect the warning after a reload and still open the draft

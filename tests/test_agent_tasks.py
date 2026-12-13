@@ -892,6 +892,8 @@ def test_an_agent_ingests_text_through_the_loops_floor(client, background):  # n
         [run] = _call(client, requester, "list_ingestions")["runs"]
         assert run["status"] == "done"
         assert run["draft_id"] == followed["result"]["draft_id"]
+        assert run["summary"]["proposed"] == 1
+        assert run["summary"]["compared"] == 1
         assert text not in json.dumps(run)
     draft = client.get(
         f"/api/drafts/{followed['result']['draft_id']}", headers=admin

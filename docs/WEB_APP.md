@@ -183,7 +183,7 @@ tasks. Follow a run to review the error and retry, or open a draft to request
 review. Stopped automations have their own Retry action. Configuration problems
 link to model settings.
 
-Ingest shows your 20 most recently updated runs. Server extraction keeps the
+Ingest shows your runs in pages of 20, newest update first. Give a run a title to find it later. Select a title to open its private link, inspect warnings and see the draft. Existing runs may lack a summary. Server extraction keeps the
 pasted text in the drafts database while pending or failed so you can retry it.
 That database is included in exports. Completing the run clears its copy of
 the text. External tasks keep their existing inputs under the agent task policy.
