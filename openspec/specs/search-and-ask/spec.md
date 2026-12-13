@@ -101,6 +101,10 @@ The system SHALL provide the reader tool `get_statements(ids)` that returns `{st
 ### Requirement: Literal statement grep
 The system SHALL provide the reader tool `grep_statements(query, case_sensitive=False, entity_id, name, kind, match_aliased_mentions=True, limit=50, offset=0)` that matches `query` as a literal substring of statement text, with no wildcard, glob or regex meaning, and returns `{total, statements: [{id, kind, text, matched_via}], missing}` in insertion order. An empty `query` MUST be rejected.
 
+#### Scenario: A large alias-aware result
+- **WHEN** a query matches 10,001 distinct statements, including some matched by both text and alias
+- **THEN** the total is 10,001 and offset 10,000 returns the final statement once
+
 #### Scenario: Wildcard characters are literal
 - **WHEN** a reader greps for "100%"
 - **THEN** only statements containing the literal text "100%" match

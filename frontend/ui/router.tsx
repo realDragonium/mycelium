@@ -17,7 +17,7 @@ export type DraftFilter = 'active' | 'attention' | 'questions' | 'corrections' |
 export type Route =
   | { view: 'home' }
   | { view: 'ask'; query: string }
-  | { view: 'find'; query: string; mode: FindMode }
+  | { view: 'find'; query: string; mode: FindMode; kind?: string; system?: string; page?: number }
   | { view: 'browse' }
   | { view: 'graph'; focus: string | null; all: boolean }
   | { view: 'entities'; focus: string | null; all: boolean }
@@ -49,7 +49,8 @@ export function parseHash(hash: string): Route {
     case 'ask': return { view: 'ask', query: param('q') };
     case 'find': {
       const mode = param('mode');
-      return { view: 'find', query: param('q'), mode: isFindMode(mode) ? mode : 'semantic' };
+      return { view: 'find', query: param('q'), mode: isFindMode(mode) ? mode : 'semantic',
+        kind: param('kind'), system: param('system'), page: mode === 'grep' ? Math.max(1, parseInt(param('page'), 10) || 1) : 1 };
     }
     // The former /ui search was a literal match over records.
     case 'search': return { view: 'find', query: param('q'), mode: 'grep' };
@@ -98,7 +99,7 @@ export function routeToHash(route: Route): string {
   switch (route.view) {
     case 'home': return '#/';
     case 'ask': return `#/ask${query({ q: route.query })}`;
-    case 'find': return `#/find${query({ q: route.query, mode: route.mode })}`;
+    case 'find': return `#/find${query({ q: route.query, mode: route.mode, kind: route.kind, system: route.system, page: route.page && route.page > 1 ? route.page : null })}`;
     case 'browse': return '#/browse';
     case 'graph': return `#/graph${query({ focus: route.focus, all: route.all ? '1' : null })}`;
     case 'entities': return `#/entities${query({ focus: route.focus, all: route.all ? '1' : null })}`;

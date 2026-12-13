@@ -235,11 +235,15 @@ type StatementHit = Pick<FindRow, 'id' | 'kind' | 'text'>;
 type RawScored = StatementHit & { retrieval?: 'keyword' } & ({ score: number } | { matched_via: 'id' });
 type RawGrep = StatementHit & { matched_via: NonNullable<FindRow['via']> };
 
-export async function findStatements(mode: FindMode, query: string, signal?: AbortSignal): Promise<FindRow[]> {
-  const q = query.trim();
-  if (!q) return [];
+export const FIND_SIZE = 80;
+export const statementFilters = (signal: AbortSignal) =>
+  getJSON<{ kinds: Record<string, number>; systems: { id: string | null; name: string | null }[] }>('/api/statement-filters', signal);
+
+export async function findStatements(mode: FindMode, q: string, page: number, kind: string, system: string, signal: AbortSignal) {
+  const criteria = { query: q, kind: kind || null, system: system || null };
   if (mode === 'grep') {
-    const res = await postJSON<{ statements: RawGrep[] }>('/grep-statements', { query: q, limit: 80 }, signal);
+    const res = await postJSON<{ statements: RawGrep[]; total: number }>('/grep-statements',
+      { ...criteria, limit: FIND_SIZE, offset: (page - 1) * FIND_SIZE }, signal);
     const needle = q.toLowerCase();
     const rows = res.statements.map((s): FindRow => {
       const hay = s.text.toLowerCase();
@@ -247,17 +251,17 @@ export async function findStatements(mode: FindMode, query: string, signal?: Abo
       for (let i = hay.indexOf(needle); i !== -1; i = hay.indexOf(needle, i + needle.length)) n++;
       return { id: s.id, kind: s.kind, text: s.text, score: null, via: s.matched_via, occurrences: n };
     });
-    // The id match first, then text hits, then alias-only hits.
-    return rows.sort((a, b) => Number(b.via === 'id') - Number(a.via === 'id') || b.occurrences - a.occurrences);
+    return { rows, total: res.total };
   }
-  const body = mode === 'survey' ? { query: q, limit: 6, decompose: true } : { query: q, limit: 14 };
+  const body = mode === 'survey' ? { ...criteria, limit: 6, decompose: true } : { ...criteria, limit: 14 };
   const list = await postJSON<RawScored[]>('/search-statements', body, signal);
-  return list
+  const rows = list
     .map((s): FindRow => ({
       id: s.id, kind: s.kind, text: s.text, occurrences: 0, retrieval: s.retrieval,
       ...('score' in s ? { score: s.score, via: null } : { score: null, via: s.matched_via }),
     }))
     .sort((a, b) => (b.score ?? Infinity) - (a.score ?? Infinity));
+  return { rows, total: rows.length };
 }
 
 export async function searchEntities(query: string, signal?: AbortSignal, literal = false): Promise<EntityHit[]> {

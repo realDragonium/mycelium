@@ -2,8 +2,9 @@
 // entities whose names match. Shows real scores and never hides the tail.
 import { useCallback, type ReactNode } from 'react';
 import { EditableStatementText, EmptyState, I, KindTag, LoadError, Notice, PageHeader, ScoreMeter, type IconName } from './lib';
-import { Link, useRouter } from './router';
-import { findStatements, searchEntities, type EntityHit, type FindMode, type FindRow } from './api';
+import { Link, useRouter, type Route } from './router';
+import { PageControls, useListPosition } from './pagination';
+import { FIND_SIZE, statementFilters, findStatements, searchEntities, type EntityHit, type FindMode, type FindRow } from './api';
 import { useAsync } from './use-async';
 
 const MODES: Record<FindMode, { name: string; icon: IconName; desc: string; note: ReactNode }> = {
@@ -74,20 +75,24 @@ function EntityStrip({ hits }: { hits: EntityHit[] }) {
   );
 }
 
-export function FindResults({ query, mode }: { query: string; mode: FindMode }) {
+export function FindResults({ query, mode, page = 1, kind = '', system = '' }: Extract<Route, { view: 'find' }>) {
   const { go } = useRouter();
   const m = MODES[mode];
   const q = query.trim();
+  const filters = useAsync(statementFilters);
+  const change = (next: { mode?: FindMode; kind?: string; system?: string; page?: number }) =>
+    go({ view: 'find', query, mode, kind, system, ...next });
   const load = useCallback(async (signal: AbortSignal) => {
-    if (!q) return { rows: [], entities: [], entityError: false };
-    const [rows, entities] = await Promise.all([
-      findStatements(mode, q, signal),
+    if (!q) return { rows: [], total: 0, entities: [], entityError: false };
+    const [result, entities] = await Promise.all([
+      findStatements(mode, q, page, kind, system, signal),
       searchEntities(q, signal, mode === 'grep').catch(() => null),
     ]);
-    return { rows, entities: entities ?? [], entityError: entities === null };
-  }, [mode, q]);
+    return { ...result, entities: entities ?? [], entityError: entities === null };
+  }, [mode, q, kind, system, page]);
   const { state, reload } = useAsync(load);
 
+  useListPosition(state.status === 'ready');
   if (!q) {
     return <main className="page narrow"><EmptyState title="Nothing to find yet" blurb="Type a query and pick a mode. Find returns raw matches with scores; you judge relevance." /></main>;
   }
@@ -103,8 +108,21 @@ export function FindResults({ query, mode }: { query: string; mode: FindMode }) 
   return (
     <main className="page narrow">
       <PageHeader eyebrow="Find" title={<span className="mono">{query}</span>}
-        actions={<span className="count-pill">{state.status === 'loading' ? 'searching…' : `${rows.length} result${rows.length === 1 ? '' : 's'}`}</span>} />
-      <FindLanes mode={mode} onMode={k => go({ view: 'find', query, mode: k })} />
+        actions={<span className="count-pill">{state.status === 'loading' ? 'searching…' : state.status === 'error' ? 'Search unavailable' :
+          mode === 'grep' ? state.data.total + (state.data.total === 1 ? ' matching statement' : ' matching statements') : rows.length + ' ranked results'}</span>} />
+      <FindLanes mode={mode} onMode={mode => change({ mode })} />
+      {filters.state.status === 'error' && <LoadError error={filters.state.error} what="filters" onRetry={filters.reload} />}
+      <div className="filter-row">
+        <select className="input" aria-label="Statement kind" value={kind} onChange={e => change({ kind: e.target.value })}>
+          <option value="">All kinds</option>
+          {Object.keys(filters.state.status === 'ready' ? filters.state.data.kinds : {}).map(k => <option key={k}>{k}</option>)}
+        </select>
+        <select className="input" aria-label="Statement system" value={system} onChange={e => change({ system: e.target.value })}>
+          <option value="">All systems</option><option value="main">Our product</option>
+          {filters.state.status === 'ready' && filters.state.data.systems.map(s => s.id && <option key={s.id} value={s.id}>{s.name || s.id}</option>)}
+        </select>
+        {(kind || system) && <button className="btn sm" onClick={() => change({ kind: '', system: '' })}>Clear filters</button>}
+      </div>
       <div className="find-note"><I.find className="fn-icon" width="15" height="15" /><div>{keyword ? 'Semantic search is unavailable. Showing keyword matches. Scores show the fraction of query words matched.' : m.note}</div></div>
 
       {state.status === 'loading' ? (
@@ -122,13 +140,14 @@ export function FindResults({ query, mode }: { query: string; mode: FindMode }) 
               blurb={mode === 'grep' ? 'Grep is exact. Try Semantic for meaning-based recall, or check the wording.' : 'An empty result is a signal: the knowledge base may not cover this yet.'} />
           ) : (
             <div className="results reveal">
-              {head.map((r, i) => <ResultRow key={r.id} r={r} rank={i + 1} mode={mode} query={query} />)}
+              {head.map((r, i) => <ResultRow key={r.id} r={r} rank={(page - 1) * FIND_SIZE + i + 1} mode={mode} query={query} />)}
               {tail.length > 0 && <>
                 <div className="tail-divider">long tail · {tail.length} weak match{tail.length === 1 ? '' : 'es'} · shown, not hidden</div>
                 {tail.map((r, i) => <ResultRow key={r.id} r={r} rank={head.length + i + 1} mode={mode} query={query} tail />)}
               </>}
             </div>
           )}
+          {mode === 'grep' && <PageControls page={page} size={FIND_SIZE} total={state.data.total} change={page => change({ page })} />}
         </>
       )}
     </main>
