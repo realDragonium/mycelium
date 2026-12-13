@@ -52,6 +52,24 @@ async function editTwoOperations() {
   assert.equal(JSON.parse(await ops.nth(1).getByRole('textbox').inputValue()).description, 'Changed 1');
 }
 
+async function retryDataRefresh() {
+  const { statement_id } = await post('/upsert-statement', { kind: 'event', text: 'Reports include totals.', links: [] });
+  await go('s/' + statement_id);
+  await page.reload();
+  await button('+ add mention').click();
+  await button('new entity').click();
+  await page.getByLabel('Entity name', { exact: true }).fill('Reports');
+  await button('Create entity').click();
+  await page.route('**/api/data', route => route.fulfill({ status: 503 }), { times: 1 });
+  await button('Reload data').click();
+  const error = page.getByText(/Could not reload data/);
+  await error.waitFor();
+  const retry = page.waitForResponse('**/api/data');
+  await button('Reload data').click();
+  assert.equal((await retry).status(), 200);
+  await error.waitFor({ state: 'hidden' });
+}
+
 async function homeRetry() {
   await page.route('**/api/queue-summary*', route => route.fulfill({ status: 503 }), { times: 1 });
   await go('');
@@ -65,6 +83,7 @@ try {
   await homeRetry();
   await reviewDraft();
   await editTwoOperations();
+  await retryDataRefresh();
   assert.deepEqual(errors, []);
   console.log('Browser journeys passed');
 } catch (error) {
