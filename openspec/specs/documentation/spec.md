@@ -138,7 +138,11 @@ The system SHALL give a `waiting_for_agent` run no `queue_position` and not coun
 - **THEN** it reports `status` `waiting_for_agent` until the agent's document is saved or refused
 
 ### Requirement: Run listing and detail
-The system SHALL list the newest 100 runs through `list_documentation_runs` with `draft_chars` instead of draft text, and return one run through `get_documentation_run(run_id)` (MCP) or `GET /api/documentation/runs/{run_id}` including `draft_title` and `draft_body` of a refused draft, `error`, `summary`, `review_notes`, the captured `profile_snapshot` and `retryable`; an unknown run id is an error (404 over HTTP).
+The system SHALL list the newest 100 runs by default with `draft_chars` instead of draft text. `get_documentation_run(run_id)` and `GET /api/documentation/runs/{run_id}` SHALL return the refused draft title and body, error, summary, review notes, profile snapshot and retry eligibility. An unknown run is an error (404 over HTTP).
+
+#### Scenario: An older external run
+- **WHEN** a caller uses search, status and page on the web or through `list_documentation(kind="runs")`
+- **THEN** the caller can reach the entire matching history in pages of 50
 
 #### Scenario: Reading a refused run
 - **WHEN** a run's document failed review
@@ -347,7 +351,7 @@ The system SHALL publish a successful automatic revision of a previously publish
 - **THEN** a later sweep claims the revision again and starts its run
 
 ### Requirement: Maintenance feed
-The system SHALL report maintenance activity through `GET /api/documentation/maintenance` as up to 100 entries, each with document, revision, `action`, `state` (`proposed`, `approved`, `dismissed`, `running`, `revised`, `refused` or `failed`), changes, run, `new_revision`, error, delivery, pull request and `waiting`; entries older than 30 days are omitted unless still waiting on a person.
+The system SHALL report maintenance activity through `GET /api/documentation/maintenance` with a server snapshot timestamp and every eligible entry, each with document, revision, `action`, `state` (`proposed`, `approved`, `dismissed`, `running`, `revised`, `refused` or `failed`), changes, run, `new_revision`, error, delivery, pull request and `waiting`; entries older than 30 days are omitted unless still waiting on a person.
 
 #### Scenario: Proposal awaiting approval
 - **WHEN** a `propose` profile's document went out of date and its item is not yet approved

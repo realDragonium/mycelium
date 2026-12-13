@@ -59,9 +59,14 @@ def request_documentation_http(
 
 
 @router.get("/api/documentation/runs")
-def documentation_runs_http(request: Request) -> dict[str, object]:
+def documentation_runs_http(
+    request: Request,
+    page: int | None = None,
+    q: str = "",
+    status: docs_store.RunFilter = "all",
+) -> dict[str, object]:
     _require_principal(request)
-    return server.list_documentation_runs()
+    return work.list_documentation("runs", page=page, q=q, status=status)
 
 
 @router.get("/api/documentation/runs/{run_id}")

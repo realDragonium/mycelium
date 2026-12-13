@@ -16,6 +16,7 @@ import sqlite3
 from typing import Any, Literal
 
 from .. import documentation_plan_view, product_settings, store
+from ..docs_store import RunFilter
 from ..documentation_plan_view import PlanSummary, PlanView
 from ..require import require
 from ..runtime import db, drafts_db, prompts_db
@@ -352,7 +353,14 @@ def list_documentation_models() -> dict[str, object]:
 
 
 @tool(role="reader")
-def list_documentation_runs() -> dict[str, Any]:
+def list_documentation_runs() -> dict[str, object]:
+    """The newest 100 documentation runs, without draft bodies."""
+    return run_history()
+
+
+def run_history(
+    page: int | None = None, q: str = "", status: RunFilter = "all"
+) -> dict[str, object]:
     """List documentation runs, newest first, each with a derived `status`
     (queued/running/document_written/document_superseded/nothing_written/failed).
     A run whose page was replaced reports `document_superseded`, while its
@@ -362,14 +370,21 @@ def list_documentation_runs() -> dict[str, Any]:
     Each row carries `draft_chars` rather than the draft itself; fetch one run
     with get_documentation_run to read the text a refused run wrote.
 
-    Returns {"runs": [run rows]}."""
+    Filter by prompt, ID, title or profile with q and by status. Set page
+    (starting at 1) to receive 50 runs with total and size. Without a page,
+    returns the most recent 100 matching runs."""
     from .. import docs_store
 
-    return {
-        "runs": [
-            docs_store.serialize_run(row) for row in docs_store.list_runs(drafts_db())
-        ]
-    }
+    if page is not None and not 1 <= page <= 1_000_000_000:
+        raise ValueError("Invalid history page")
+    size = 100 if page is None else 50
+    rows, total = docs_store.run_page(
+        drafts_db(), size, ((page or 1) - 1) * size, q, status
+    )
+    runs = [docs_store.serialize_run(row) for row in rows]
+    if page is None:
+        return {"runs": runs}
+    return {"runs": runs, "total": total, "size": size}
 
 
 @tool(role="reader")

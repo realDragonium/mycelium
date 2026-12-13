@@ -56,8 +56,8 @@ function navGroups(activeDrafts: number, openGaps: number, documentUpdates: numb
   ];
 }
 
-const loadCounts = (signal: AbortSignal) =>
-  getJSON<QueueSummary>('/api/queue-summary?seen=' + encodeURIComponent(updatesSeen()), signal);
+const loadCounts = (user: string, signal: AbortSignal) =>
+  getJSON<QueueSummary>('/api/queue-summary?seen=' + encodeURIComponent(updatesSeen(user)), signal);
 
 function Sidebar({ me, open, onClose, queue }: { me: Me | null; open: boolean; onClose: () => void; queue: QueueSummary | undefined }) {
   const { route } = useRouter();
@@ -250,7 +250,7 @@ function SessionRecovery({ me }: { me: Me }) {
 export function App({ me }: { me: Me }) {
   const router = useHashRouter();
   const { route } = router;
-  const { state: counts, reload: refreshQueue } = useAsync(loadCounts);
+  const { state: counts, reload: refreshQueue } = useAsync(useCallback((signal: AbortSignal) => loadCounts(me.id, signal), [me.id]));
   const queue = dataOf(counts);
   useEffect(() => {
     window.addEventListener('hashchange', refreshQueue);
