@@ -548,6 +548,17 @@ The system SHALL count each `skipped` release of a curation item and each lease 
 - **WHEN** `skip_retries` is 1, an item was skipped once and a later claim of it runs out
 - **THEN** the item is not offered and is listed as stopped until its text changes
 
+### Requirement: Background work overview
+Knowledge health SHALL show admins active document runs and plans, draft reviews, agent tasks, blocked workers and recent failures. It SHALL expose neither the task inputs nor these operational details to non-admins. The overview SHALL link to the existing recovery actions.
+
+#### Scenario: A delegated job loses its agent
+- **WHEN** a document generation task has an expired claim
+- **THEN** the admin sees one job waiting for an agent with a link to the document run
+
+#### Scenario: An unsaved document can be retried
+- **WHEN** a document run fails
+- **THEN** the overview links to its run where the admin can review the reason and start a retry
+
 ### Requirement: Knowledge health over MCP
 The system SHALL advertise `get_knowledge_health(which?, after?, limit=50, to_connect=false)` to readers. Without `which` it SHALL return what the Knowledge health screen shows, stopped automatic work included. With `which` it SHALL return one page of `isolated`, `unmentioned` or `unlabelled` statements or `undescribed` or `unused` concepts, `limit` 1 to 200.
 

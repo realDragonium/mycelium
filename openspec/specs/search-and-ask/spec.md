@@ -167,7 +167,13 @@ The system SHALL provide the reader tool `discover_facts(texts, exists_threshold
 - **THEN** `discover_facts` fails with an error rather than guessing by keywords
 
 ### Requirement: Semantic entity search
-The system SHALL provide the reader tool `search_entities(query, k=10, min_score)` that searches the entity-name index, keeps names scoring at or above `min_score` (default: the embedding model's entity-search threshold), reports each entity once under its best-scoring name, and returns `{entities: [{id, name, matched_name, score, description}]}` sorted by score descending and capped at `k`. An empty `query` MUST be rejected.
+The system SHALL provide the reader tool `search_entities(query, k=10, min_score, literal=false)` that searches the entity-name index, keeps names scoring at or above `min_score` (default: the embedding model's entity-search threshold), reports each entity once under its best-scoring name, and returns `{entities: [{id, name, matched_name, score, description}]}` sorted by score descending and capped at `k`. An empty `query` MUST be rejected.
+
+With `literal=true` the system SHALL use keyword matching without invoking the embedding provider. The default score threshold for literal matches is zero.
+
+#### Scenario: Find by a partial alias
+- **WHEN** a reader searches for "gn-i" in literal mode
+- **THEN** the entity with alias "sign-in" is returned with that matched name and keyword retrieval
 
 #### Scenario: Conceptual entity lookup
 - **WHEN** a reader searches entities for "billing document"

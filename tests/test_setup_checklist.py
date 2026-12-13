@@ -6,8 +6,10 @@ import pytest
 
 from docgen_helpers import _profile
 from mycelium import (
+    agent_tasks,
     audiences,
     auth,
+    docs_store,
     model_settings,
     product_settings,
     quarantine,
@@ -15,6 +17,7 @@ from mycelium import (
     setup_checklist,
     store,
 )
+from product_settings_helpers import set_product
 from review_helpers import _app
 from settings_helpers import save_model, set_review_controls
 
@@ -105,13 +108,49 @@ def test_dismissed_steps_count_as_settled(client):
 def test_background_work_without_credentials_is_reported_once_per_worker(client):
     save_model("draft_review", provider="openai", openai_model="gpt-5.4")
     set_review_controls(mode="review-only")
+    set_product(product_settings.ConnectSettings(describe_concepts=True))
 
     blocked = client.get("/api/setup").json()["blocked"]
     assert [item["worker"] for item in blocked] == [
         "Draft review",
         "Audience labelling",
+        "Automatic curation",
     ]
+    assert (
+        client.get("/api/knowledge-health").json()["operations"]["blocked"] == blocked
+    )
     assert "OPENAI_API_KEY" in blocked[0]["reason"]
+
+
+def test_health_shows_delegated_work_once_and_failed_runs_without_inputs(client):
+    conn = runtime.drafts_db()
+    run = docs_store.create_run(conn, prompt="private prompt", created_by=None)
+    failed = docs_store.create_run(conn, prompt="private prompt", created_by=None)
+    docs_store.finish_run(conn, failed, outcome="failed", error="Review unavailable")
+    with store.transaction(conn):
+        task = agent_tasks.create(
+            conn, "documentation", subject_id=run, state={"private": "brief"}
+        )
+        conn.execute(
+            "UPDATE agent_tasks SET status = 'claimed', expires_at = '2000-01-01' WHERE id = ?",
+            (task,),
+        )
+    response = client.get("/api/knowledge-health")
+    jobs = response.json()["operations"]
+    assert jobs["active_count"] == 1
+    [active] = jobs["active"]
+    assert (active["id"], active["agent_id"], active["status"]) == (
+        run,
+        task,
+        "waiting",
+    )
+    [failure] = jobs["recent"]
+    assert (failure["target"], failure["target_id"], failure["reason"]) == (
+        "run",
+        failed,
+        "Review unavailable",
+    )
+    assert "private" not in response.text
 
 
 def test_only_admins_see_the_checklist(client):

@@ -749,6 +749,7 @@ def test_health_shows_holders_and_only_an_admin_frees_them(app, role):
     headers = {"Authorization": f"Bearer {raw}"}
 
     view = app.get("/api/knowledge-health", headers=headers).json()
+    assert (view["operations"] is not None) == (role == "admin")
     assert view["curation"][0]["claims"][0]["name"] == "Code agent"
     assert view["stopped"] == [
         {

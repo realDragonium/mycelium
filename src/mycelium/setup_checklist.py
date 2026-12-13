@@ -193,6 +193,9 @@ def blocked(review_mode: str, prompts: sqlite3.Connection) -> list[Blocked]:
                 reason=f"{reason} New statements stay unlabelled.",
             )
         )
+    connecting = product_settings.get(product_settings.ConnectSettings, conn=prompts)
+    if connecting.automatic and (reason := model_settings.credentials_error("connect")):
+        found.append(Blocked(worker="Automatic curation", reason=reason))
     revising = any(
         profile.maintenance == "auto-revise"
         for profile in documentation_profiles.capture(prompts).profiles

@@ -19,10 +19,11 @@ from .. import (
     documentation_planning,
     knowledge_health,
     model_settings,
+    operations,
     product_settings,
     store,
 )
-from ..runtime import auth_db, db, drafts_db
+from ..runtime import auth_db, db, drafts_db, prompts_db
 from .registry import tool
 
 
@@ -49,6 +50,7 @@ class CurationView(BaseModel):
 
 
 class HealthView(BaseModel):
+    operations: operations.Operations | None
     counts: knowledge_health.Counts
     #: How much knowledge there is, as Home shows it.
     substrate: store.SubstrateCounts
@@ -112,7 +114,11 @@ def _connect() -> tuple[ConnectLimits | None, str | None]:
 def health_view() -> HealthView:
     connect, connect_error = _connect()
     systems = knowledge_health.systems(db())
+    principal = _auth.current_principal.get()
     return HealthView(
+        operations=operations.snapshot(drafts_db(), prompts_db())
+        if principal and principal.is_admin
+        else None,
         counts=knowledge_health.counts(db(), drafts_db(), store.substrate_connection),
         substrate=store.substrate_counts(db()),
         connect=connect,
@@ -161,7 +167,7 @@ def get_knowledge_health(
     that failed too often and waits for an admin (`unblock_automation`),
     and statements per system: `systems` (`{entity_id, name, statements}`
     per entity that is a statement's system) and `main_statements` (those
-    without one).
+    without one). Admins also see active jobs, recent failures and blocked workers in `operations`.
 
     With `which`, one page of that list: statements `isolated`,
     `unmentioned` (naming no concept) or `unlabelled` (no audience label),

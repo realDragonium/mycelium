@@ -975,6 +975,13 @@ def test_search_entities_finds_via_alias(tmp_path, monkeypatch):
         client.post("/upsert-name", json={"text": "sign-in", "entity_id": login})
         client.post("/upsert-entity", json={"name": "Checkout", "description": ""})
 
+        literal = client.post(
+            "/search-entities", json={"query": "GN-i", "literal": True}
+        ).json()["entities"]
+        assert [
+            (hit["id"], hit["matched_name"], hit["retrieval"]) for hit in literal
+        ] == [(login, "sign-in", "keyword")]
+
         # exact alias text → cosine ≈ 1.0 under the deterministic embedder
         body = client.post(
             "/search-entities", json={"query": "sign-in", "min_score": 0.99}

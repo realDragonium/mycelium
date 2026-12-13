@@ -170,7 +170,7 @@ function BlockedWorkBanner() {
 /* ---------------- Screen for a route ---------------- */
 type ScreenProps = { route: Route; queue: Async<QueueSummary>; refreshQueue: () => void; ingestion: ReturnType<typeof useIngestion>; refresh: () => Promise<void> };
 
-const FULL_DATA: View[] = ['ask', 'find', 'browse', 'statement', 'entity', 'documentation', 'draft', 'activity'];
+const FULL_DATA: View[] = ['browse', 'statement', 'entity', 'documentation', 'draft', 'activity'];
 
 function Screen(props: ScreenProps) {
   const { route } = props;
@@ -179,7 +179,7 @@ function Screen(props: ScreenProps) {
     || (route.view === 'graph' && route.all)
     || (route.view === 'entities' && (route.all || route.focus));
   if (needsDump) return <NeedsData load={ensureSubstrate}>{screen}</NeedsData>;
-  if (route.view === 'health' || (route.view === 'settings' && route.section === 'audiences')) {
+  if (route.view === 'find' || route.view === 'health' || (route.view === 'settings' && route.section === 'audiences')) {
     return <NeedsData load={loadKindGlosses}>{screen}</NeedsData>;
   }
   return screen;
@@ -252,7 +252,7 @@ export function App({ me }: { me: Me }) {
               {navOpen && <div className="side-scrim" onClick={() => setNavOpen(false)} />}
               <div className="main-col">
                 <ServerBanners />
-                {me.role === 'admin' && <BlockedWorkBanner />}
+                {me.role === 'admin' && (route.view !== 'health' || route.list) && <BlockedWorkBanner />}
                 {proposing && <ProposalBanner routeKey={routeToHash(route)} onTurnOff={() => setProposing(false)} />}
                 <header className="topbar">
                   <button className="icon-btn menu-btn" onClick={() => setNavOpen(true)} aria-label="Open navigation"><I.menu /></button>
