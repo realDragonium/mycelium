@@ -570,7 +570,7 @@ export function DraftReview({ id, refreshQueue }: { id: string; refreshQueue: ()
     finally { setBusy(false); }
   };
   const decide = (action: 'approve' | 'reject' | 'withdraw', question: string) => {
-    if (window.confirm(question)) void run(action[0].toUpperCase() + action.slice(1), () => drafts.act(draft, action));
+    if (window.confirm(question)) void run(action, () => drafts.act(draft, action), action === 'approve' ? invalidateSubstrate : undefined);
   };
   const reopen = () => {
     const reason = window.prompt('Reopen this rejected draft so it can be decided again. Why?')?.trim();
@@ -612,7 +612,7 @@ export function DraftReview({ id, refreshQueue }: { id: string; refreshQueue: ()
       )}
       {heldForCurator(draft.review_assessment) && draft.review_assessment && !draft.review_assessment.stale && draft.status === 'submitted' && (
         <HeldCorrections key={draft.review_assessment.run_id} draftId={id} assessment={draft.review_assessment}
-          onApplied={() => { setMoved(null); reloadDraft(); }} onMoved={m => { setMoved(m); reloadDraft(); }} />
+          onApplied={() => { invalidateSubstrate(); setMoved(null); reloadDraft(); }} onMoved={m => { setMoved(m); reloadDraft(); }} />
       )}
       {!!draft.review_assessment?.answers?.length && <PastAnswers answers={draft.review_assessment.answers} />}
 
@@ -631,7 +631,7 @@ export function DraftReview({ id, refreshQueue }: { id: string; refreshQueue: ()
           {ops.length === 0 ? <EmptyState title="This draft is empty" blurb="Every operation was discarded." />
             : shown.length === 0 ? <p className="muted mono small">No operations match this filter.</p>
             : <div className="ops">{shown.map(op => (
-              <OpCard key={op.operation_ref + ':' + draft.revision} op={op} busy={busy} editable={active && op.kind !== 'alias_suggestion'}
+              <OpCard key={op.operation_ref + ':' + JSON.stringify(op.payload)} op={op} busy={busy} editable={active && op.kind !== 'alias_suggestion'}
                 onDiscard={() => void run('Discard', () => drafts.discardOp(id, op.operation_ref, draft.revision))}
                 onSave={payload => run('Save', () => drafts.editOp(id, op.operation_ref, payload, draft.revision))} />
             ))}</div>}

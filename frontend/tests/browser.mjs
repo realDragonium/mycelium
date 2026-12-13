@@ -35,6 +35,23 @@ async function reviewDraft() {
   await page.getByText('Workspace export', { exact: true }).first().waitFor();
 }
 
+async function editTwoOperations() {
+  const { draft_id } = await post('/open-draft', { title: 'Two changes' });
+  for (const name of ['First', 'Second']) await post('/upsert-entity', { draft_id, name, description: name });
+  await go('drafts/' + draft_id);
+  const ops = page.locator('.ops .op');
+  for (const index of [0, 1]) {
+    const op = ops.nth(index);
+    await op.getByRole('button', { name: 'Edit', exact: true }).click();
+    const editor = op.getByRole('textbox');
+    const payload = JSON.parse(await editor.inputValue());
+    await editor.fill(JSON.stringify({ ...payload, description: 'Changed ' + index }));
+  }
+  await ops.first().getByRole('button', { name: 'Save payload' }).click();
+  await ops.first().getByText('Changed 0', { exact: true }).waitFor();
+  assert.equal(JSON.parse(await ops.nth(1).getByRole('textbox').inputValue()).description, 'Changed 1');
+}
+
 async function homeRetry() {
   await page.route('**/api/queue-summary*', route => route.fulfill({ status: 503 }), { times: 1 });
   await go('');
@@ -47,6 +64,7 @@ async function homeRetry() {
 try {
   await homeRetry();
   await reviewDraft();
+  await editTwoOperations();
   assert.deepEqual(errors, []);
   console.log('Browser journeys passed');
 } catch (error) {
