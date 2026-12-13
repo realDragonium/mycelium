@@ -174,10 +174,6 @@
 .ingest-stage { max-width: 860px; margin: 0 auto; }
 
 .src-type-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-bottom: 12px; }
-.src-chip { display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg-1); font-size: var(--fs-sm); color: var(--ink-2); transition: all 0.12s; }
-.src-chip:hover { border-color: var(--line-strong); }
-.src-chip.on { border-color: var(--write-line); background: var(--write-bg); color: var(--write); }
-.src-chip .sc-glyph { width: 13px; height: 13px; color: currentColor; }
 
 .ingest-field { border: 1px solid var(--write-line); border-radius: var(--r-lg); background: var(--bg-1); box-shadow: var(--shadow-2); overflow: hidden; transition: box-shadow 0.15s; }
 .ingest-field:focus-within { box-shadow: var(--shadow-2), 0 0 0 1px var(--write-bg-2), 0 14px 50px -16px var(--write-glow); }
@@ -198,16 +194,7 @@
 .ip-headline .h { font-size: var(--fs-md); font-weight: 600; color: var(--ink); }
 .ip-headline .s { font-family: var(--mono); font-size: var(--fs-xs); color: var(--ink-4); margin-top: 3px; }
 .ip-clock { font-family: var(--mono); font-size: var(--fs-md); color: var(--write); font-feature-settings: 'tnum'; }
-.ip-phases { padding: 8px 26px 22px; }
-.ip-phase { display: grid; grid-template-columns: 22px 1fr auto; gap: 12px; align-items: center; padding: 9px 0; font-size: var(--fs-sm); color: var(--ink-4); }
-.ip-phase .pp-mark { width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid var(--line-strong); display: flex; align-items: center; justify-content: center; }
-.ip-phase.done { color: var(--ink-2); }
-.ip-phase.done .pp-mark { border-color: var(--write); background: var(--write); color: var(--bg-inset); }
-.ip-phase.active { color: var(--ink); }
-.ip-phase.active .pp-mark { border-color: var(--write); border-top-color: transparent; animation: orb-spin 0.9s linear infinite; }
-.ip-phase .pp-t { font-feature-settings: 'tnum'; font-family: var(--mono); font-size: var(--fs-2xs); color: var(--ink-5); }
 .ip-leave-note { margin: 0 26px 22px; padding: 11px 14px; border-radius: var(--r-md); background: var(--bg-2); border: 1px solid var(--line-soft); font-size: var(--fs-sm); color: var(--ink-3); display: flex; align-items: center; gap: 10px; }
-.ip-leave-note .lc { color: var(--write); flex: 0 0 auto; }
 
 /* ---------- Draft operations ---------- */
 .draft-grid { display: grid; grid-template-columns: minmax(0,1fr) 340px; gap: 24px; align-items: start; margin-top: 16px; }
@@ -231,6 +218,9 @@
 
 .op-stmt-text { font-family: var(--mono); font-size: var(--fs-sm); line-height: 1.55; color: var(--ink); margin-bottom: 10px; }
 .op-ent-name { font-family: var(--serif); font-size: var(--fs-lg); color: var(--ink); margin-bottom: 4px; }
+.review-change { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 12px; margin-top: 10px; }
+.review-change > div { background: var(--bg-2); padding: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.review-change strong { display: block; font-size: var(--fs-sm); color: var(--ink-3); margin-bottom: 6px; }
 .op-ent-desc { font-size: var(--fs-sm); color: var(--ink-3); line-height: 1.5; }
 .op-name-line { font-family: var(--mono); font-size: var(--fs-sm); color: var(--ink-2); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .op-name-line .alias-q { color: var(--write); }
@@ -298,9 +288,6 @@ main.page.home { padding-top: 56px; }
 .res .r-id a:hover { color: var(--ink-2); }
 
 /* ---------- Ingest ---------- */
-.ingest-stage { max-width: 860px; margin: 0 auto; }
-.src-type-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-bottom: 12px; }
-.ingest-stage .page-head h1 em.write { font-style: italic; }
 .result-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 18px; }
 .result-card { display: flex; flex-direction: column; gap: 8px; padding: 18px 20px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--bg-1); transition: border-color 0.12s; }
 .result-card:hover { border-color: var(--line-strong); }

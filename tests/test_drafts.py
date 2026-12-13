@@ -639,6 +639,12 @@ def test_submit_then_approve_replays_to_substrate(tmp_path, monkeypatch, obsolet
             "skipped": "obsolete_tool",
         }
 
+        detail = client.get(f"/api/drafts/{draft_id}").json()["draft"]
+        assert detail["records"] == [
+            {"id": op["result"]["entity_id"], "kind": "entity"}
+            for op in body["results"][:2]
+        ]
+
         # Both entities now exist in the substrate.
         rows = (
             store.substrate_connection()

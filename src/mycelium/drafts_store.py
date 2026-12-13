@@ -880,6 +880,36 @@ def active_application(conn: sqlite3.Connection, draft_id: str) -> sqlite3.Row |
     return row
 
 
+def applied_records(conn: sqlite3.Connection, draft_id: str) -> list[dict[str, str]]:
+    """Link to the actual targets, including IDs assigned during batch replay."""
+    application = active_application(conn, draft_id)
+    if (
+        application is None
+        or application["status"] != "committed"
+        or not application["result_json"]
+    ):
+        return []
+    records: dict[str, str] = {}
+    for item in _json.loads(application["result_json"]).get("results", []):
+        result = item.get("result")
+        if not isinstance(result, dict):
+            continue
+        if item["kind"] == "upsert_statements":
+            for entry in result["results"]:
+                if "statement_id" in entry:
+                    records[entry["statement_id"]] = "statement"
+        elif item["kind"] in ("upsert_statement", "patch_statement", "replace_text"):
+            if "statement_id" in result:
+                records[result["statement_id"]] = "statement"
+        elif item["kind"] == "upsert_entity":
+            records[result["entity_id"]] = "entity"
+        elif item["kind"] == "merge_entities":
+            records[result["into_entity_id"]] = "entity"
+        elif item["kind"] == "merge_statements":
+            records[result["into_id"]] = "statement"
+    return [{"id": key, "kind": kind} for key, kind in records.items()]
+
+
 def application_for_review(
     conn: sqlite3.Connection, draft_id: str, review_id: str
 ) -> sqlite3.Row | None:

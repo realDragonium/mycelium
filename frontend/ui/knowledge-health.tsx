@@ -3,7 +3,7 @@
 // nothing reaches.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { draftFate } from './ingest';
-import { Card, EmptyState, KindTag, LoadError, Loading, Notice, PageHeader, useMe } from './lib';
+import { Card, Elapsed, EmptyState, KindTag, LoadError, Loading, Notice, PageHeader, useMe } from './lib';
 import { Link, type Route } from './router';
 import {
   errorMessage, getReviewMode, isStatementFilter, knowledgeHealth,
@@ -65,12 +65,6 @@ function useConnect(onDone: () => void) {
     }
   }, [onDone]);
   return { run, start };
-}
-
-function Elapsed({ since }: { since: number }) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 500); return () => clearInterval(t); }, []);
-  return <>{Math.round((now - since) / 1000)}s</>;
 }
 
 function RunStatus({ run }: { run: Run }) {
