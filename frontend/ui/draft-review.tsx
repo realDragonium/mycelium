@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNo
 import { draftReviewProviderName } from './ai-settings';
 import { GraphView } from './graph';
 import { EmptyState, I, KindTag, LinkTag, LoadError, Loading, Notice, PageHeader, formatDate, relTime } from './lib';
-import { Link, useRouter, useUnsavedChanges, type DraftFilter, type Route } from './router';
+import { canLeave, Link, useRouter, useUnsavedChanges, type DraftFilter, type Route } from './router';
 import { HttpError, deleteJSON, enc, errorMessage, getJSON, patchJSON, postJSON } from './api';
 import { buildIndex, invalidateSubstrate, substrate, type Entity, type EntityLink, type Link as SubstrateLink, type Name, type Statement, type SubstrateData } from './data';
 import { dataOf, useAsync, useOnSettingsSaved } from './use-async';
@@ -300,7 +300,7 @@ function OpCard({ op, editable, busy, onDiscard, onSave }: {
   op: DraftOp; editable: boolean; busy: boolean; onDiscard: () => void; onSave: (payload: Payload) => Promise<boolean>;
 }) {
   const [json, setJson] = useState<string | null>(null);
-  useUnsavedChanges(json !== null && json !== JSON.stringify(op.payload, null, 2));
+  useUnsavedChanges(json !== null && json !== JSON.stringify(op.payload, null, 2), op.operation_ref);
   const [parseErr, setParseErr] = useState<string | null>(null);
   const save = async () => {
     let parsed: unknown;
@@ -623,6 +623,11 @@ export function DraftReview({ id, queueFilter = 'active', refreshQueue }: { id: 
   const counts: Record<'all' | Category, number> = { all: ops.length, statements: 0, entities: 0, names: 0, links: 0 };
   ops.forEach(o => { const category = categoryOf(o); if (category) counts[category]++; });
   const shown = ops.filter(o => filter === 'all' || categoryOf(o) === filter);
+  const changeFilter = (next: typeof filter) => {
+    if (next === 'all' || canLeave(new Set(shown.filter(op => categoryOf(op) !== next).map(op => op.operation_ref)))) {
+      setFilter(next);
+    }
+  };
   const canRunReview = draft.status === 'submitted' && !!settings?.can_review && settings.mode !== 'off' && !running;
   const source = draft.source;
   const sourceRepositoryPath = source?.repository.split('/').map(segment => encodeURIComponent(segment)).join('/');
@@ -667,7 +672,7 @@ export function DraftReview({ id, queueFilter = 'active', refreshQueue }: { id: 
         <div>
           <div className="filter-row" role="group" aria-label="Filter operations">
             {(['all', 'statements', 'entities', 'names', 'links'] as const).map(f => (
-              <button key={f} className={`fchip${filter === f ? ' on' : ''}`} aria-pressed={filter === f} onClick={() => setFilter(f)}>
+              <button key={f} className={`fchip${filter === f ? ' on' : ''}`} aria-pressed={filter === f} onClick={() => changeFilter(f)}>
                 {f}<span className="fc-ct">{counts[f]}</span>
               </button>
             ))}
