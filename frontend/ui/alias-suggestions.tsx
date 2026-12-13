@@ -77,9 +77,11 @@ function AliasSuggestions({ canWrite, onChanged }: AliasSuggestionsProps) {
   });
   const review = (entry: AliasEntry, action: ReviewAction) => act(async () => {
     await postJSON<AliasEntry>(`/api/alias-suggestions/${entry.draft_id}/${entry.operation_ref}/review`, { action, expected_revision: entry.revision, ...(action === 'retarget' ? { entity_id: targets[entry.operation_ref] } : {}) });
-    await reload();
+    setEntries(list => list.filter(item => item.operation_ref !== entry.operation_ref));
     if (onChanged) onChanged();
     setNotice(action === 'accept' ? 'Alias accepted. Existing statements will be rediscovered using this name.' : action === 'reject' ? 'Suggestion rejected; its evidence remains in the history.' : 'Suggestion updated. Inspect its current target before accepting.');
+    try { await reload(); }
+    catch (e) { setError('Decision saved. Could not refresh suggestions. ' + errorMessage(e)); }
   });
   const loadConcepts = () => act(async () => {
     const value = await getJSON<{ entities: WorkspaceConcept[] }>('/api/names-workspace');

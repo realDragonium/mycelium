@@ -23,11 +23,35 @@ export class HttpError extends Error {
 }
 
 export function errorMessage(error: unknown, fallback = 'The request failed. Try again.'): string {
+  if (forbidden(error)) return statusMessage(403);
   if (error instanceof Error && error.message) return error.message;
   return typeof error === 'string' && error ? error : fallback;
 }
 
-export const isAuthError = (error: unknown) => error instanceof HttpError && (error.status === 401 || error.status === 403);
+export const signedOut = (error: unknown) => error instanceof HttpError && error.status === 401;
+export const forbidden = (error: unknown) => error instanceof HttpError && error.status === 403;
+
+export const SESSION_EXPIRED = 'mycelium:session-expired';
+let expired = false;
+
+export async function sessionFetch(path: string, init?: RequestInit): Promise<Response> {
+  if (expired && path !== '/api/me') throw new HttpError(statusMessage(401), 401, path);
+  const response = await fetch(path, init);
+  if (response.status === 401) {
+    expired = true;
+    window.dispatchEvent(new Event(SESSION_EXPIRED));
+    throw new HttpError(statusMessage(401), 401, path);
+  }
+  return response;
+}
+
+export async function resumeSession(previous: Me) {
+  const me = await getMe();
+  if (me.id !== previous.id || me.role !== previous.role) {
+    throw new Error('Your account or access has changed. Copy your edits before reloading this tab.');
+  }
+  expired = false;
+}
 
 function detailOf(body: unknown): string | null {
   if (!body || typeof body !== 'object' || !('detail' in body)) return null;
@@ -69,16 +93,19 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
   const raw = body instanceof Blob;
   if (body !== undefined) headers['content-type'] = raw ? body.type || 'application/octet-stream' : 'application/json';
   let res: Response;
+  let text: string;
   try {
-    res = await fetch(path, {
+    res = await sessionFetch(path, {
       method, headers, signal, credentials: 'same-origin',
       body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
     });
+    text = await res.text();
   } catch (error) {
-    if (error instanceof DOMException && error.name === 'AbortError') throw error;
-    throw new HttpError(statusMessage(0), 0, path);
+    if (error instanceof HttpError || (error instanceof DOMException && error.name === 'AbortError')) throw error;
+    const message = method === 'GET' ? statusMessage(0)
+      : 'The server did not confirm the request. Check whether it took effect before trying again.';
+    throw new HttpError(message, 0, path);
   }
-  const text = await res.text();
   let parsed: unknown = null;
   if (text) {
     try { parsed = JSON.parse(text); } catch { parsed = text; }
@@ -454,7 +481,7 @@ async function readAskStream(res: Response, onEvent: (event: AskEvent) => void, 
 }
 
 export async function ask(question: string, signal: AbortSignal, onEvent: (event: AskEvent) => void): Promise<AskResult> {
-  const res = await fetch('/ask', {
+  const res = await sessionFetch('/ask', {
     method: 'POST', credentials: 'same-origin', signal,
     headers: { accept: 'text/event-stream', 'content-type': 'application/json' },
     body: JSON.stringify({ question, verbose: true }),

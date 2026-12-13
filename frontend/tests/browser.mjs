@@ -92,7 +92,7 @@ async function focusedReads() {
   await page.locator('.entity-strip').getByText('Workspace export', { exact: true }).waitFor();
   await page.locator('.r-text').filter({ hasText: /invoices/ }).first().waitFor();
   let asks = 0;
-  await page.route('**/ask', route => { asks++; return route.fulfill({ json: {
+  await page.route(url + '/ask', route => { asks++; return route.fulfill({ json: {
     outcome: 'answered', answer: 'Yes, invoices are included.', confidence: 'high',
     interpretation: { as_asked: 'Do exports include invoices?' }, provenance: [statement_id], gaps: [],
   } }); });
@@ -224,6 +224,54 @@ async function reviewImpact() {
   await page.getByText(/The operations were applied/).waitFor();
 }
 
+async function recoverSession() {
+  const { statement_id: id } = await post('/upsert-statement', { text: 'Notes can be attached.', kind: 'event', links: [] });
+  await go('s/' + id);
+  await page.locator('.stmt-head .stmt-edit-btn').click();
+  const input = page.getByLabel('Statement text', { exact: true });
+  await input.fill('Notes can be attached to a report.');
+  let saves = 0;
+  await page.route('**/replace-text', route => {
+    saves++;
+    return saves === 1 ? route.fulfill({ status: 401 }) : saves === 2 ? route.fulfill({ status: 403 }) : route.abort();
+  });
+  await button('Save').click();
+  await button('Resume session').waitFor();
+  await page.route('**/api/me', route => route.fulfill({ json: { id: 'other', role: 'writer' } }), { times: 1 });
+  await button('Resume session').click();
+  await page.getByText(/account or access has changed/).waitFor();
+  await button('Resume session').click();
+  await button('Resume session').waitFor({ state: 'hidden' });
+  assert.equal(saves, 1);
+  assert.equal(await input.inputValue(), 'Notes can be attached to a report.');
+  await button('Save').click();
+  await page.getByText(/need write access to edit statements/).waitFor();
+  assert.equal(await button('Resume session').count(), 0);
+  await button('Save').click();
+  await page.getByText(/did not confirm the request/).waitFor();
+  assert.equal(saves, 3);
+  await page.unroute('**/replace-text');
+  await button('Save').click();
+  await page.locator('.stmt-text').filter({ hasText: 'attached to a report' }).waitFor();
+}
+
+async function protectForms() {
+  for (const [view, label] of [['media', 'Alt text'], ['settings/documentation', 'Profile name'], ['settings/prompts', 'Behavioural instructions']]) {
+    await go(view);
+    if (label === 'Profile name') await button('New profile').click();
+    const field = page.getByRole('textbox', { name: label }).first();
+    await field.fill('Keep this edit');
+    discard = false;
+    const dialog = page.waitForEvent('dialog');
+    await page.evaluate(() => { location.hash = '/browse'; });
+    assert.match((await dialog).message(), /Discard unsaved/);
+    assert.equal(await field.inputValue(), 'Keep this edit');
+    discard = true;
+    await go('');
+    await page.locator('.attention-card').first().waitFor();
+  }
+}
+
 async function safeEditing() {
   const { statement_id: id } = await post('/upsert-statement', { kind: 'event', text: 'Reports include fees.', links: [] });
   await go('find?mode=grep&q=Reports');
@@ -331,6 +379,8 @@ try {
   await safeEditing();
   await reviewImpact();
   await browseAndReturn();
+  await recoverSession();
+  await protectForms();
   await readerAndDegradedSearch();
   assert.deepEqual(errors, []);
   console.log('Browser journeys passed');

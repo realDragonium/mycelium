@@ -3,7 +3,7 @@
 import { useCallback, type ReactNode } from 'react';
 import { EditableStatementText, EmptyState, I, KindTag, LoadError, Notice, PageHeader, ScoreMeter, type IconName } from './lib';
 import { Link, useRouter } from './router';
-import { findStatements, isAuthError, searchEntities, type EntityHit, type FindMode, type FindRow } from './api';
+import { findStatements, searchEntities, type EntityHit, type FindMode, type FindRow } from './api';
 import { useAsync } from './use-async';
 
 const MODES: Record<FindMode, { name: string; icon: IconName; desc: string; note: ReactNode }> = {
@@ -110,9 +110,7 @@ export function FindResults({ query, mode }: { query: string; mode: FindMode }) 
       {state.status === 'loading' ? (
         <div className="results"><div className="res"><div className="r-rank">··</div><div className="r-body"><div className="r-text muted">searching…</div></div></div></div>
       ) : state.status === 'error' ? (
-        isAuthError(state.error)
-          ? <EmptyState title="Sign in to search" blurb="Find needs an authenticated session." />
-          : <LoadError error={state.error} what="results" onRetry={reload} />
+        <LoadError error={state.error} what="results" onRetry={reload} />
       ) : (
         <>
           {entityFallback && <Notice>Entity suggestions use keyword matching while semantic lookup is unavailable.</Notice>}

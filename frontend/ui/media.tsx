@@ -5,7 +5,7 @@ import {
   type MediaTargetKind, type MediaView,
 } from './api';
 import { Card, EmptyState, LoadError, Loading, Notice, PageHeader, formatDate, useMe } from './lib';
-import { Link } from './router';
+import { Link, useUnsavedChanges } from './router';
 import { dataOf, useAsync } from './use-async';
 
 const ACCEPT = 'image/png,image/jpeg,image/gif,image/webp,video/mp4,video/webm';
@@ -69,6 +69,7 @@ function AudienceLabel({ item, audiences }: { item: MediaView; audiences: Audien
 
 function DetailsEditor({ item, onSaved, onCancel }: { item: MediaView; onSaved: () => void; onCancel: () => void }) {
   const [draft, setDraft] = useState(() => detailsOf(item));
+  useUnsavedChanges(JSON.stringify(draft) !== JSON.stringify(detailsOf(item)));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const save = async (event: FormEvent) => {
@@ -86,6 +87,7 @@ function DetailsEditor({ item, onSaved, onCancel }: { item: MediaView; onSaved: 
 
 function ReplaceForm({ item, onSaved, onCancel }: { item: MediaView; onSaved: () => void; onCancel: () => void }) {
   const [file, setFile] = useState<File | null>(null);
+  useUnsavedChanges(file !== null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const save = async (event: FormEvent) => {
@@ -106,6 +108,8 @@ function ReplaceForm({ item, onSaved, onCancel }: { item: MediaView; onSaved: ()
 function AudienceEditor({ item, audiences, onSaved, onCancel }: { item: MediaView; audiences: AudienceRef[]; onSaved: () => void; onCancel: () => void }) {
   const [selected, setSelected] = useState(() => new Set(item.audiences || []));
   const [unlabelled, setUnlabelled] = useState(item.audiences === null);
+  useUnsavedChanges(unlabelled !== (item.audiences === null) || (!unlabelled &&
+    (selected.size !== item.audiences?.length || [...selected].some(id => !item.audiences?.includes(id)))));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const toggle = (id: string) => setSelected(current => {
@@ -129,6 +133,7 @@ function AudienceEditor({ item, audiences, onSaved, onCancel }: { item: MediaVie
 
 function AttachForm({ item, onSaved, onCancel }: { item: MediaView; onSaved: () => void; onCancel: () => void }) {
   const [id, setId] = useState('');
+  useUnsavedChanges(!!id.trim());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const kind: MediaTargetKind | null = id.trim().startsWith('stm_') ? 'statement' : id.trim().startsWith('ent_') ? 'entity' : null;
@@ -188,13 +193,13 @@ function MediaItem({ item, audiences, editable, admin, library, panelTarget, onC
       {item.content_changed_at && <Notice tone="warn">Audience label needs confirming: the file changed {formatDate(item.content_changed_at)}.</Notice>}
       {item.stale.length > 0 && <Notice tone="warn"><span>Old media: {item.stale.join('; ')}.</span></Notice>}
       {error && <Notice tone="error">{error}</Notice>}
-      {editable && <div className="media-actions row gap-sm wrap">
-        <button className="btn ghost sm" type="button" disabled={busy} onClick={() => setOpen(open === 'details' ? null : 'details')}>Edit details</button>
-        <button className="btn ghost sm" type="button" disabled={busy} onClick={() => setOpen(open === 'replace' ? null : 'replace')}>Replace file</button>
-        <button className="btn ghost sm" type="button" disabled={busy} onClick={() => setOpen(open === 'audiences' ? null : 'audiences')}>Audience label</button>
+      {editable && !open && <div className="media-actions row gap-sm wrap">
+        <button className="btn ghost sm" type="button" disabled={busy} onClick={() => setOpen('details')}>Edit details</button>
+        <button className="btn ghost sm" type="button" disabled={busy} onClick={() => setOpen('replace')}>Replace file</button>
+        <button className="btn ghost sm" type="button" disabled={busy} onClick={() => setOpen('audiences')}>Audience label</button>
         {item.content_changed_at && item.audiences !== null && <button className="btn sm" type="button" disabled={busy} onClick={() => void act(() => media.confirmLabel(item.id))}>Confirm label</button>}
         {library
-          ? <button className="btn ghost sm" type="button" disabled={busy} onClick={() => setOpen(open === 'attach' ? null : 'attach')}>Attach to…</button>
+          ? <button className="btn ghost sm" type="button" disabled={busy} onClick={() => setOpen('attach')}>Attach to…</button>
           : panelTarget && <button className="btn ghost sm" type="button" disabled={busy} onClick={() => void act(() => media.detach(item.id, panelTarget))}>Detach</button>}
         {admin && <button className="btn danger sm" type="button" disabled={busy} onClick={remove}>Delete</button>}
       </div>}
@@ -208,7 +213,9 @@ function MediaItem({ item, audiences, editable, admin, library, panelTarget, onC
 
 function UploadForm({ target, onUploaded }: { target?: MediaAttachment; onUploaded: () => void }) {
   const [draft, setDraft] = useState(detailsOf);
+  useUnsavedChanges(JSON.stringify(draft) !== JSON.stringify(detailsOf()));
   const [file, setFile] = useState<File | null>(null);
+  useUnsavedChanges(file !== null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const form = useRef<HTMLFormElement>(null);

@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './shell';
-import { errorMessage, getMe, isAuthError, type Me } from './api';
+import { errorMessage, getMe, signedOut, type Me } from './api';
 import { PrefsProvider } from './prefs';
 
 type Boot = { phase: 'loading' } | { phase: 'ready'; me: Me } | { phase: 'error'; error: unknown };
@@ -21,7 +21,7 @@ function Root() {
 
   if (boot.phase === 'ready') return <App me={boot.me} />;
   if (boot.phase === 'error') {
-    const unauth = isAuthError(boot.error);
+    const unauth = signedOut(boot.error);
     const next = encodeURIComponent('/ui/' + window.location.hash);
     return (
       <div className="load-screen">

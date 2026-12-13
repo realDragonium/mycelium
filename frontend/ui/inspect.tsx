@@ -2,7 +2,7 @@
 import { Fragment, useCallback, useState, type FormEvent, type MouseEvent } from 'react';
 import { DataCtx, useCanWrite, RecordIndex, useRecordIndex, useEntityMatches, EditableStatementText, EmptyState, EntityChip, I, KindTag, LoadError, Loading, Notice, PageHeader, formatDate, useAskExternal, useDataCtx } from './lib';
 import { Link, useRouter } from './router';
-import { HttpError, deleteJSON, enc, errorMessage, getJSON, isAuthError, putJSON, setStatementSystem, upsertEntity, upsertName } from './api';
+import { HttpError, deleteJSON, enc, errorMessage, getJSON, forbidden, putJSON, setStatementSystem, upsertEntity, upsertName } from './api';
 import { layerOf, loadNeighbourhood, invalidateSubstrate, refreshStatement, substrate, type Entity, type EntityLink, type Link as SubstrateLink, type Statement, type SubstrateIndex, type When } from './data';
 import { AudienceIdentity, PendingGrantActions, TextChangedActions, type AudienceLabel, type AudienceRef } from './audiences';
 import { useAsync } from './use-async';
@@ -354,6 +354,19 @@ function SystemField({ statement, onSaved }: { statement: Statement; onSaved: ()
   const idx = useRecordIndex();
   const entity = system ? idx.entities[system] : undefined;
 
+  const [reloadFailed, setReloadFailed] = useState(false);
+  const reload = async () => {
+    setBusy(true);
+    try {
+      const fresh = await refreshStatement(statement.id);
+      if (!fresh) throw new Error('Statement no longer exists.');
+      setSystem(fresh.system); setReloadFailed(false); onSaved();
+    } catch {
+      invalidateSubstrate();
+      setReloadFailed(true);
+    } finally { setBusy(false); }
+  };
+
   const save = async (next: string | null) => {
     if (busy) return;
     setBusy(true); setErr(null);
@@ -361,10 +374,10 @@ function SystemField({ statement, onSaved }: { statement: Statement; onSaved: ()
       const res = await setStatementSystem(statement.id, next);
       setPicking(false); setQuery('');
       if (res.status === 'staged') { setStaged(res.draftId); return; }
-      const fresh = await refreshStatement(statement.id);
-      setSystem(fresh ? fresh.system : next); setStaged(null); onSaved();
+      setSystem(next); setStaged(null);
+      await reload();
     } catch (e) {
-      setErr(isAuthError(e) ? 'You need write access to change the system.' : errorMessage(e, 'Could not change the system.'));
+      setErr(forbidden(e) ? 'You need write access to change the system.' : errorMessage(e, 'Could not change the system.'));
     } finally {
       setBusy(false);
     }
@@ -391,6 +404,8 @@ function SystemField({ statement, onSaved }: { statement: Statement; onSaved: ()
             : matches.map(e => <button key={e.id} className="pick-item" disabled={busy} onClick={() => void save(e.id)}><b>{e.name}</b><span className="muted">{e.description}</span></button>)}
         </div>}
       </div>}
+      {reloadFailed && <Notice tone="warn">System saved. Could not reload the statement.
+        <button className="btn sm" disabled={busy} onClick={reload}>Retry reload</button></Notice>}
       {staged && <Notice tone="success"><span>Proposed in <Link to={{ view: 'draft', id: staged }}>your draft</Link>. It applies once the draft is approved.</span></Notice>}
       {err && <p className="form-error" role="alert">{err}</p>}
     </section>
