@@ -161,7 +161,7 @@ export function invalidateSubstrate() {
 export const substrateLoaded = () => loaded;
 
 export async function refreshSubstrate(): Promise<void> {
-  if (!first) return;
+  if (!first && substrate.data === EMPTY) return;
   await first;
   invalidateSubstrate();
   await ensureSubstrate();
