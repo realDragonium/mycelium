@@ -194,7 +194,7 @@ function RouteScreen({ route, queue, refreshQueue, ingestion, refresh }: ScreenP
   switch (route.view) {
     case 'home': return <HomeScreen queue={queue} refreshQueue={refreshQueue} />;
     case 'ask': return <AskSurface key={route.query} query={route.query} />;
-    case 'find': return <FindResults query={route.query} mode={route.mode} />;
+    case 'find': return <FindResults {...route} />;
     case 'browse': return <BrowseScreen />;
     case 'graph':
       if (route.all) return <GraphView focusId={route.focus} scope={<GraphScope view="graph" label={null} />} />;

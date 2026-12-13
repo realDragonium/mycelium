@@ -20,7 +20,7 @@ from . import systems
 from .entities import get_entity, list_entities, search_entities
 from .hydration import _hydrate_statement_full
 from .registry import draft_listing_tool, tool
-from .search import _statement_id_match, search_statements
+from .search import search_statements
 from .specs import ResultLimit, _check_limit
 
 
@@ -293,96 +293,24 @@ def grep_statements(
     if entity_id is not None and store.get_entity_by_id(db(), entity_id) is None:
         return {"total": 0, "statements": [], "missing": [entity_id]}
 
-    id_match = _statement_id_match(
-        query,
-        kind=kind,
-        required_entity_ids={entity_id} if entity_id is not None else set(),
-        system=system_id,
-    )
-    if id_match is None:
-        return _grep_page(
-            query,
-            case_sensitive,
-            entity_id,
-            kind,
-            system_id,
-            match_aliased_mentions,
-            limit,
-            offset,
-        )
-    # The id hit is row 0 of the result, so the text rows shift down by one.
-    page = _grep_page(
-        query,
-        case_sensitive,
-        entity_id,
-        kind,
-        system_id,
-        match_aliased_mentions,
-        limit - 1 if offset == 0 else limit,
-        max(offset - 1, 0),
-    )
-    rows = [row for row in page["statements"] if row["id"] != id_match["id"]]
-    if offset == 0:
-        rows.insert(0, _rows([id_match])[0] | {"matched_via": "id"})
-    return {"missing": [], "total": page["total"] + 1, "statements": rows}
-
-
-def _grep_page(
-    query: str,
-    case_sensitive: bool,
-    entity_id: str | None,
-    kind: str | None,
-    system: str | None,
-    match_aliased_mentions: bool,
-    limit: int,
-    offset: int,
-) -> dict[str, Any]:
-    # Text-match path — the historical behavior. When entity_id is set,
-    # this is the only path; explicit filters suppress alias expansion.
-    text_rows = store.grep_statements(
+    if limit < 1 or offset < 0:
+        raise ValueError("limit must be positive and offset non-negative")
+    total, rows = store.grep_page(
         db(),
         query,
         case_sensitive=case_sensitive,
         entity_id=entity_id,
         kind=kind,
-        system=system,
-        limit=10_000 if (match_aliased_mentions and entity_id is None) else limit,
-        offset=0 if (match_aliased_mentions and entity_id is None) else offset,
+        system=system_id,
+        aliases=match_aliased_mentions,
+        limit=limit,
+        offset=offset,
     )
-
-    if not match_aliased_mentions or entity_id is not None:
-        total = store.count_grep_statements(
-            db(),
-            query,
-            case_sensitive=case_sensitive,
-            entity_id=entity_id,
-            kind=kind,
-            system=system,
-        )
-        return {
-            "missing": [],
-            "total": total,
-            "statements": [row | {"matched_via": "text"} for row in _rows(text_rows)],
-        }
-
-    mention_rows = store.grep_statements_via_mentions(
-        db(), query, case_sensitive=case_sensitive, kind=kind, system=system
-    )
-    mention_ids = {r["id"] for r in mention_rows}
-    text_ids = {r["id"] for r in text_rows}
-    combined = [*text_rows, *(r for r in mention_rows if r["id"] not in text_ids)]
-    combined.sort(key=lambda r: r["rid"])
-
-    def matched_via(statement_id: str) -> str:
-        if statement_id not in text_ids:
-            return "mention"
-        return "both" if statement_id in mention_ids else "text"
-
     return {
         "missing": [],
-        "total": len(combined),
+        "total": total,
         "statements": [
-            row | {"matched_via": matched_via(row["id"])}
-            for row in _rows(combined[offset : offset + limit])
+            item | {"matched_via": row["matched_via"]}
+            for item, row in zip(_rows(rows), rows, strict=True)
         ],
     }

@@ -184,6 +184,11 @@ sources and concept suggestions. The full graphs and focused entity map still
 share the index from `GET /api/data`. Approval invalidates it for the next
 screen that needs it.
 
+Find filters statements by kind and system. Grep gives a complete count and
+pages through 80 literal and alias matches at a time, with an exact ID first.
+Semantic and Survey return ranked selections. Going back from a result restores
+the filters, page and position.
+
 Find explains when a semantic request used keyword matching. An unavailable
 entity lookup offers a retry and leaves statement results visible. Read-only
 accounts can inspect records and drafts without seeing curator actions.

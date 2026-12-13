@@ -357,41 +357,54 @@ def keyword_statement_candidates(
     ).fetchall()
 
 
-def grep_statements_via_mentions(
+def grep_page(
     conn: sqlite3.Connection,
     query: str,
-    case_sensitive: bool = False,
-    kind: str | None = None,
-    system: str | None = None,
-) -> list[sqlite3.Row]:
-    """Statements that mention an entity whose *name* (any alias)
-    contains `query` as a literal substring. The statement's own text
-    is irrelevant — this is the alias-aware companion to
-    `grep_statements`.
-
-    The query is matched against every name of every mentioned entity,
-    so a statement mentioning "Service Account" surfaces when the query
-    is "bot" if that entity carries "bot" as an alias.
-
-    A statement matching via multiple aliases / entities shows up once
-    (DISTINCT on statement id). Ordered by insertion (rowid)."""
+    *,
+    case_sensitive: bool,
+    entity_id: str | None,
+    kind: str | None,
+    system: str | None,
+    aliases: bool,
+    limit: int,
+    offset: int,
+) -> tuple[int, list[sqlite3.Row]]:
+    """Page a single set of matches, with an exact id first even when it also matches text."""
     predicate, transform = _grep_match(case_sensitive)
-    _join, conditions, args = _statement_filters(
-        entity_id=None, kind=kind or None, system=system
+    join, conditions, args = _statement_filters(
+        entity_id=entity_id, kind=kind, system=system
     )
-    # Two joins on names: n1 binds the mention to an entity (via the
-    # name actually used in the mention), n2 walks every alias of that
-    # entity. We match the substring against n2 so any alias counts.
-    return conn.execute(
-        f"SELECT DISTINCT b.id, b.kind, b.text, b.system_entity_id, b.rowid AS rid "
-        f"FROM statements b "
-        f"JOIN statement_mentions bm ON bm.statement_id = b.id "
-        f"JOIN names n1 ON n1.id = bm.name_id "
-        f"JOIN names n2 ON n2.entity_id = n1.entity_id "
-        f"WHERE {predicate.format(col='n2.text')}{conditions} "
-        f"ORDER BY rid",
-        (transform(query), *args),
+    match = transform(query)
+    distinct = "DISTINCT" if join else ""
+    mention = "0"
+    params = [query.strip(), match]
+    if aliases and entity_id is None:
+        mention = f"""b.id IN (
+            SELECT m.statement_id FROM statement_mentions m JOIN names n ON n.id=m.name_id
+            WHERE n.entity_id IN (SELECT entity_id FROM names WHERE {predicate.format(col="text")})
+        )"""
+        params.append(match)
+    rows = conn.execute(
+        f"""
+        WITH candidates AS (
+            SELECT {distinct} b.id, b.rowid AS rid, b.id=? AS exact,
+                {predicate.format(col="b.text")} AS literal, {mention} AS alias
+            FROM statements b{join} WHERE 1{conditions}
+        ), hits AS (
+            SELECT * FROM candidates WHERE exact OR literal OR alias
+        ), page AS (
+            SELECT * FROM hits ORDER BY exact DESC, rid LIMIT ? OFFSET ?
+        )
+        SELECT total, b.id, b.kind, b.text, b.system_entity_id,
+            CASE WHEN p.exact THEN 'id' WHEN p.literal AND p.alias THEN 'both'
+                WHEN p.literal THEN 'text' ELSE 'mention' END AS matched_via
+        FROM (SELECT count(*) AS total FROM hits)
+        LEFT JOIN page p ON 1 LEFT JOIN statements b ON b.id=p.id
+        ORDER BY p.exact DESC, p.rid
+    """,
+        (*params, *args, limit, offset),
     ).fetchall()
+    return rows[0]["total"], rows if rows[0]["id"] is not None else []
 
 
 def count_grep_statements(

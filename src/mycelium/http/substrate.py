@@ -12,10 +12,15 @@ from fastapi import APIRouter, HTTPException, Query, Request
 
 from .. import document_maintenance, drafts_store, runtime, store
 from ..request_timing import TimedRoute
-from ..store.read_models import BrowseTab, browse_page
+from ..store.read_models import BrowseTab, browse_page, statement_filters
 from .access import _require_principal
 
 router = APIRouter(route_class=TimedRoute)
+
+
+@router.get("/api/statement-filters")
+def get_statement_filters() -> dict[str, object]:
+    return statement_filters(store.substrate_connection())
 
 
 @router.get("/api/browse")

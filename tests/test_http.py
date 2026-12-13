@@ -2792,6 +2792,38 @@ def test_get_statement_returns_when_references(tmp_path, monkeypatch):
         assert body["when_references"] == []
 
 
+def test_grep_pages_beyond_ten_thousand_and_counts_id_once(tmp_path, monkeypatch):
+    with _client(tmp_path, monkeypatch, deterministic_embed) as client:
+        conn = store.substrate_connection()
+        with store.transaction(conn):
+            conn.executemany(
+                "INSERT INTO statements(id,kind,text) VALUES (?, 'event',?)",
+                ((f"stm_{i:012}", f"Widget Gizmo stm_{i:012}") for i in range(10001)),
+            )
+            conn.execute("INSERT INTO entities(id) VALUES ('ent_product')")
+            conn.execute(
+                "INSERT INTO names(id,text,entity_id) VALUES ('a','Widget','ent_product'), ('b','Gizmo','ent_product')"
+            )
+            conn.execute(
+                "INSERT INTO statements(id,kind,text) VALUES ('stm_alias','event','Gizmo only')"
+            )
+            conn.execute(
+                "INSERT INTO statement_mentions SELECT id, 'b' FROM statements"
+            )
+        last = client.post(
+            "/grep-statements", json={"query": "Widget", "offset": 10000}
+        ).json()
+        assert last["total"] == 10002
+        assert [(row["id"], row["matched_via"]) for row in last["statements"]] == [
+            ("stm_000000010000", "both"),
+            ("stm_alias", "mention"),
+        ]
+        exact = client.post(
+            "/grep-statements", json={"query": "stm_000000010000"}
+        ).json()
+        assert exact["total"] == 1 and exact["statements"][0]["matched_via"] == "id"
+
+
 def test_grep_statements_alias_aware(tmp_path, monkeypatch):
     """grep_statements returns statements matched via text AND statements
     that mention an entity whose name contains the query as a substring."""

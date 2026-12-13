@@ -30,6 +30,27 @@ GraphData = dict[str, list[dict[str, object]]]
 BrowseTab = Literal["statement", "entity", "name"]
 
 
+_PREFERRED_NAME = (
+    """coalesce(p.text, (SELECT min(text) FROM names WHERE entity_id=e.id), e.id)"""
+)
+
+
+def statement_filters(conn: sqlite3.Connection) -> dict[str, object]:
+    result: dict[str, object] = {}
+    result["kinds"] = dict(
+        conn.execute("SELECT kind, count(*) FROM statements GROUP BY kind")
+    )
+    result["systems"] = [
+        dict(r)
+        for r in conn.execute(f"""
+        SELECT s.system_entity_id AS id, {_PREFERRED_NAME} AS name, count(*) AS total
+        FROM statements s LEFT JOIN entities e ON e.id=s.system_entity_id
+        LEFT JOIN names p ON p.id=e.preferred_name_id
+        GROUP BY s.system_entity_id ORDER BY name COLLATE NOCASE""")
+    ]
+    return result
+
+
 def browse_page(
     conn: sqlite3.Connection,
     tab: BrowseTab,
@@ -52,21 +73,8 @@ def browse_page(
                        (SELECT count(*) FROM names) AS name""").fetchone()
     )
     result: dict[str, object] = {"size": size, "counts": counts, "tab": tab}
-    preferred = (
-        """coalesce(p.text, (SELECT min(text) FROM names WHERE entity_id=e.id), e.id)"""
-    )
     if tab == "statement":
-        result["kinds"] = dict(
-            conn.execute("SELECT kind, count(*) FROM statements GROUP BY kind")
-        )
-        result["systems"] = [
-            dict(r)
-            for r in conn.execute(f"""
-            SELECT s.system_entity_id AS id, {preferred} AS name, count(*) AS total
-            FROM statements s LEFT JOIN entities e ON e.id=s.system_entity_id
-            LEFT JOIN names p ON p.id=e.preferred_name_id
-            GROUP BY s.system_entity_id ORDER BY name COLLATE NOCASE""")
-        ]
+        result.update(statement_filters(conn))
         fields = """s.id, s.kind, s.text, s.system_entity_id AS system,
             (SELECT count(*) FROM statement_links WHERE from_statement_id=s.id) AS outgoing,
             (SELECT count(*) FROM statement_links WHERE to_statement_id=s.id) AS incoming,
@@ -77,7 +85,7 @@ def browse_page(
             AND (:q='' OR instr(lower(s.id),lower(:q)) OR instr(lower(s.text),lower(:q)))"""
         order = "s.rowid"
     elif tab == "entity":
-        fields = f"""e.id, {preferred} AS name, e.description,
+        fields = f"""e.id, {_PREFERRED_NAME} AS name, e.description,
             (SELECT count(*) FROM names WHERE entity_id=e.id) AS aliases,
             (SELECT count(DISTINCT m.statement_id) FROM names n JOIN statement_mentions m
              ON m.name_id=n.id WHERE n.entity_id=e.id) AS mentioned"""
@@ -86,7 +94,7 @@ def browse_page(
             OR EXISTS (SELECT 1 FROM names WHERE entity_id=e.id AND instr(lower(text),lower(:q)))"""
         order = "e.rowid"
     else:
-        fields = f"n.id, n.text, n.entity_id AS entity, {preferred} AS name"
+        fields = f"n.id, n.text, n.entity_id AS entity, {_PREFERRED_NAME} AS name"
         source = """FROM names n JOIN entities e ON n.entity_id=e.id
             LEFT JOIN names p ON p.id=e.preferred_name_id
             WHERE :q='' OR instr(lower(n.id),lower(:q)) OR instr(lower(n.text),lower(:q))
