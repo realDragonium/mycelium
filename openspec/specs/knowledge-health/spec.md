@@ -251,7 +251,11 @@ The system SHALL provide `report_knowledge_gap(text, statement_id?, draft_id?, d
 - **THEN** the report is refused and no gap is created
 
 ### Requirement: Listing knowledge gaps
-The system SHALL list gaps at `GET /api/knowledge-gaps` for any authenticated user, newest first, filtered by `status` of `all` (default), `open`, `resolved` or `dismissed`, each with `id`, `text`, `status`, `created_at`, `created_by`, `resolved_at`, `resolved_by`, `dismissed_at`, `dismissed_by`, `closing_reason` (the reason an agent gave when it closed the gap, or null), `draft_id`, `statement_id` and `document_id`, plus `can_write` for the caller; any other status is answered 400.
+The system SHALL list gaps at `GET /api/knowledge-gaps` for any authenticated user, newest first, filtered by `status` of `all` (default), `open`, `resolved` or `dismissed`, each with `id`, `text`, `status`, `created_at`, `created_by`, `resolved_at`, `resolved_by`, `dismissed_at`, `dismissed_by`, `closing_reason` (the closing explanation or null), `draft_id`, `statement_id` and `document_id`, plus `can_write` for the caller; any other status is answered 400.
+
+#### Scenario: Paging a search
+- **WHEN** a caller supplies a query and page number
+- **THEN** the response includes up to 30 matching gaps and matching counts by status
 
 #### Scenario: Listing open gaps
 - **WHEN** a reader requests `GET /api/knowledge-gaps?status=open`
@@ -259,6 +263,10 @@ The system SHALL list gaps at `GET /api/knowledge-gaps` for any authenticated us
 
 ### Requirement: Changing a gap's status
 The system SHALL let a real writer or administrator change a gap with `PATCH /api/knowledge-gaps/{id}` and an `action` of `resolve`, `dismiss` or `reopen`, stamping who and when; resolving clears a dismissal, dismissing clears a resolution, reopening clears both, and no route deletes a gap. Drafters and readers are answered 403, an unknown gap 404 and an unknown action 400.
+
+#### Scenario: Conflicting decisions
+- **WHEN** a curator sends a closing reason and an expected_status that no longer matches
+- **THEN** the response is 409 and the existing decision and reason remain intact
 
 #### Scenario: Drafter dismisses a gap
 - **WHEN** a drafter sends `{"action": "dismiss"}` for a gap

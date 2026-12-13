@@ -3,7 +3,7 @@
 // cases in parseHash) and are rewritten to the canonical one, so bookmarks
 // survive.
 import { createContext, useCallback, useContext, useEffect, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
-import { isFindMode, isHealthList, isMediaFilter, type FindMode, type HealthList, type MediaFilter } from './api';
+import { isFindMode, isHealthList, isMediaFilter, type FindMode, type HealthList, type GapStatus, type MediaFilter } from './api';
 
 export const SETTINGS_SECTIONS = [
   'account', 'appearance', 'setup', 'members', 'models', 'prompts', 'review', 'limits', 'usage', 'documentation', 'audiences',
@@ -27,7 +27,7 @@ export type Route =
   | { view: 'ingest'; run?: string; page?: number }
   | { view: 'drafts'; filter?: DraftFilter; q?: string; page?: number }
   | { view: 'draft'; id: string; filter?: DraftFilter; q?: string; page?: number }
-  | { view: 'gaps' }
+  | { view: 'gaps'; id?: string; q?: string; filter?: GapStatus | 'all'; page?: number }
   | { view: 'health'; list: HealthList | null }
   | { view: 'media'; show: MediaFilter }
   | { view: 'names' }
@@ -72,7 +72,11 @@ export function parseHash(hash: string): Route {
       const queue = { filter, q: param('q'), page: Math.max(1, parseInt(param('page'), 10) || 1) } as const;
       return arg ? { view: 'draft', id: arg, ...queue } : { view: 'drafts', ...queue };
     }
-    case 'gaps': case 'coverage': return { view: 'gaps' };
+    case 'gaps': case 'coverage': {
+      const status = param('status');
+      return { view: 'gaps', id: arg, q: param('q'), page: Math.max(1, parseInt(param('page'), 10) || 1),
+        filter: status === 'all' || status === 'resolved' || status === 'dismissed' ? status : 'open' };
+    }
     case 'health': return { view: 'health', list: arg && isHealthList(arg) ? arg : null };
     case 'media': { const show = param('show'); return { view: 'media', show: isMediaFilter(show) ? show : 'all' }; }
     case 'names': case 'mentions': case 'pending': return { view: 'names' };
@@ -111,7 +115,8 @@ export function routeToHash(route: Route): string {
       const base = route.view === 'draft' ? '#/drafts/' + e(route.id) : '#/drafts';
       return base + query({ filter: route.filter === 'active' ? null : route.filter, q: route.q, page: route.page && route.page > 1 ? route.page : null });
     }
-    case 'gaps': return '#/gaps';
+    case 'gaps': return '#/gaps' + (route.id ? '/' + e(route.id) : '') +
+      query({ status: route.filter === 'open' ? null : route.filter, q: route.q, page: route.page && route.page > 1 ? route.page : null });
     case 'health': return route.list ? `#/health/${route.list}` : '#/health';
     case 'media': return `#/media${query({ show: route.show === 'all' ? null : route.show })}`;
     case 'names': return '#/names';

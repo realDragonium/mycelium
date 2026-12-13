@@ -436,6 +436,7 @@ CREATE TABLE IF NOT EXISTS knowledge_gaps (
     draft_id     TEXT,
     statement_id TEXT,
     document_id  TEXT,
+    closing_reason TEXT,
     CHECK (resolved_at IS NULL OR dismissed_at IS NULL)
 );
 

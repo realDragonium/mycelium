@@ -209,7 +209,7 @@ function RouteScreen({ route, queue, refreshQueue, ingestion, refresh }: ScreenP
     case 'draft': return <DraftReview key={route.id} q={route.q} page={route.page} queueFilter={route.filter} id={route.id} refreshQueue={refreshQueue} />;
     case 'health': return <KnowledgeHealthScreen list={route.list} />;
     case 'media': return <MediaLibrary show={route.show} />;
-    case 'gaps': return <KnowledgeGapsScreen />;
+    case 'gaps': return <KnowledgeGapsScreen key={location.hash} route={route} refreshQueue={refreshQueue} />;
     case 'names': return <NamesWorkspace onDataChanged={refresh} />;
     case 'glossary': return <GlossaryScreen />;
     case 'activity': return <ActivityScreen page={route.page} selected={route.selected} ops={route.ops} kinds={route.kinds} q={route.q} />;
