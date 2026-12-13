@@ -79,7 +79,12 @@ def get_draft_detail(draft_id: str, request: Request) -> dict[str, Any]:
     if row is None:
         raise HTTPException(status_code=404, detail="draft not found")
     decisions = drafts_store.list_decisions(conn, draft_id)
-    return {"draft": drafts_store.serialize_draft(row, ops=ops, decisions=decisions)}
+    draft = drafts_store.serialize_draft(row, ops=ops, decisions=decisions)
+    if row["decision"] == "approved":
+        return {
+            "draft": {**draft, "records": drafts_store.applied_records(conn, draft_id)}
+        }
+    return {"draft": draft}
 
 
 class DraftOpEditBody(BaseModel):

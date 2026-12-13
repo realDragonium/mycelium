@@ -13,6 +13,7 @@ const isSettingsSection = (value: string): value is SettingsSection => (SETTINGS
 
 export interface ActivityParams { page: number; selected: string | null; ops: string; kinds: string; q: string }
 
+export type DraftFilter = 'active' | 'attention' | 'questions' | 'corrections' | 'completed' | 'all';
 export type Route =
   | { view: 'home' }
   | { view: 'ask'; query: string }
@@ -24,8 +25,8 @@ export type Route =
   | { view: 'entity'; id: string }
   | { view: 'documentation' }
   | { view: 'ingest' }
-  | { view: 'drafts' }
-  | { view: 'draft'; id: string }
+  | { view: 'drafts'; filter?: DraftFilter }
+  | { view: 'draft'; id: string; filter?: DraftFilter }
   | { view: 'gaps' }
   | { view: 'health'; list: HealthList | null }
   | { view: 'media'; show: MediaFilter }
@@ -64,7 +65,11 @@ export function parseHash(hash: string): Route {
       return tab === 'settings' || tab === 'profiles' ? { view: 'settings', section: 'documentation' } : { view: 'documentation' };
     }
     case 'ingest': return { view: 'ingest' };
-    case 'drafts': case 'draft': return arg ? { view: 'draft', id: arg } : { view: 'drafts' };
+    case 'drafts': case 'draft': {
+      const selected = param('filter');
+      const filter = selected === 'attention' || selected === 'questions' || selected === 'corrections' || selected === 'completed' || selected === 'all' ? selected : 'active';
+      return arg ? { view: 'draft', id: arg, filter } : { view: 'drafts', filter };
+    }
     case 'gaps': case 'coverage': return { view: 'gaps' };
     case 'health': return { view: 'health', list: arg && isHealthList(arg) ? arg : null };
     case 'media': { const show = param('show'); return { view: 'media', show: isMediaFilter(show) ? show : 'all' }; }
@@ -100,8 +105,10 @@ export function routeToHash(route: Route): string {
     case 'entity': return `#/e/${e(route.id)}`;
     case 'documentation': return '#/documentation';
     case 'ingest': return '#/ingest';
-    case 'drafts': return '#/drafts';
-    case 'draft': return `#/drafts/${e(route.id)}`;
+    case 'drafts': case 'draft': {
+      const base = route.view === 'draft' ? '#/drafts/' + e(route.id) : '#/drafts';
+      return route.filter && route.filter !== 'active' ? base + '?filter=' + route.filter : base;
+    }
     case 'gaps': return '#/gaps';
     case 'health': return route.list ? `#/health/${route.list}` : '#/health';
     case 'media': return `#/media${query({ show: route.show === 'all' ? null : route.show })}`;

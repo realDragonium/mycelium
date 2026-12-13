@@ -4,8 +4,8 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { draftReviewProviderName } from './ai-settings';
 import { GraphView } from './graph';
-import { EmptyState, I, KindTag, LinkTag, LoadError, Loading, Notice, PageHeader, formatDate, relTime, useGoIngest } from './lib';
-import { Link, useRouter, type Route } from './router';
+import { EmptyState, I, KindTag, LinkTag, LoadError, Loading, Notice, PageHeader, formatDate, relTime } from './lib';
+import { Link, useRouter, type DraftFilter, type Route } from './router';
 import { HttpError, deleteJSON, enc, errorMessage, getJSON, patchJSON, postJSON } from './api';
 import { buildIndex, invalidateSubstrate, substrate, type Entity, type EntityLink, type Link as SubstrateLink, type Name, type Statement, type SubstrateData } from './data';
 import { dataOf, useAsync, useOnSettingsSaved } from './use-async';
@@ -59,6 +59,7 @@ interface Decision {
 }
 type Draft = Omit<DraftSummary, 'review_assessment'> & {
   revision: number;
+  records?: { kind: 'statement' | 'entity'; id: string }[];
   ops: DraftOp[]; review_assessment: Assessment | null; source: DraftSource | null; decided_by: string | null; decisions: Decision[];
 };
 // Statements the server refused while applying a draft by hand; nothing was applied.
@@ -197,6 +198,36 @@ function KV({ obj }: { obj: Payload }) {
   return <div className="op-kv">{entries.map(([k, v]) => <span key={k}><span className="k">{k}</span> {str(v)}</span>)}</div>;
 }
 
+function UpdatePreview({ op }: { op: DraftOp }) {
+  const p = op.payload;
+  const changes: [string, string, string][] = [];
+  if (op.kind === 'upsert_entity') {
+    const name = str(p.name).toLowerCase();
+    const match = substrate.data.names.find(n => n.text.toLowerCase() === name);
+    const current = match && substrate.index.entities[match.entity];
+    if (current) changes.push(['Description', current.description, str(p.description)]);
+  } else if (['upsert_statement', 'patch_statement', 'replace_text'].includes(op.kind)) {
+    const current = substrate.index.statements[str(p.id)];
+    if (current) {
+      if (p.text != null) changes.push(['Text', current.text, str(p.text)]);
+      if (p.kind != null) changes.push(['Kind', current.kind, str(p.kind)]);
+      if ('system' in p) {
+        const label = (id: string) => substrate.index.entities[id]?.name || id || 'Our product';
+        changes.push(['System', label(current.system || ''), label(str(p.system))]);
+      }
+    }
+  }
+  const changed = changes.filter(([, before, after]) => before !== after);
+  if (!changed.length) return <OpBody op={op} />;
+  return <>
+    <Ref id={op.kind === 'upsert_entity' ? p.name : p.id} />
+    {changed.map(([field, before, after]) => <div key={field} className="review-change">
+      <div><strong>{field} before</strong>{before || 'Empty'}</div>
+      <div><strong>Proposed {field.toLowerCase()}</strong>{after || 'Empty'}</div>
+    </div>)}
+  </>;
+}
+
 function OpBody({ op }: { op: DraftOp }) {
   const p = op.payload;
   switch (op.kind) {
@@ -289,7 +320,7 @@ function OpCard({ op, editable, busy, onDiscard, onSave }: {
         </>}
       </div>
       <div className="op-body">
-        {json == null ? <><OpBody op={op} />{op.evidence.length > 0 && <EvidenceList items={op.evidence} />}</> : (
+        {json == null ? <>{editable ? <UpdatePreview op={op} /> : <OpBody op={op} />}{op.evidence.length > 0 && <EvidenceList items={op.evidence} />}</> : (
           <div className="stack-sm">
             <textarea className="code-input" value={json} spellCheck={false} rows={10} aria-label={`Payload of operation ${op.seq}`}
               onChange={e => { setJson(e.target.value); setParseErr(null); }} />
@@ -513,7 +544,7 @@ function PastAnswers({ answers }: { answers: Answer[] }) {
 }
 
 /* ============================ review ============================ */
-export function DraftReview({ id, refreshQueue }: { id: string; refreshQueue: () => void }) {
+export function DraftReview({ id, queueFilter = 'active', refreshQueue }: { id: string; queueFilter?: DraftFilter; refreshQueue: () => void }) {
   const { go } = useRouter();
   const draftQ = useAsync(useCallback(() => drafts.get(id), [id]));
   const settingsQ = useAsync(useCallback(() => drafts.reviewSettings(), []));
@@ -569,8 +600,15 @@ export function DraftReview({ id, refreshQueue }: { id: string; refreshQueue: ()
     }
     finally { setBusy(false); }
   };
-  const decide = (action: 'approve' | 'reject' | 'withdraw', question: string) => {
-    if (window.confirm(question)) void run(action, () => drafts.act(draft, action), action === 'approve' ? invalidateSubstrate : undefined);
+  const decide = async (action: 'approve' | 'reject' | 'withdraw', question: string, next = false) => {
+    if (!window.confirm(question)) return;
+    if (!await run(action, () => drafts.act(draft, action), action === 'approve' ? invalidateSubstrate : undefined)) return;
+    if (next) {
+      try {
+        const following = ordered(await drafts.list()).find(d => d.id !== id && d.status === 'submitted' && matches(d, queueFilter));
+        go(following ? { view: 'draft', id: following.id, filter: queueFilter } : { view: 'drafts', filter: queueFilter });
+      } catch (e) { setError('Approved. Could not load the next draft. ' + errorMessage(e)); }
+    }
   };
   const reopen = () => {
     const reason = window.prompt('Reopen this rejected draft so it can be decided again. Why?')?.trim();
@@ -589,7 +627,7 @@ export function DraftReview({ id, refreshQueue }: { id: string; refreshQueue: ()
 
   return (
     <main className="page">
-      <PageHeader eyebrow={<Link to={{ view: 'drafts' }}>← Drafts</Link>}
+      <PageHeader eyebrow={<Link to={{ view: 'drafts', filter: queueFilter }}>← Drafts</Link>}
         title={draft.title || draft.id}
         blurb={<span className="mono small">{draft.id} · {ops.length} operation{ops.length === 1 ? '' : 's'} · created {formatDate(draft.created_at)}{draft.created_by ? ` by ${draft.created_by.slice(0, 8)}` : ''}</span>}
         actions={<span className={`status-badge ${draft.status}`}>{draft.status}</span>} />
@@ -597,6 +635,13 @@ export function DraftReview({ id, refreshQueue }: { id: string; refreshQueue: ()
 
       {draft.status === 'submitted' && <Notice>Submitted {relTime(draft.submitted_at)}. Nothing has reached the knowledge base yet: a curator approves or rejects it.</Notice>}
       {draft.status === 'approved' && <Notice tone="success">Approved {relTime(draft.decided_at)}{draft.decided_by ? ` by ${draft.decided_by}` : ''}. The operations were applied to the knowledge base.</Notice>}
+      {!!draft.records?.length && <section className="card stack-sm">
+        <h2 className="section-label">Applied knowledge</h2>
+        <div className="row gap-sm" style={{ flexWrap: 'wrap' }}>{draft.records.map(record =>
+          <Link className="btn sm" key={record.id} to={{ view: record.kind, id: record.id }}>
+            Open {record.kind} · {substrate.index.entities[record.id]?.name || substrate.index.statements[record.id]?.title || record.id}
+          </Link>)}</div>
+      </section>}
       {(draft.status === 'rejected' || draft.status === 'withdrawn') && <Notice>{draft.status === 'rejected' ? 'Rejected' : 'Withdrawn'} {relTime(draft.decided_at)}{draft.decided_by ? ` by ${draft.decided_by}` : ''}. The draft is closed without applying its operations{ops.some(o => o.kind === 'alias_suggestion') ? '; aliases accepted earlier stay recorded in Names & aliases' : ''}.</Notice>}
       {pendingAliases && <Notice tone="warn">Decide each alias suggestion in <Link to={{ view: 'names' }}>Names &amp; aliases</Link> before approving or closing this draft. Automatic review stays advisory.</Notice>}
       {error && <Notice tone="error"><div>{error}{rejections.length > 0 && (
@@ -644,6 +689,7 @@ export function DraftReview({ id, refreshQueue }: { id: string; refreshQueue: ()
               <div className="stack-sm">
                 {draft.status === 'open' && <button className="btn write" disabled={busy || !ops.length} onClick={() => void run('Submit', () => drafts.act(draft, 'submit'))}><I.check width="15" height="15" />Submit for review</button>}
                 <button className="btn primary" disabled={busy || pendingAliases} onClick={() => decide('approve', 'Approve this draft and apply its operations to the knowledge base?')}>Approve and apply</button>
+                {draft.status === 'submitted' && <button className="btn" disabled={busy || pendingAliases} onClick={() => void decide('approve', 'Apply this draft and open the next submitted draft in this queue?', true)}>Approve and next →</button>}
                 <button className="btn danger" disabled={busy || pendingAliases} onClick={() => decide('reject', 'Reject this draft? Its operations will not be applied.')}>Reject</button>
                 <button className="btn ghost" disabled={busy || pendingAliases} onClick={() => decide('withdraw', 'Withdraw this draft? It closes without applying anything.')}>Withdraw</button>
               </div>
@@ -679,18 +725,30 @@ export function DraftReview({ id, refreshQueue }: { id: string; refreshQueue: ()
         </aside>
       </div>
       {draft.review_assessment && <AssessmentPanel assessment={draft.review_assessment} />}
-      {!active && <p className="hint"><button className="link-btn" onClick={() => go({ view: 'drafts' })}>Back to all drafts</button></p>}
+      {!active && <p className="hint"><button className="link-btn" onClick={() => go({ view: 'drafts', filter: queueFilter })}>Back to drafts</button></p>}
     </main>
   );
 }
 
 /* ============================ list ============================ */
-type ListFilter = 'active' | 'completed' | 'all';
+function matches(d: DraftSummary, filter: DraftFilter): boolean {
+  switch (filter) {
+    case 'all': return true;
+    case 'completed': return !isActive(d);
+    case 'active': return isActive(d);
+    case 'questions': return d.status === 'submitted' && asksPerson(d.review_assessment);
+    case 'corrections': return d.status === 'submitted' && !d.review_assessment?.stale && heldForCurator(d.review_assessment);
+    case 'attention': return matches(d, 'questions') || matches(d, 'corrections');
+  }
+}
 
-export function DraftsList() {
-  const goIngest = useGoIngest();
+function ordered(list: DraftSummary[]) {
+  return [...list].sort((a, b) => Number(matches(b, 'attention')) - Number(matches(a, 'attention')) || Date.parse(b.created_at) - Date.parse(a.created_at));
+}
+
+export function DraftsList({ filter = 'active' }: { filter?: DraftFilter }) {
+  const { go } = useRouter();
   const { state, reload } = useAsync(useCallback(() => drafts.list(), []));
-  const [filter, setFilter] = useState<ListFilter>('active');
   const list = dataOf(state);
   const running = !!list?.some(d => d.review_assessment?.status === 'running');
   useEffect(() => {
@@ -699,17 +757,18 @@ export function DraftsList() {
     return () => clearInterval(t);
   }, [running, reload]);
 
-  // Drafts whose reviewer is waiting on a person come first.
-  const waits = (d: DraftSummary) => Number(asksPerson(d.review_assessment) || heldForCurator(d.review_assessment));
-  const sorted = [...(list || [])].sort((a, b) => waits(b) - waits(a) || Date.parse(b.created_at) - Date.parse(a.created_at));
-  const questions = sorted.filter(d => d.status === 'submitted' && asksPerson(d.review_assessment)).length;
-  const held = sorted.filter(d => d.status === 'submitted' && heldForCurator(d.review_assessment)).length;
+  const sorted = ordered(list || []);
+  const questions = sorted.filter(d => matches(d, 'questions')).length;
+  const held = sorted.filter(d => matches(d, 'corrections')).length;
   const open = sorted.filter(d => d.status === 'open');
   const submitted = sorted.filter(d => d.status === 'submitted');
   const activeCount = open.length + submitted.length;
-  const shown = sorted.filter(d => filter === 'all' || (filter === 'active') === isActive(d));
-  const filters: { id: ListFilter; label: string; count: number }[] = [
+  const shown = sorted.filter(d => matches(d, filter));
+  const filters: { id: DraftFilter; label: string; count: number }[] = [
     { id: 'active', label: 'Active', count: activeCount },
+    { id: 'attention', label: 'Needs your attention', count: questions + held },
+    { id: 'questions', label: 'Questions', count: questions },
+    { id: 'corrections', label: 'Corrections', count: held },
     { id: 'completed', label: 'Completed', count: sorted.length - activeCount },
     { id: 'all', label: 'All', count: sorted.length },
   ];
@@ -725,11 +784,11 @@ export function DraftsList() {
     <main className="page narrow">
       <PageHeader eyebrow="Curate" title="Drafts"
         blurb="Every change from ingest, agents and drafters waits here. Open drafts are still with their authors; submitted drafts wait for a curator to approve or reject them."
-        actions={<button className="ingest-btn" onClick={goIngest}><I.ingest width="15" height="15" />New from ingest</button>} />
+        actions={<Link className="ingest-btn" to={{ view: 'ingest' }}><I.ingest width="15" height="15" />Ingest text</Link>} />
       <div className="summary-cells">{summary.map(([n, l]) => <div key={l} className="sum-cell"><div className="sum-n">{n}</div><div className="sum-l">{l}</div></div>)}</div>
       <div className="filter-row" role="group" aria-label="Filter drafts">
         {filters.map(item => (
-          <button key={item.id} className={`fchip${filter === item.id ? ' on' : ''}`} aria-pressed={filter === item.id} onClick={() => setFilter(item.id)}>
+          <button key={item.id} className={`fchip${filter === item.id ? ' on' : ''}`} aria-pressed={filter === item.id} onClick={() => go({ view: 'drafts', filter: item.id })}>
             {item.label}<span className="fc-ct">{item.count}</span>
           </button>
         ))}
@@ -741,16 +800,16 @@ export function DraftsList() {
       {list && (sorted.length === 0
         ? <EmptyState title="No drafts yet" blurb="Ingest raw text or connect an agent: every change stages here as a draft before it reaches the knowledge base." />
         : shown.length === 0
-          ? <EmptyState title={`No ${filter} drafts`} blurb={filter === 'active' ? 'Nothing is open or waiting. Choose Completed or All to see closed drafts.' : 'Approved, rejected and withdrawn drafts appear here.'} />
-          : <div className="row-list">{shown.map(d => <DraftRow key={d.id} d={d} />)}</div>)}
+          ? <EmptyState title="No drafts in this queue" blurb="Choose another filter to see other drafts." />
+          : <div className="row-list">{shown.map(d => <DraftRow key={d.id} d={d} filter={filter} />)}</div>)}
     </main>
   );
 }
 
-function DraftRow({ d }: { d: DraftSummary }): ReactNode {
+function DraftRow({ d, filter }: { d: DraftSummary; filter: DraftFilter }): ReactNode {
   const ops = d.op_count || 0;
   return (
-    <Link to={{ view: 'draft', id: d.id }} className="list-row">
+    <Link to={{ view: 'draft', id: d.id, filter }} className="list-row">
       <span className={`dot ${d.status}`} />
       <span className="lr-body">
         <span className="lr-title">{d.title || d.id}</span>

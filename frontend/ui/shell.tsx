@@ -14,13 +14,13 @@ import { GlossaryScreen } from './glossary';
 import { FocusedStatementGraph, GraphPicker, GraphScope } from './graph-scope';
 import { GraphView } from './graph';
 import { HomeScreen } from './home';
-import { IngestSurface } from './ingest';
+import { IngestSurface, useIngestion } from './ingest';
 import { KnowledgeGapsScreen } from './knowledge-gaps';
 import { KnowledgeHealthScreen } from './knowledge-health';
 import { MediaLibrary } from './media';
 import { NamesWorkspace } from './names-workspace';
 import { SettingsScreen } from './settings';
-import { AskExternalProvider, DataCtx, ErrorBoundary, GoIngestCtx, I, LoadError, Loading, MeCtx, type IconName } from './lib';
+import { AskExternalProvider, DataCtx, ErrorBoundary, I, LoadError, Loading, MeCtx, type IconName } from './lib';
 import { Link, RouterCtx, routeToHash, useHashRouter, useRouter, type Route, type View } from './router';
 import { getJSON, getServerInfo, type Me, type QueueSummary } from './api';
 import { ensureSubstrate, loadKindGlosses, refreshSubstrate, substrate, substrateLoaded } from './data';
@@ -168,7 +168,7 @@ function BlockedWorkBanner() {
 }
 
 /* ---------------- Screen for a route ---------------- */
-type ScreenProps = { route: Route; queue: Async<QueueSummary>; refreshQueue: () => void; ingestNonce: number; refresh: () => Promise<void> };
+type ScreenProps = { route: Route; queue: Async<QueueSummary>; refreshQueue: () => void; ingestion: ReturnType<typeof useIngestion>; refresh: () => Promise<void> };
 
 const FULL_DATA: View[] = ['ask', 'find', 'browse', 'statement', 'entity', 'documentation', 'draft', 'activity'];
 
@@ -192,7 +192,7 @@ function NeedsData({ load, children }: { load: () => Promise<void>; children: Re
   return <main className="page"><Loading what="the knowledge base" /></main>;
 }
 
-function RouteScreen({ route, queue, refreshQueue, ingestNonce, refresh }: ScreenProps) {
+function RouteScreen({ route, queue, refreshQueue, ingestion, refresh }: ScreenProps) {
   switch (route.view) {
     case 'home': return <HomeScreen queue={queue} refreshQueue={refreshQueue} />;
     case 'ask': return <AskSurface key={route.query} query={route.query} />;
@@ -207,9 +207,9 @@ function RouteScreen({ route, queue, refreshQueue, ingestNonce, refresh }: Scree
     case 'statement': return <StatementDetail id={route.id} />;
     case 'entity': return <EntityDetail id={route.id} />;
     case 'documentation': return <DocumentationWorkspace updates={dataOf(queue)?.document_updates ?? 0} refreshQueue={refreshQueue} />;
-    case 'ingest': return <IngestSurface key={ingestNonce} />;
-    case 'drafts': return <DraftsList />;
-    case 'draft': return <DraftReview id={route.id} refreshQueue={refreshQueue} />;
+    case 'ingest': return <IngestSurface ingestion={ingestion} />;
+    case 'drafts': return <DraftsList filter={route.filter} />;
+    case 'draft': return <DraftReview key={route.id} queueFilter={route.filter} id={route.id} refreshQueue={refreshQueue} />;
     case 'health': return <KnowledgeHealthScreen list={route.list} />;
     case 'media': return <MediaLibrary show={route.show} />;
     case 'gaps': return <KnowledgeGapsScreen />;
@@ -238,8 +238,7 @@ export function App({ me }: { me: Me }) {
   const [version, setVersion] = useState(0);
   const refresh = useCallback(async () => { await refreshSubstrate(); setVersion(v => v + 1); }, []);
   const dataCtx = useMemo(() => ({ version, refresh }), [version, refresh]);
-  const [ingestNonce, setIngestNonce] = useState(0);
-  const goIngest = useCallback(() => { setIngestNonce(n => n + 1); router.go({ view: 'ingest' }); }, [router]);
+  const ingestion = useIngestion(me.id, refreshQueue);
   const [navOpen, setNavOpen] = useState(false);
   const [proposing, setProposing] = useProposeMode(me);
 
@@ -247,28 +246,26 @@ export function App({ me }: { me: Me }) {
     <RouterCtx.Provider value={router}>
       <MeCtx.Provider value={me}>
         <DataCtx.Provider value={dataCtx}>
-          <GoIngestCtx.Provider value={goIngest}>
-            <AskExternalProvider>
-              <div className={`shell${fullBleed(route) ? ' full-bleed' : ''}`}>
-                <Sidebar queue={queue} me={me} open={navOpen} onClose={() => setNavOpen(false)} />
-                {navOpen && <div className="side-scrim" onClick={() => setNavOpen(false)} />}
-                <div className="main-col">
-                  <ServerBanners />
-                  {me.role === 'admin' && <BlockedWorkBanner />}
-                  {proposing && <ProposalBanner routeKey={routeToHash(route)} onTurnOff={() => setProposing(false)} />}
-                  <header className="topbar">
-                    <button className="icon-btn menu-btn" onClick={() => setNavOpen(true)} aria-label="Open navigation"><I.menu /></button>
-                    {route.view !== 'home' ? <CommandBar /> : <div className="topbar-spacer" />}
-                    <ProposeToggle me={me} on={proposing} onChange={setProposing} />
-                    <button className="ingest-btn" onClick={goIngest}><I.ingest width="15" height="15" />Ingest</button>
-                  </header>
-                  <ErrorBoundary key={`${routeToHash(route)}:${proposing}`}>
-                    <Screen route={route} queue={counts} refreshQueue={refreshQueue} ingestNonce={ingestNonce} refresh={refresh} />
-                  </ErrorBoundary>
-                </div>
+          <AskExternalProvider>
+            <div className={`shell${fullBleed(route) ? ' full-bleed' : ''}`}>
+              <Sidebar queue={queue} me={me} open={navOpen} onClose={() => setNavOpen(false)} />
+              {navOpen && <div className="side-scrim" onClick={() => setNavOpen(false)} />}
+              <div className="main-col">
+                <ServerBanners />
+                {me.role === 'admin' && <BlockedWorkBanner />}
+                {proposing && <ProposalBanner routeKey={routeToHash(route)} onTurnOff={() => setProposing(false)} />}
+                <header className="topbar">
+                  <button className="icon-btn menu-btn" onClick={() => setNavOpen(true)} aria-label="Open navigation"><I.menu /></button>
+                  {route.view !== 'home' ? <CommandBar /> : <div className="topbar-spacer" />}
+                  <ProposeToggle me={me} on={proposing} onChange={setProposing} />
+                  <button className="ingest-btn" onClick={() => router.go({ view: 'ingest' })}><I.ingest width="15" height="15" />{ingestion.job?.phase === 'processing' ? 'Ingesting…' : ingestion.job ? 'View ingest' : 'Ingest'}</button>
+                </header>
+                <ErrorBoundary key={`${routeToHash(route)}:${proposing}`}>
+                  <Screen route={route} queue={counts} refreshQueue={refreshQueue} ingestion={ingestion} refresh={refresh} />
+                </ErrorBoundary>
               </div>
-            </AskExternalProvider>
-          </GoIngestCtx.Provider>
+            </div>
+          </AskExternalProvider>
         </DataCtx.Provider>
       </MeCtx.Provider>
     </RouterCtx.Provider>

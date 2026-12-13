@@ -1,5 +1,5 @@
 // Shared primitives: icons, tags, statement text, page chrome, error boundary.
-import { Component, createContext, useContext, useState, type ErrorInfo, type ReactNode, type SVGProps } from 'react';
+import { Component, createContext, useContext, useEffect, useState, type ErrorInfo, type ReactNode, type SVGProps } from 'react';
 import { editStatement, errorMessage, getAskExternal, isAuthError, type Me } from './api';
 import { layerOf, refreshStatement, substrate, type Entity, type Statement } from './data';
 import { Link, useRouter } from './router';
@@ -24,10 +24,11 @@ export function AskExternalProvider({ children }: { children: ReactNode }) {
   return <AskExternalCtx.Provider value={dataOf(state)}>{children}</AskExternalCtx.Provider>;
 }
 
-/* ---------------- Ingest launcher ----------------
-   The shell owns the nonce that remounts Ingest when it is opened from Ingest. */
-export const GoIngestCtx = createContext<() => void>(() => {});
-export const useGoIngest = () => useContext(GoIngestCtx);
+export function Elapsed({ since }: { since: number }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 500); return () => clearInterval(t); }, []);
+  return <>{Math.round((now - since) / 1000)}s</>;
+}
 
 /* ---------------- Text ---------------- */
 export function escapeRe(s: string) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }

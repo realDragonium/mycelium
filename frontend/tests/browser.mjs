@@ -28,11 +28,39 @@ async function reviewDraft() {
   await page.locator('.ops').getByText(/Workspace export/).first().waitFor();
   await button('Approve and apply').click();
   await page.getByText(/The operations were applied/).waitFor();
-  const { entities } = await (await page.request.get('/api/data')).json();
-  const saved = entities.find(entity => entity.name === 'Workspace export');
-  assert(saved);
-  await go('e/' + saved.id);
+  await page.getByRole('link', { name: /Open entity/ }).click();
   await page.getByText('Workspace export', { exact: true }).first().waitFor();
+}
+
+async function ingestAndReview() {
+  const submit = async (title, name) => {
+    const { draft_id } = await post('/open-draft', { title });
+    await post('/upsert-entity', { draft_id, name, description: 'Updated export.' });
+    await post('/api/drafts/' + draft_id + '/submit', {});
+    return draft_id;
+  };
+  const next = await submit('Next draft', 'Billing export');
+  const first = await submit('Change description', 'Workspace export');
+  await page.route('**/ingest', route => route.fulfill({ json: { outcome: 'waiting_for_agent', agent_task: 'task-1' } }));
+  let done = false;
+  await page.route('**/get-agent-task', route => {
+    assert.equal(route.request().postDataJSON().task_id, 'task-1');
+    return route.fulfill({ json: done ? { status: 'done', result: { outcome: 'draft_created', draft_id: first } } : { status: 'waiting' } });
+  });
+  await go('ingest');
+  await page.getByLabel('Text to ingest').fill('Workspace export has changed.');
+  await button('Extract to draft').click();
+  await page.getByText(/Waiting for an agent/).waitFor();
+  await go('drafts');
+  await page.reload();
+  done = true;
+  await go('ingest');
+  await page.getByRole('link', { name: /Open draft/ }).click();
+  await page.locator('.review-change').getByText(/An export\./).waitFor();
+  await page.locator('.review-change').getByText(/Updated export\./).waitFor();
+  await button('Approve and next →').click();
+  await page.waitForURL('**/drafts/' + next);
+  await page.getByRole('heading', { name: 'Next draft' }).waitFor();
 }
 
 async function editTwoOperations() {
@@ -82,6 +110,7 @@ async function homeRetry() {
 try {
   await homeRetry();
   await reviewDraft();
+  await ingestAndReview();
   await editTwoOperations();
   await retryDataRefresh();
   assert.deepEqual(errors, []);
