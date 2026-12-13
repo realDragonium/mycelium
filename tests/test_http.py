@@ -2798,13 +2798,26 @@ def test_grep_pages_beyond_ten_thousand_and_counts_id_once(tmp_path, monkeypatch
         with store.transaction(conn):
             conn.executemany(
                 "INSERT INTO statements(id,kind,text) VALUES (?, 'event',?)",
-                ((f"stm_{i:012}", f"Widget stm_{i:012}") for i in range(10001)),
+                ((f"stm_{i:012}", f"Widget Gizmo stm_{i:012}") for i in range(10001)),
+            )
+            conn.execute("INSERT INTO entities(id) VALUES ('ent_product')")
+            conn.execute(
+                "INSERT INTO names(id,text,entity_id) VALUES ('a','Widget','ent_product'), ('b','Gizmo','ent_product')"
+            )
+            conn.execute(
+                "INSERT INTO statements(id,kind,text) VALUES ('stm_alias','event','Gizmo only')"
+            )
+            conn.execute(
+                "INSERT INTO statement_mentions SELECT id, 'b' FROM statements"
             )
         last = client.post(
             "/grep-statements", json={"query": "Widget", "offset": 10000}
         ).json()
-        assert last["total"] == 10001
-        assert [row["id"] for row in last["statements"]] == ["stm_000000010000"]
+        assert last["total"] == 10002
+        assert [(row["id"], row["matched_via"]) for row in last["statements"]] == [
+            ("stm_000000010000", "both"),
+            ("stm_alias", "mention"),
+        ]
         exact = client.post(
             "/grep-statements", json={"query": "stm_000000010000"}
         ).json()
