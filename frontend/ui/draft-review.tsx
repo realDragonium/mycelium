@@ -602,9 +602,8 @@ export function DraftReview({ id, queueFilter = 'active', refreshQueue }: { id: 
   };
   const decide = async (action: 'approve' | 'reject' | 'withdraw', question: string, next = false) => {
     if (!window.confirm(question)) return;
-    if (!await run(action, () => drafts.act(draft, action))) return;
+    if (!await run(action, () => drafts.act(draft, action), action === 'approve' ? invalidateSubstrate : undefined)) return;
     if (next) {
-      invalidateSubstrate();
       try {
         const following = ordered(await drafts.list()).find(d => d.id !== id && d.status === 'submitted' && matches(d, queueFilter));
         go(following ? { view: 'draft', id: following.id, filter: queueFilter } : { view: 'drafts', filter: queueFilter });
@@ -658,7 +657,7 @@ export function DraftReview({ id, queueFilter = 'active', refreshQueue }: { id: 
       )}
       {heldForCurator(draft.review_assessment) && draft.review_assessment && !draft.review_assessment.stale && draft.status === 'submitted' && (
         <HeldCorrections key={draft.review_assessment.run_id} draftId={id} assessment={draft.review_assessment}
-          onApplied={() => { setMoved(null); reloadDraft(); }} onMoved={m => { setMoved(m); reloadDraft(); }} />
+          onApplied={() => { invalidateSubstrate(); setMoved(null); reloadDraft(); }} onMoved={m => { setMoved(m); reloadDraft(); }} />
       )}
       {!!draft.review_assessment?.answers?.length && <PastAnswers answers={draft.review_assessment.answers} />}
 
@@ -677,7 +676,7 @@ export function DraftReview({ id, queueFilter = 'active', refreshQueue }: { id: 
           {ops.length === 0 ? <EmptyState title="This draft is empty" blurb="Every operation was discarded." />
             : shown.length === 0 ? <p className="muted mono small">No operations match this filter.</p>
             : <div className="ops">{shown.map(op => (
-              <OpCard key={op.operation_ref + ':' + draft.revision} op={op} busy={busy} editable={active && op.kind !== 'alias_suggestion'}
+              <OpCard key={op.operation_ref + ':' + JSON.stringify(op.payload)} op={op} busy={busy} editable={active && op.kind !== 'alias_suggestion'}
                 onDiscard={() => void run('Discard', () => drafts.discardOp(id, op.operation_ref, draft.revision))}
                 onSave={payload => run('Save', () => drafts.editOp(id, op.operation_ref, payload, draft.revision))} />
             ))}</div>}
