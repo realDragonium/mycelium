@@ -239,6 +239,84 @@ def _seed_media(data_dir: Path) -> BlobKey:
     return key
 
 
+def test_verify_backup_cli_ignores_instance_and_bucket(tmp_path, monkeypatch, capsys):
+    import sys
+
+    from mycelium import __main__
+
+    src = tmp_path / "source"
+    src.mkdir()
+    _seed_substrate(src)
+    _seed_media(src)
+    archive = tmp_path / "snapshot.tar.gz"
+    manifest = backup.export_substrate(src, archive)
+    untouched = tmp_path / "configured-instance"
+    monkeypatch.setenv("MYCELIUM_DATA_DIR", str(untouched))
+    monkeypatch.setenv(media_bytes.STORE_VARIABLE, "s3://unused-bucket")
+    monkeypatch.setattr(
+        media_bytes, "_s3_client", lambda *args: pytest.fail("contacted S3")
+    )
+    monkeypatch.setattr(sys, "argv", ["mycelium", "verify-backup", str(archive)])
+    __main__.main()
+    report = capsys.readouterr().out
+    assert f"{sum(manifest['row_counts'].values())} rows" in report
+    assert "1 media file" in report
+    assert not untouched.exists()
+
+    def trim_history(staging):
+        path = staging / "history.jsonl"
+        path.write_text("".join(path.read_text().splitlines(keepends=True)[1:]))
+
+    _rewrite_archive(archive, trim_history)
+    with pytest.raises(SystemExit, match=r"history_events: expected .* rows, restored"):
+        __main__.main()
+    assert not untouched.exists()
+
+
+def test_verify_backup_distinguishes_omitted_and_missing_media(tmp_path):
+    src = tmp_path / "source"
+    src.mkdir()
+    _seed_substrate(src)
+    key = _seed_media(src)
+    archive = tmp_path / "snapshot.tar.gz"
+    backup.export_substrate(
+        src, archive, include_media=False, include_history=False, include_vectors=False
+    )
+    assert backup.verify_backup(archive).media is None
+
+    backup.export_substrate(src, archive)
+    _rewrite_archive(
+        archive, lambda root: (root / "media" / key.media_id / key.sha256).unlink()
+    )
+    with pytest.raises(
+        backup.ArchiveRefused, match=f"missing restored bytes for media {key.media_id}"
+    ):
+        backup.verify_backup(archive)
+    _rewrite_archive(archive, lambda root: (root / "media.jsonl").unlink())
+    with pytest.raises(backup.ArchiveRefused, match=r"media\.jsonl is missing"):
+        backup.verify_backup(archive)
+
+
+def test_verify_backup_checks_bytes_after_restore(tmp_path, monkeypatch):
+    src = tmp_path / "source"
+    src.mkdir()
+    _seed_substrate(src)
+    key = _seed_media(src)
+    archive = tmp_path / "snapshot.tar.gz"
+    backup.export_substrate(src, archive)
+    put = media_bytes.DirectoryBlobs.put
+    monkeypatch.setattr(
+        media_bytes.DirectoryBlobs,
+        "put",
+        lambda self, key, data: put(self, key, bytes(len(data))),
+    )
+    with pytest.raises(
+        backup.ArchiveRefused,
+        match=f"{key.media_id} has the wrong size or content hash",
+    ):
+        backup.verify_backup(archive)
+
+
 def _restored_media(data_dir: Path, key: BlobKey) -> tuple[int, bytes | None]:
     with closing(media_store.connect(data_dir / media_store.DB_NAME)) as conn:
         media_store.migrate(conn)
