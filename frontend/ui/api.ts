@@ -283,9 +283,6 @@ export type IngestResult =
 // whether an accepted review applies without a person.
 export type ReviewMode = 'off' | 'review-only' | 'auto-apply';
 export const getReviewMode = () => getJSON<{ mode: ReviewMode }>('/api/draft-review/settings').then(r => r.mode);
-// `system` names the app or platform the text is about, when not our own product.
-export const ingest = (text: string, system: string | null = null) =>
-  postJSON<IngestResult>('/ingest', system ? { text, system } : { text });
 
 /* ---------------------------- knowledge gaps --------------------------- */
 export type GapStatus = 'open' | 'resolved' | 'dismissed';

@@ -1,7 +1,7 @@
 # MCP tool manifest
 
 Every MCP client receives every advertised tool schema before it asks its first
-question. Mycelium therefore advertises 84 of its 116 registered tools over MCP. Every
+question. Mycelium therefore advertises 87 of its 119 registered tools over MCP. Every
 registered tool keeps its HTTP route (`POST /<kebab-name>`, or `GET` when a read
 tool takes no arguments) and stays available to the in-process loops (Ask, Ingest,
 Documentation) and internal draft review. Removing a tool from MCP removes only
@@ -11,7 +11,7 @@ The list lives in `server.MCP_TOOLS`. `tests/test_mcp_surface.py` keeps this fil
 that set, and the registered tools in agreement.
 
 Role filtering still applies: `tools/list` shows a caller only the tools their role
-can invoke. The minimum role is reader: a reader sees 33 tools. A drafter sees 58
+can invoke. The minimum role is reader: a reader sees 33 tools. A drafter sees 61
 because their writes are queued on a draft, but they do not see the tools that
 land live and so need a real writer: `list_drafts`, `review_draft`,
 `reopen_draft`, `request_draft_review`,
@@ -19,11 +19,11 @@ land live and so need a real writer: `list_drafts`, `review_draft`,
 documentation tools that start runs, retry, plan, decide or deliver,
 `save_writing_profile`, `edit_prompt_text`, `edit_names`, `edit_media`,
 `curate_audiences`, `update_knowledge_gap`, the admin tools below, or the tools
-that claim and do agent tasks. A writer sees 76 and does not see the admin-only
+that claim and do agent tasks. A writer sees 79 and does not see the admin-only
 `delete_statement`, `merge_statements`, `merge_entities`,
 `retire_writing_profile`, `restore_writing_profile`, `manage_audiences`,
 `manage_draft_review_backlog` or `unblock_automation`. An admin sees all
-84. While Ask is set to External agent, `ask` is listed to no one, so each
+87. While Ask is set to External agent, `ask` is listed to no one, so each
 count is one lower.
 
 A grouped tool can hold an action a stricter role takes: `edit_names` merges
@@ -90,6 +90,9 @@ records stay off MCP: they run in-process.
 | `list_link_type_aliases` | Lists the phrasings each link type accepts, as the Glossary shows them. |
 | `get_history` | Reads the Activity feed: who created, edited, linked or deleted what, with before and after snapshots, filtered by operation, kind or id. |
 | `ask` | Runs the server's answer loop. Hidden while Ask is set to External agent. |
+| `request_ingestion` | Starts a background extraction. Reuse the same request ID when the response is lost. |
+| `list_ingestions` | Shows one of your runs by ID or your 20 most recently updated runs, including draft links. |
+| `retry_ingestion` | Retries the specified failed attempt only if no draft was created. |
 | `ingest` | Turns prose into a reviewable draft, submitted at once while internal draft review is on. While Ingest is set to External agent it queues the work for an outside agent instead. `system` stamps every statement the draft creates with the app or platform the text is about. |
 | `upsert_entity` | Creates or describes the entity a statement names. |
 | `upsert_name` | Adds an alias so mentions resolve. |

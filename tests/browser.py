@@ -22,9 +22,27 @@ def run(data_dir: str) -> None:
         MYCELIUM_DISABLE_BACKGROUND_WORK="1",
     )
     from docgen_helpers import written_document
-    from mycelium import docgen, embed, model_settings, store
+    from mycelium import docgen, embed, ingest, model_settings, store
     from mycelium.http import create_app
+    from mycelium.ingest.draft import DraftEmitter
     from settings_helpers import save_model
+
+    ingestion_attempts = 0
+
+    def extract(
+        text: str, *, emitter: DraftEmitter, **_kwargs: object
+    ) -> ingest.IngestResult:
+        nonlocal ingestion_attempts
+        assert text == "Workspace export has changed."
+        ingestion_attempts += 1
+        if ingestion_attempts == 1:
+            return ingest.NothingToIngest(reason="degraded provider unavailable")
+        draft, _ = emitter.create(
+            title="Change description",
+            kind="upsert_entity",
+            payload={"name": "Workspace export", "description": "Updated export."},
+        )
+        return ingest.DraftCreated(draft_id=draft)
 
     attempts = 0
 
@@ -47,6 +65,7 @@ def run(data_dir: str) -> None:
     with (
         socket.socket() as sock,
         patch.object(model_settings, "claude_configuration_error", return_value=None),
+        patch.object(ingest, "run_ingest", side_effect=extract),
         patch.object(docgen, "run_docgen", side_effect=write_document),
         patch.object(embed, "embed", return_value=[1.0] + [0.0] * 767),
         patch.object(
@@ -65,6 +84,7 @@ def run(data_dir: str) -> None:
                 if not thread.is_alive():
                     raise RuntimeError("Browser test server failed to start")
                 time.sleep(0.05)
+            save_model("ingest", provider="claude", claude_model="claude-sonnet-5-5")
             save_model("docgen", provider="claude", claude_model="claude-sonnet-5-5")
             subprocess.run(
                 ["node", "tests/browser.mjs", url],

@@ -238,7 +238,7 @@ export function App({ me }: { me: Me }) {
   const [version, setVersion] = useState(0);
   const refresh = useCallback(async () => { await refreshSubstrate(); setVersion(v => v + 1); }, []);
   const dataCtx = useMemo(() => ({ version, refresh }), [version, refresh]);
-  const ingestion = useIngestion(me.id, refreshQueue);
+  const ingestion = useIngestion(route.view === 'ingest' && me.role !== 'reader', refreshQueue);
   const [navOpen, setNavOpen] = useState(false);
   const [proposing, setProposing] = useProposeMode(me);
 
@@ -258,7 +258,7 @@ export function App({ me }: { me: Me }) {
                   <button className="icon-btn menu-btn" onClick={() => setNavOpen(true)} aria-label="Open navigation"><I.menu /></button>
                   {route.view !== 'home' ? <CommandBar /> : <div className="topbar-spacer" />}
                   <ProposeToggle me={me} on={proposing} onChange={setProposing} />
-                  {me.role !== 'reader' && <button className="ingest-btn" onClick={() => router.go({ view: 'ingest' })}><I.ingest width="15" height="15" />{ingestion.job?.phase === 'processing' ? 'Ingesting…' : ingestion.job ? 'View ingest' : 'Ingest'}</button>}
+                  {me.role !== 'reader' && <button className="ingest-btn" onClick={() => router.go({ view: 'ingest' })}><I.ingest width="15" height="15" />{ingestion.busy ? 'Starting…' : ingestion.submitted ? 'View ingest' : 'Ingest'}</button>}
                 </header>
                 <ErrorBoundary key={`${routeToHash(route)}:${proposing}`}>
                   <Screen route={route} queue={counts} refreshQueue={refreshQueue} ingestion={ingestion} refresh={refresh} />

@@ -17,8 +17,10 @@ from .drafts import _auto_submit
 from .registry import tool
 
 if TYPE_CHECKING:
+    from ..ingest import IngestConfig
     from ..ingest.connect import Target
     from ..ingest.schema import IngestResult
+    from ..model_settings import ModelSnapshot
 
 
 class AskIsExternal(ToolError, ValueError):
@@ -138,7 +140,7 @@ def ingest(text: str, system: str | None = None) -> dict[str, Any]:
     `nothing_to_ingest`) rather than raising.
     """
     from .. import model_settings
-    from ..ingest import IngestConfig, external, run_ingest
+    from ..ingest import external, run_ingest
     from . import systems
 
     system_id = systems.resolve(system)
@@ -147,16 +149,23 @@ def ingest(text: str, system: str | None = None) -> dict[str, Any]:
         return external.queue(
             "ingest", external.LoopState(text=text, system=system_id), _requester()
         )
-    config = IngestConfig.from_env(selected)
-    if config.trace_log_path is None:
-        config = replace(
-            config, trace_log_path=str(context().data_dir / "ingest_trace.jsonl")
-        )
+    config = ingest_config(selected)
     result = run_ingest(text, config=config, system=system_id)
     response = result.model_dump()
     if result.outcome == "draft_created":
         response["submitted_for_review"] = _auto_submit(result.draft_id)
     return response
+
+
+def ingest_config(selected: ModelSnapshot) -> IngestConfig:
+    from ..ingest import IngestConfig
+
+    config = IngestConfig.from_env(selected)
+    if config.trace_log_path is None:
+        config = replace(
+            config, trace_log_path=str(context().data_dir / "ingest_trace.jsonl")
+        )
+    return config
 
 
 @tool(role="writer")

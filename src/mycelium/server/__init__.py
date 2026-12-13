@@ -102,6 +102,7 @@ from .entities import (
 from .gaps import list_knowledge_gaps, report_knowledge_gap, update_knowledge_gap
 from .health import get_knowledge_health, unblock_automation
 from .history import get_history
+from .ingestions import list_ingestions, request_ingestion, retry_ingestion
 from .links import add_links, remove_links
 from .lookups import get_statements, grep_statements, list_statements, retrieve_context
 from .media import create_media_upload, edit_media, list_media
@@ -170,6 +171,9 @@ __all__ = [
     "find_statement_connections",
     "ask",
     "ingest",
+    "request_ingestion",
+    "list_ingestions",
+    "retry_ingestion",
     "connect_statements",
     "claim_curation_work",
     "release_curation_work",

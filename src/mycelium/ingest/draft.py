@@ -44,6 +44,9 @@ class DraftEmitter(Protocol):
 
 
 class InProcessDraftEmitter:
+    def __init__(self, run_id: str | None = None) -> None:
+        self.run_id = run_id
+
     def allowed_keys(self, kind: str) -> set[str] | None:
         """The draft write's parameters before the wrapper adds draft_id."""
         from ..server.registry import _ORIG_SIGNATURES, TOOLS
@@ -78,6 +81,19 @@ class InProcessDraftEmitter:
                 title=title,
             )
             seq = self.add_op(draft_id, kind, payload, source_text=source_text)
+            if self.run_id is not None:
+                # The first op and its receipt must survive a restart together.
+                column = (
+                    "alias_draft_id"
+                    if kind == drafts_store.ALIAS_SUGGESTION_KIND
+                    else "draft_id"
+                )
+                receipt = conn.execute(
+                    f"UPDATE ingest_runs SET {column} = ? WHERE id = ? AND {column} IS NULL",
+                    (draft_id, self.run_id),
+                )
+                if not receipt.rowcount:
+                    raise ValueError("This ingestion cannot create another draft.")
         return draft_id, seq
 
     def add_op(

@@ -276,6 +276,11 @@ def _drafts(data_dir: Path, ids: dict[str, str]) -> None:
         )
         _review_run(conn, draft)
         _ai_usage(conn, draft)
+        conn.execute(
+            """INSERT INTO ingest_runs(id, status, draft_id, created_at, updated_at)
+               VALUES ('ing_example', 'done', ?, datetime('now'), datetime('now'))""",
+            (draft,),
+        )
         conn.commit()
 
 

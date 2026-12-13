@@ -34,6 +34,7 @@ Action = Literal["ingest", "connect"]
 
 
 class LoopState(BaseModel):
+    run_id: str | None = None
     #: Ingest's text, or the statements the connect pass works on.
     text: str | None = None
     #: The system entity id ingest stamps on the statements it creates.
@@ -55,7 +56,7 @@ def queue(
     task_id = agent_tasks.create(
         drafts_store.connection(),
         action,
-        subject_id=None,
+        subject_id=state.run_id,
         state=_json.validate_python(state.model_dump()),
         requested_by=requested_by,
     )
@@ -97,7 +98,7 @@ def _context(kind: Kind, state: LoopState, claimant: str) -> loop._DraftContext:
     return loop._DraftContext(
         task=task,
         substrate=InProcessSubstrate(),
-        emitter=InProcessDraftEmitter(),
+        emitter=InProcessDraftEmitter(state.run_id),
         trace=TraceBuilder(run=trace, input_chars=len(task.text)),
         reads_after_vocab=state.reads,
         floor_blocks=state.floor_blocks,

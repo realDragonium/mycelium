@@ -831,7 +831,8 @@ def _row(candidate: str, classification: str, matched: list[str]) -> dict:
     }
 
 
-def test_an_agent_ingests_text_through_the_loops_floor(client):  # noqa: F811
+@pytest.mark.parametrize("background", [True, False])
+def test_an_agent_ingests_text_through_the_loops_floor(client, background):  # noqa: F811
     import json
 
     admin = _bearer("admin")
@@ -839,10 +840,20 @@ def test_an_agent_ingests_text_through_the_loops_floor(client):  # noqa: F811
     _select_agent(client, admin, "ingest")
     requester, agent = _bearer("writer"), _bearer("writer")
 
-    queued = _call(
-        client, requester, "ingest", text="A workspace export can be scheduled."
-    )
-    assert queued["outcome"] == "waiting_for_agent"
+    text = "A workspace export can be scheduled."
+    if background:
+        request_id = "ing_" + "a" * 32
+        queued = _call(
+            client, requester, "request_ingestion", text=text, request_id=request_id
+        )
+        assert queued["status"] == "waiting"
+        assert queued == _call(
+            client, requester, "request_ingestion", text=text, request_id=request_id
+        )
+        assert _call(client, _bearer("drafter"), "list_ingestions")["runs"] == []
+    else:
+        queued = _call(client, requester, "ingest", text=text)
+        assert queued["outcome"] == "waiting_for_agent"
     [task] = _call(client, agent, "claim_agent_task", kind="ingest")["tasks"]
     assert task["id"] == queued["agent_task"]
     assert "A workspace export can be scheduled." in task["brief"]["input"]
@@ -877,6 +888,11 @@ def test_an_agent_ingests_text_through_the_loops_floor(client):  # noqa: F811
     followed = _call(client, requester, "get_agent_task", task_id=task["id"])
     assert followed["status"] == "done"
     assert followed["result"]["outcome"] == "draft_created"
+    if background:
+        [run] = _call(client, requester, "list_ingestions")["runs"]
+        assert run["status"] == "done"
+        assert run["draft_id"] == followed["result"]["draft_id"]
+        assert text not in json.dumps(run)
     draft = client.get(
         f"/api/drafts/{followed['result']['draft_id']}", headers=admin
     ).json()

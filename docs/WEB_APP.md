@@ -27,7 +27,7 @@ focuses it.
 | | Statement graph | `#/graph?focus=<id>` | Force-directed graph of statements and entities around a picked concept or statement; `?all=1` shows everything |
 | | Entity map | `#/entities?focus=<id>` | Entities and their links, framed on a picked concept; `?all=1` without one; add and remove entity links |
 | | Documents | `#/documentation` | Plan which documents a profile's audience needs, then approve or dismiss each proposal, or see the AI reviewer's decision and reason on each ([Documentation planning](DOCUMENTATION_PLANNING.md)); see the statements no document of the profile cites, dismiss those it should never document and undo a dismissal; see what failed AI work was retried or given up, and why; generate (optionally about a concept; the form says whether it revises an existing document), review and publish documents; see each pull request's state; see which documents are out of date with their sources and revise them; under **Updates** (counted on the Documents badge), see documents revised automatically since your last visit and those waiting on someone, with what changed and the new revision's diff ([Documentation maintenance](DOCUMENTATION_MODELS.md#keeping-documents-up-to-date)); read a document's sources as statement text linked to each statement; retry a run that wrote nothing, or see why the review refused it and retry it with those notes briefed to the writer, also from the plan; follow a run as it works and see what it spent (turns, duration, tokens, statements retrieved and cited, gaps filed) on the run and in the generation history, and read the statements a run cited, written or refused |
-| Add knowledge | Ingest text | `#/ingest` | Paste prose, optionally naming the system (app or platform) it is about; return in this tab to check progress and open the resulting draft. Only the external agent task ID survives a reload |
+| Add knowledge | Ingest text | `#/ingest` | Paste prose, optionally naming the system (app or platform) it is about; return from any tab to check your recent extractions, retry failures and open drafts |
 | Curate | Drafts | `#/drafts`, `#/drafts/<id>` | Filter by questions or suggested corrections, compare edits, approve and advance, or open applied records. Edit, submit, reject or withdraw drafts; reopen a rejected draft, the automatic reviewer's rejections included, with a reason; see who decided each draft (a person or an agent), with their reason, evidence and corrections, under **Decisions**; answer the reviewer's questions; accept, untick or edit the corrections a reviewer suggests and approve with them. A draft from CI links its pull request, merge commit and workflow run; a draft reviewed in parts lists each part's assessment. Each operation shows the evidence its creator attached (location, excerpt and claim; a URL opens). Approving is all-or-nothing: if any statement is refused (the phrasing linter), nothing is applied and each refusal is listed with its reasons. Applying a draft resolves the gaps reported about it |
 | | Knowledge health | `#/health`, `#/health/<list>` | Counts of what needs a curator, each opening its list: isolated statements, statements naming no concept, concepts without a description or without statements, statements without an audience label, open gaps, out-of-date documents, statements no document of a profile cites (per profile), old media, drafts awaiting a decision (with those still open with their authors). Statements per system: our product, then each app or platform, opening its entity. Connect the next N isolated or unnamed statements with AI, or a selected batch, as a reviewed draft. Per curation list (including duplicates and concepts without a description or statements), which agents hold work, how many items were looked at and with what outcome; an admin releases an agent's claims. Stopped automations, with their reasons; an admin retries them ([Knowledge health](KNOWLEDGE_HEALTH.md)) |
 | | Media | `#/media`, `#/media?show=unattached\|no_alt_text\|unlabelled\|old` | The screenshot and recording library: upload, filter, edit alt text and caption, replace, label for audiences, attach to a statement or concept by id, detach; admins delete ([Media](MEDIA.md)) |
@@ -178,10 +178,17 @@ Knowledge health counts on the server. Admins can inspect the most recent
 successful pass of each periodic worker since startup. A failed pass will be
 retried on schedule. A stopped worker needs investigation in the server logs. Admins can refresh Background work to
 see up to 50 active jobs and 10 recent failures or unsaved runs. The overview
-combines document generation and planning, draft review and external agent
+combines ingestion, document generation and planning, draft review and external agent
 tasks. Follow a run to review the error and retry, or open a draft to request
 review. Stopped automations have their own Retry action. Configuration problems
-link to model settings. Retrying an ingestion requires its original input.
+link to model settings.
+
+Ingest shows your 20 most recently updated runs. Server extraction keeps the
+pasted text in the drafts database while pending or failed so you can retry it.
+That database is included in exports. Completing the run clears its copy of
+the text. External tasks keep their existing inputs under the agent task policy.
+A restart interrupts local extraction. If a draft already exists, inspect it for
+missing changes. Otherwise you can retry from Ingest using current model settings.
 
 The build's bundles under `/ui/assets/` are named after their content, so
 they are served without a session and cached for a year
