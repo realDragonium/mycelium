@@ -3,7 +3,7 @@ import { Fragment, useCallback, useState, type FormEvent, type MouseEvent } from
 import { EditableStatementText, EmptyState, EntityChip, I, KindTag, LoadError, Loading, Notice, PageHeader, formatDate, useAskExternal, useDataCtx } from './lib';
 import { Link, useRouter } from './router';
 import { deleteJSON, enc, errorMessage, getJSON, isAuthError, putJSON, setStatementSystem, upsertEntity, upsertName } from './api';
-import { matchEntities, refreshStatement, substrate, type Entity, type EntityLink, type Link as SubstrateLink, type Statement, type SubstrateIndex, type When } from './data';
+import { layerOf, matchEntities, refreshStatement, substrate, type Entity, type EntityLink, type Link as SubstrateLink, type Statement, type SubstrateIndex, type When } from './data';
 import { AudienceIdentity, PendingGrantActions, TextChangedActions, type AudienceLabel, type AudienceRef } from './audiences';
 import { useAsync } from './use-async';
 import { MediaPanel } from './media';
@@ -452,7 +452,8 @@ export function StatementDetail({ id }: { id: string }) {
   const out = idx.outgoing[id] || [];
   const inc = idx.incoming[id] || [];
   const mentions = s.mentions.map(eid => idx.entities[eid]).filter((e): e is Entity => !!e);
-  const def = substrate.vocab.statementKinds.find(k => k.name === s.kind);
+  const gloss = substrate.glosses.get(s.kind);
+  const layer = layerOf(s.kind);
   const chain = lineage(id, idx, 'contains');
 
   return (
@@ -499,7 +500,7 @@ export function StatementDetail({ id }: { id: string }) {
             <div className="rs-label">record</div>
             <div className="rail-kv"><span className="k">kind</span><span className="v">{s.kind}</span></div>
             <div className="rail-kv"><span className="k">system</span><span className="v">{s.system ? idx.entities[s.system]?.name || s.system : 'our product'}</span></div>
-            <div className="rail-kv"><span className="k">layer</span><span className="v">{def?.layer || '—'}</span></div>
+            <div className="rail-kv"><span className="k">layer</span><span className="v">{layer}</span></div>
             <div className="rail-kv"><span className="k">id</span><span className="v">{s.id}</span></div>
           </div>
           <div className="rail-sec">
@@ -510,10 +511,10 @@ export function StatementDetail({ id }: { id: string }) {
             <div className="rail-kv"><span className="k">conditional edges</span><span className="v">{[...out, ...inc].filter(l => l.when).length}</span></div>
             <div className="rail-kv"><span className="k">gates</span><span className="v">{(idx.conditionUses[id] || []).length}</span></div>
           </div>
-          {def?.gloss && (
+          {gloss && (
             <div className="rail-sec">
               <div className="rs-label">about this kind</div>
-              <p className="small"><b className="mono">{def.name}</b>: {def.gloss} A <b>{def.layer}</b> kind. <Link to={{ view: 'glossary' }}>Glossary</Link></p>
+              <p className="small"><b className="mono">{s.kind}</b>: {gloss} A <b>{layer}</b> kind. <Link to={{ view: 'glossary' }}>Glossary</Link></p>
             </div>
           )}
         </aside>

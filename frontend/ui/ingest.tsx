@@ -4,7 +4,7 @@ import { EmptyState, I, Notice, PageHeader, type IconName } from './lib';
 import { Link, useRouter } from './router';
 import { errorMessage, getReviewMode, HttpError, ingest, type ReviewMode } from './api';
 import { useAsync } from './use-async';
-import { ensureSubstrate } from './data';
+import { loadGraphConcepts } from './data';
 
 const SOURCE_TYPES: { k: string; label: string; glyph: IconName }[] = [
   { k: 'brain-dump', label: 'Brain-dump', glyph: 'survey' },
@@ -38,8 +38,8 @@ export function IngestSurface() {
   const [source, setSource] = useState('');
   const [sourceType, setSourceType] = useState('brain-dump');
   const [system, setSystem] = useState('');
-  const loaded = useAsync(ensureSubstrate).state;
-  const entityNames = loaded.status === 'ready' ? loaded.data.entities.map(e => e.name) : [];
+  const loaded = useAsync(loadGraphConcepts).state;
+  const entityNames = loaded.status === 'ready' ? loaded.data.concepts.map(e => e.name) : [];
   const [now, setNow] = useState(Date.now);
   const runId = useRef(0);
   const mode = useAsync(getReviewMode).state;

@@ -6,6 +6,7 @@ import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from itertools import count
 
 from pydantic import JsonValue, TypeAdapter
 
@@ -19,34 +20,35 @@ def _dump(value: JsonValue) -> str:
 
 def bound_payload(value: JsonValue, limit: int = MAX_CONTEXT_CHARS) -> JsonValue:
     """Omit whole list entries, never cut statement text or a condition tree."""
-    if len(_dump(value)) <= limit:
+    size = len(_dump(value))
+    if size <= limit:
         return value
     if isinstance(value, list):
         kept: list[JsonValue] = []
+        size = len(_dump({"items": [], "omitted_items": len(value)}))
         for item in value:
-            if (
-                len(_dump({"items": [*kept, item], "omitted_items": len(value)}))
-                > limit
-            ):
+            size += len(_dump(item)) + (1 if kept else 0)
+            if size > limit:
                 break
             kept.append(item)
         return {"items": kept, "omitted_items": len(value) - len(kept)}
     if isinstance(value, dict):
         # Only top-level collections contain independently meaningful records.
-        result = dict(value)
-        lists = [key for key, item in result.items() if isinstance(item, list)]
-        omitted: dict[str, JsonValue] = {}
-        while lists and len(_dump(result)) > limit - 100:
-            key = max(lists, key=lambda key: len(_dump(result[key])))
-            items = result[key]
-            if isinstance(items, list) and items:
-                result[key] = items[:-1]
-                count = omitted.get(key, 0)
-                omitted[key] = count + 1 if isinstance(count, int) else 1
+        lists = {k: list(v) for k, v in value.items() if isinstance(v, list) and v}
+        sizes = {k: len(_dump(v)) for k, v in lists.items()}
+        omitted: dict[str, int] = {}
+        while sizes and size > limit - 100:
+            key = max(sizes, key=sizes.__getitem__)
+            items = lists[key]
+            removed = len(_dump(items.pop())) + (1 if items else 0)
+            size -= removed
+            omitted[key] = omitted.get(key, 0) + 1
+            if items:
+                sizes[key] -= removed
             else:
-                lists.remove(key)
-        if len(_dump(result)) <= limit - 100:
-            return {**result, "omitted_items": omitted}
+                del sizes[key]
+        if size <= limit - 100:
+            return {**value, **lists, "omitted_items": {**omitted}}
     return {
         "omitted_items": 1,
         "reason": "record exceeds context budget; narrow retrieval",
@@ -72,8 +74,8 @@ class Evidence:
 
     def supply(self, value: object) -> str:
         value = JSON.validate_python(value)
-        pending = dict(self.by_ref)
-        reverse = {sid: ref for ref, sid in pending.items()}
+        reverse = {sid: ref for ref, sid in self.by_ref.items()}
+        numbers = count(max((int(ref[1:]) for ref in self.by_ref), default=0) + 1)
 
         def annotate(item: JsonValue) -> JsonValue:
             if isinstance(item, list):
@@ -87,9 +89,10 @@ class Evidence:
                 and sid.startswith("stm_")
                 and isinstance(item.get("text"), str)
             ):
-                next_ref = max((int(ref[1:]) for ref in pending), default=0) + 1
-                ref = reverse.setdefault(sid, f"s{next_ref}")
-                pending[ref] = sid
+                ref = reverse.get(sid)
+                if ref is None:
+                    ref = f"s{next(numbers)}"
+                    reverse[sid] = ref
                 out["ref"] = ref
             return out
 
@@ -104,14 +107,14 @@ class Evidence:
                         or key in {"truncated", "omitted_items"}
                     ) and _has_omissions(value):
                         self.omitted = True
-                ref = item.get("ref")
+                sid = item.get("id")
                 if (
-                    isinstance(ref, str)
-                    and pending.get(ref) == item.get("id")
+                    isinstance(sid, str)
+                    and sid in reverse
                     and isinstance(item.get("text"), str)
                 ):
-                    self.by_ref[ref] = pending[ref]
-                    self.last_ids.add(pending[ref])
+                    self.by_ref[reverse[sid]] = sid
+                    self.last_ids.add(sid)
                 for child in item.values():
                     register(child)
             elif isinstance(item, list):
@@ -124,15 +127,15 @@ class Evidence:
         return sent
 
     def expand(self, references: list[str]) -> list[str]:
-        result: list[str] = []
+        ids = self.ids
+        result: dict[str, None] = {}
         for ref in references:
             # Full statement IDs remain accepted for older injected model clients.
-            sid = self.by_ref.get(ref, ref if ref in self.ids else None)
+            sid = self.by_ref.get(ref, ref if ref in ids else None)
             if sid is None:
                 raise ValueError(f"Unknown statement evidence reference: {ref}")
-            if sid not in result:
-                result.append(sid)
-        return result
+            result[sid] = None
+        return list(result)
 
 
 _REF = r"s\d+"

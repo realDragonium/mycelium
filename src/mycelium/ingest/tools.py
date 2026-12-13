@@ -217,7 +217,7 @@ def parse_emit_input(data: dict[str, JsonValue]) -> Emitted:
     Each op's `payload_json` string is parsed here into a `payload` dict, so the
     rest of the harness deals in plain dicts. Raises `ValueError` on a malformed
     input (bad types, unparseable payload_json) for the loop's
-    re-prompt-once path. Per-op *semantic* validation (kind in valid_kinds,
+    re-prompt-once path. Per-op *semantic* validation (registered write,
     required keys, phrasing) is deferred to `_assemble_draft`, which flags rather
     than throws — this function only enforces the wire shape.
     """

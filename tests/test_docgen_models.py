@@ -20,7 +20,7 @@ from mycelium import (
     drafts_store,
     model_settings,
 )
-from mycelium.docgen.config import DocgenConfig, model_choices, resolve_provider
+from mycelium.docgen.config import DocgenConfig, model_choices
 from mycelium.docgen.loop import _execute
 from mycelium.docgen.schema import DocumentWritten, NothingWritten
 from settings_helpers import assume_configured_models, save_model
@@ -275,10 +275,8 @@ def test_configuration_keeps_claude_default_and_requires_gpt_model(monkeypatch):
     assert DocgenConfig.from_env().model == "configured-claude"
     assert DocgenConfig.from_env().provider == "claude"
     assert DocgenConfig.from_env(provider="openai").model == ""
-    assert model_choices()[1]["available"] is False
-    assert "AI settings" in model_choices()[1]["reason"]
-    with pytest.raises(ValueError, match="provider"):
-        resolve_provider("bad-provider")
+    assert model_choices(model_settings.get("docgen"))[1]["available"] is False
+    assert "AI settings" in model_choices(model_settings.get("docgen"))[1]["reason"]
 
 
 def test_admission_captures_model_before_worker_wait(monkeypatch, tmp_path):
@@ -448,7 +446,7 @@ def test_missing_gpt_configuration_refuses_before_creating_a_run(monkeypatch, tm
 def test_claude_token_credentials_remain_selectable(monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "fixture-token")
-    assert model_choices()[0]["available"] is True
+    assert model_choices(model_settings.get("docgen"))[0]["available"] is True
 
 
 def test_gpt_resolution_and_reads_use_same_transport(monkeypatch):
@@ -563,7 +561,7 @@ def test_broken_claude_profile_does_not_hide_configured_gpt(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_PROFILE", " invalid-profile")
     save_model("docgen", openai_model="configured-gpt")
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
-    choices = model_choices()
+    choices = model_choices(model_settings.get("docgen"))
     assert choices[0]["available"] is False
     assert choices[1]["available"] is True
     assert "invalid-profile" not in choices[0]["reason"]
@@ -620,7 +618,9 @@ def test_missing_credentials_refuse_selected_provider_before_creating_run(
     reason = model_settings.provider_availability(provider).reason
     assert reason is not None
     choice = next(
-        choice for choice in model_choices() if choice["provider"] == provider
+        choice
+        for choice in model_choices(model_settings.get("docgen"))
+        if choice["provider"] == provider
     )
     assert choice["reason"] == reason
     assert choice["available"] is False

@@ -4,7 +4,7 @@
 // /list-entity-link-types; mutates via /upsert-* and /delete-*.
 import { errorMessage, getJSON, postJSON } from './api';
 import { PageHeader } from './lib';
-import { useState as useG, useEffect as useEG, useCallback as useCBG, useRef as useRG, type FormEvent } from 'react';
+import { useState, useEffect, useCallback, useRef, type FormEvent } from 'react';
 
 type GlossaryTabId = 'kinds' | 'link_types' | 'entity_link_types';
 interface GlossaryTab {
@@ -71,7 +71,7 @@ const entryKey = (tab: GlossaryTab, entry: GlossaryEntry): string =>
   tab.keyField === 'kind' ? entry.kind || '' : entry.link_type || '';
 
 function GlossaryScreen() {
-  const [activeTab, setActiveTab] = useG<GlossaryTabId>('kinds');
+  const [activeTab, setActiveTab] = useState<GlossaryTabId>('kinds');
   const tab = GLOSSARY_TABS.find(t => t.id === activeTab);
 
   if (!tab) return null;
@@ -91,11 +91,11 @@ function GlossaryScreen() {
 }
 
 function GlossaryTab({ tab }: { tab: GlossaryTab }) {
-  const [entries, setEntries] = useG<GlossaryEntry[]>([]);
-  const [error, setError] = useG<string | null>(null);
-  const [loading, setLoading] = useG(true);
+  const [entries, setEntries] = useState<GlossaryEntry[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
 
-  const reload = useCBG(async () => {
+  const reload = useCallback(async () => {
     setError(null);
     try {
       setEntries(await getJSON<GlossaryEntry[]>(tab.endpoints.list));
@@ -106,7 +106,7 @@ function GlossaryTab({ tab }: { tab: GlossaryTab }) {
     }
   }, [tab.endpoints.list]);
 
-  useEG(() => { setLoading(true); reload(); }, [reload]);
+  useEffect(() => { setLoading(true); reload(); }, [reload]);
 
   if (loading) {
     return <p className="muted small" role="status">Loading…</p>;
@@ -166,17 +166,17 @@ interface GlossaryRowProps {
 }
 
 function GlossaryRow({ tab, entry, onSaved }: GlossaryRowProps) {
-  const [editing, setEditing] = useG(false);
-  const [description, setDescription] = useG(entry.description || '');
-  const [whenToUse, setWhenToUse] = useG(entry.when_to_use || '');
-  const [busy, setBusy] = useG(false);
-  const [error, setError] = useG<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [description, setDescription] = useState(entry.description || '');
+  const [whenToUse, setWhenToUse] = useState(entry.when_to_use || '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   // Two-step delete confirm — first click arms the button, second click
   // (within ~3.5s) actually deletes. Auto-disarms on timeout or when the
   // user clicks elsewhere. Cleaner than window.confirm and keeps the
   // user inside the page flow.
-  const [confirmingDelete, setConfirmingDelete] = useG(false);
-  const confirmTimerRef = useRG<ReturnType<typeof setTimeout> | null>(null);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const armDelete = () => {
     if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
@@ -189,7 +189,7 @@ function GlossaryRow({ tab, entry, onSaved }: GlossaryRowProps) {
     setConfirmingDelete(false);
   };
 
-  useEG(() => () => { if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current); }, []);
+  useEffect(() => () => { if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current); }, []);
 
   const reset = () => {
     setDescription(entry.description || '');
@@ -301,11 +301,11 @@ function GlossaryRow({ tab, entry, onSaved }: GlossaryRowProps) {
 }
 
 function NewEntryForm({ tab, onSaved }: { tab: GlossaryTab; onSaved: () => void }) {
-  const [key, setKey] = useG('');
-  const [description, setDescription] = useG('');
-  const [whenToUse, setWhenToUse] = useG('');
-  const [busy, setBusy] = useG(false);
-  const [error, setError] = useG<string | null>(null);
+  const [key, setKey] = useState('');
+  const [description, setDescription] = useState('');
+  const [whenToUse, setWhenToUse] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();

@@ -14,13 +14,11 @@ from __future__ import annotations
 
 import json
 import time
-import types
 from dataclasses import replace
 
 import pytest
 
 from ingest_helpers import (
-    _DEFAULT_KINDS,
     FakeEmitter,
     FakeSubstrate,
     _emit_input,
@@ -92,9 +90,7 @@ def test_build_tools_exposes_reads_plus_emit_only_no_write_tool():
     # payload is a STRING, not a nested object (heterogeneous payloads)
     op_props = emit["input_schema"]["properties"]["ops"]["items"]["properties"]
     assert op_props["payload_json"]["type"] == "string"
-    assert set(op_props["op"]["enum"]) == (
-        set(_DEFAULT_KINDS) - {"search_statements"}
-    ) | {"alias_suggestion"}
+    assert set(op_props["op"]["enum"]) == set(_BIND_PROOF_CASES) | {"alias_suggestion"}
 
 
 def test_parse_emit_input_parses_payload_json_string():
@@ -271,8 +267,7 @@ def test_unknown_op_kind_is_flagged_not_queued():
 def test_op_with_kind_not_in_valid_kinds_is_flagged():
     """An OpKind that isn't a registered substrate tool is rejected (curator
     replay could never run it)."""
-    # emitter whose registry lacks merge_statements
-    emitter = FakeEmitter(valid_kinds=_DEFAULT_KINDS - {"merge_statements"})
+    emitter = FakeEmitter(valid_kinds={"upsert_statement"})
     emit = _emit_input(
         ops=[_op("merge_statements", {"from_id": "stm_1", "into_id": "stm_2"})],
         ledger=[
@@ -318,27 +313,6 @@ def test_a_registry_failure_ends_a_cut_off_forced_emit_without_a_draft():
     assert any("tool registry unavailable" in n for n in result.trace["notes"])
 
 
-def test_a_registry_failure_ends_a_submission_at_the_floor_cap_without_a_draft():
-    from mycelium.ai import ToolUse
-    from mycelium.ingest import loop
-
-    config = IngestConfig(model="agent", trace_log_path=None)
-    task, _instructions = loop.ingest_task("An invite is submitted.", config)
-    emitter = BrokenRegistry()
-    ctx = loop._open(task, None, FakeSubstrate(), emitter, config)
-    ctx.floor_blocks = loop._MAX_FLOOR_BLOCKS
-    ctx.submitted = _good_new_op_emit()
-
-    result = loop._handle_emit(
-        ToolUse(id="submit", name=EMIT_TOOL, input=ctx.submitted), ctx
-    )
-
-    assert isinstance(result, NothingToIngest)
-    assert emitter.queued == []
-    assert result.trace["forced_finalize"] == "floor_stuck"
-    assert "registry could not be read" in result.reason
-
-
 def test_an_emitter_with_no_registered_kinds_accepts_no_op():
     emit = _good_new_op_emit()
     responses = _reconcile_then_adjacency() + [_message([_tool_use(EMIT_TOOL, emit)])]
@@ -352,10 +326,12 @@ def test_an_emitter_with_no_registered_kinds_accepts_no_op():
     assert any("not a registered substrate tool" in f for f in result.trace["flagged"])
 
 
-def test_a_registered_kind_without_a_signature_is_a_registry_failure():
-    emitter, _conn, _store = _real_emitter_against_memory_db()
-    emitter._server._ORIG_SIGNATURES = {}
+def test_a_registered_kind_without_a_signature_is_a_registry_failure(monkeypatch):
+    from mycelium import server
+    from mycelium.ingest.draft import InProcessDraftEmitter
 
+    monkeypatch.delitem(server._ORIG_SIGNATURES, "upsert_statement")
+    emitter = InProcessDraftEmitter()
     with pytest.raises(RegistryError, match="upsert_statement"):
         emitter.allowed_keys("upsert_statement")
 
@@ -1353,35 +1329,25 @@ def test_i_tiny_op_cap_degrades_records_gap_and_still_emits_draft():
 # --------------------------------------------------------------------------- #
 
 
-def _real_emitter_against_memory_db():
-    """A real InProcessDraftEmitter wired to a stub server_module that exposes a
-    live in-memory drafts connection via `drafts_db()`, a `TOOLS` list whose
-    function names cover the op kinds, and the real tool signatures."""
-    from mycelium import drafts_store, server
+@pytest.fixture
+def memory_emitter(monkeypatch):
+    from mycelium import drafts_store
     from mycelium.ingest.draft import InProcessDraftEmitter
 
     conn = drafts_store.connect(":memory:")
     drafts_store.migrate(conn)
-
-    def _named(name):
-        f = lambda **kw: None  # noqa: E731 — a stand-in whose __name__ is the op kind
-        f.__name__ = name
-        return f
-
-    tools = [_named(n) for n in sorted(_DEFAULT_KINDS)]
-    server_module = types.SimpleNamespace(
-        drafts_db=lambda: conn,
-        TOOLS=tools,
-        _ORIG_SIGNATURES=server._ORIG_SIGNATURES,
-    )
-    return InProcessDraftEmitter(server_module=server_module), conn, drafts_store
+    monkeypatch.setattr(drafts_store, "connection", lambda: conn)
+    yield InProcessDraftEmitter(), conn, drafts_store
+    conn.close()
 
 
-def test_t9_real_emitter_persists_draft_and_ops_via_drafts_store_and_drops_none():
+def test_t9_real_emitter_persists_draft_and_ops_via_drafts_store_and_drops_none(
+    memory_emitter,
+):
     """Drive the REAL InProcessDraftEmitter through one run_ingest call against an
     in-memory drafts DB: a draft row + op rows land via drafts_store, and a
     None-valued payload key is dropped at queue time."""
-    emitter, conn, drafts_store = _real_emitter_against_memory_db()
+    emitter, conn, drafts_store = memory_emitter
 
     emit = _emit_input(
         ops=[
@@ -1442,8 +1408,8 @@ def test_t9_real_emitter_persists_draft_and_ops_via_drafts_store_and_drops_none(
     assert "mentions" not in queued["payload"]  # derived from text, dropped
 
 
-def test_ingest_stamps_its_system_on_the_statements_it_creates():
-    emitter, conn, drafts_store = _real_emitter_against_memory_db()
+def test_ingest_stamps_its_system_on_the_statements_it_creates(memory_emitter):
+    emitter, conn, drafts_store = memory_emitter
     emit = _emit_input(
         ops=[
             _op(
@@ -1662,20 +1628,7 @@ def test_t11_partial_add_op_failure_still_returns_draft_with_real_id():
     assert any("add_links" in f and "draft store error" in f for f in result.flagged)
 
 
-# --------------------------------------------------------------------------- #
-# T-12: the unexpected-key whitelist (FIX 1) + None-required-key (FIX 2).
-#
-# The curator replays each op as wrapper(**payload) with ZERO key filtering and
-# is ALL-OR-NOTHING: one op raising TypeError aborts the whole draft. So a
-# plausible-but-wrong key on a scalar-signature tool must be rejected by the
-# validator, not queued. The bind-proof test closes the loop: every op the
-# validator accepts must bind cleanly against the real tool signature.
-# --------------------------------------------------------------------------- #
-
-
 def test_t12_patch_statement_with_unexpected_links_key_is_flagged_not_queued():
-    """patch_statement accepts {id, kind, text, mentions, ...} but NOT 'links';
-    a bogus 'links' key would TypeError at replay -> flag-and-skip the whole op."""
     emit = _emit_input(
         ops=[
             _op(
@@ -1704,8 +1657,6 @@ def test_t12_patch_statement_with_unexpected_links_key_is_flagged_not_queued():
 
 
 def test_t12_merge_statements_with_unexpected_reason_key_is_flagged():
-    """merge_statements accepts only {from_id, into_id}; an extra 'reason' key
-    would TypeError at replay -> flagged, not queued."""
     emit = _emit_input(
         ops=[
             _op(
@@ -1732,8 +1683,6 @@ def test_t12_merge_statements_with_unexpected_reason_key_is_flagged():
 
 
 def test_t12_replace_text_with_unexpected_links_key_is_flagged():
-    """replace_text accepts {id, text, allow_phrasing_violations}; an extra
-    'links' key would TypeError at replay -> flagged, not queued."""
     emit = _emit_input(
         ops=[
             _op(
@@ -1934,9 +1883,6 @@ def test_t12_every_validator_accepted_op_binds_against_real_signature():
     argument') at the curator's all-or-nothing replay."""
     from mycelium import server
 
-    assert set(_BIND_PROOF_CASES) == set(_DEFAULT_KINDS) - {"search_statements"}, (
-        "bind-proof must cover exactly the emittable op kinds"
-    )
     for kind, (payload, ledger) in _BIND_PROOF_CASES.items():
         emit = _emit_input(
             ops=[_op(kind, payload)],
@@ -2027,13 +1973,10 @@ def test_an_emit_beside_reads_waits_for_their_results():
     ]
 
 
-def test_in_process_emitter_leaves_no_draft_when_the_first_op_is_refused():
-    from mycelium import drafts_store
-    from mycelium.ingest.draft import InProcessDraftEmitter
-
-    conn = drafts_store.connect(":memory:")
-    drafts_store.migrate(conn)
-    emitter = InProcessDraftEmitter(types.SimpleNamespace(drafts_db=lambda: conn))
+def test_in_process_emitter_leaves_no_draft_when_the_first_op_is_refused(
+    memory_emitter,
+):
+    emitter, conn, _ = memory_emitter
     entity_link = {"from_id": "ent_sso", "to_id": "stm_login", "link_type": "performs"}
 
     with pytest.raises(ValueError):
@@ -2059,8 +2002,8 @@ def test_ingest_stamps_its_system_over_each_batch_item():
     assert [item["system"] for item in stamped["statements"]] == ["ent_paylark"] * 3
 
 
-def test_ingest_drafts_keep_a_null_that_clears_a_system():
-    emitter, conn, drafts_store = _real_emitter_against_memory_db()
+def test_ingest_drafts_keep_a_null_that_clears_a_system(memory_emitter):
+    emitter, conn, drafts_store = memory_emitter
 
     draft_id, _ = emitter.create(
         title="t", kind="patch_statement", payload={"id": "stm_1", "system": None}

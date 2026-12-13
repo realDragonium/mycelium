@@ -102,9 +102,12 @@ def start_run(
     selection = model_settings.get("docgen")
     agent = provider == "agent" or (provider is None and selection.external_agent)
     review = selection.agent_review if agent else "server"
-    config = DocgenConfig.from_env(provider=None if provider == "agent" else provider)
-    instructions = ai_prompts.resolve("docgen", default_path=config.doctrine_path)
-    review_instructions = ai_prompts.resolve("document_review")
+    config = DocgenConfig.from_env(
+        provider=None if provider == "agent" else provider, selection=selection
+    )
+    if not agent:
+        instructions = ai_prompts.resolve("docgen", default_path=config.doctrine_path)
+        review_instructions = ai_prompts.resolve("document_review")
     if review == "server":
         if not config.model:
             raise ValueError(model_settings.missing_model("docgen", config.provider))
@@ -602,6 +605,7 @@ def record_result(
     if not isinstance(summary, dict):
         summary = None
     try:
+        requested = (guideline_set, document_type)
         # A revision or an anchored request already has a fixed identity.
         if target is None and anchor_entity_id is None:
             guideline_set = result.guideline_set or guideline_set
@@ -609,7 +613,12 @@ def record_result(
         docs_store.mark_started(
             conn, run_id, guideline_set=guideline_set, document_type=document_type
         )
-        if profiles is not None and guideline_set and document_type:
+        if (
+            profiles is not None
+            and guideline_set
+            and document_type
+            and (guideline_set, document_type) != requested
+        ):
             _record_profile(conn, run_id, profiles, guideline_set, document_type)
 
         if isinstance(result, DocumentWritten):

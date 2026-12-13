@@ -21,7 +21,6 @@ from typing import Any, Final
 from pydantic import JsonValue
 
 from .. import (
-    ai_prompts,
     link_rules,
     mentions,
     model_settings,
@@ -364,24 +363,18 @@ def config_from_settings() -> IngestConfig:
     )
 
 
-def connect_task(
-    targets: Sequence[Target], known_name: Callable[[str], bool]
-) -> tuple[Task, ai_prompts.Snapshot]:
-    """The loop's task for connecting `targets`, and the instructions it runs
-    under."""
-    instructions = ai_prompts.resolve(ACTION)
+def connect_task(targets: Sequence[Target], known_name: Callable[[str], bool]) -> Task:
     batch = tuple(targets)
-    task = Task(
+    return Task(
+        action=ACTION,
         text="\n".join(t.text for t in batch),
-        system_prompt=build_system_prompt(instructions.text),
+        build_system_prompt=build_system_prompt,
         first_message=lambda vocab, _substrate: first_message(batch, vocab),
         title=f"connect: {len(batch)} statement{'' if len(batch) == 1 else 's'}",
-        notes=(instructions.note,) if instructions.note else (),
         screen=screen(batch, known_name),
         edge_check=link_rules.kind_error,
         quotable={t.id: t.text for t in batch},
     )
-    return task, instructions
 
 
 def run_connect(
@@ -395,14 +388,11 @@ def run_connect(
 ) -> IngestResult:
     """Propose links and concept mentions for `targets` as one draft."""
     config = config or config_from_settings()
-    task, instructions = connect_task(targets, known_name)
     return run(
-        task,
-        instructions,
+        connect_task(targets, known_name),
         client=client,
         substrate=substrate,
         emitter=emitter,
         config=config,
-        label=ACTION,
         run_id="cnr_" + uuid.uuid4().hex[:12],
     )

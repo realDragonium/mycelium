@@ -1,4 +1,4 @@
-"""Whole-substrate reads the bundled web UI loads before it mounts.
+"""Read models for the bundled web UI.
 
 Deliberately not `@tool`s: they are shaped for a browser, not for an AI
 consumer composing primitives over MCP.
@@ -29,10 +29,10 @@ def get_substrate_dump() -> dict[str, Any]:
 def get_graph_concepts() -> dict[str, Any]:
     """What the graph views offer to open on: every entity with its
     statement and entity-link counts, most mentioned first."""
-    dump = store.substrate_dump(store.substrate_connection())
+    conn = store.substrate_connection()
     return {
-        "concepts": store.concept_degrees(dump),
-        "statements": len(dump["statements"]),
+        "concepts": store.concept_degrees(conn),
+        "statements": store.count_statements(conn),
     }
 
 
@@ -40,8 +40,7 @@ def get_graph_concepts() -> dict[str, Any]:
 def get_graph_neighbourhood(focus: str) -> dict[str, Any]:
     """The part of `/api/data` around one entity or statement, which is what
     a graph view shows unless asked for everything."""
-    dump = store.substrate_dump(store.substrate_connection())
-    part = store.dump_neighbourhood(dump, focus)
+    part = store.dump_neighbourhood(store.substrate_connection(), focus)
     if part is None:
         raise HTTPException(status_code=404, detail=f"no entity or statement {focus}")
     return part

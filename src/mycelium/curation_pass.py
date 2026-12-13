@@ -229,11 +229,10 @@ def _draft(
     statement_ids: Sequence[str],
 ) -> str:
     emitter = InProcessDraftEmitter()
-    valid = emitter.valid_kinds()
     for kind, payload in operations:
-        if kind not in valid:
-            raise ValueError(f"unsupported draft operation: {kind}")
         allowed = emitter.allowed_keys(kind)
+        if allowed is None:
+            raise ValueError(f"unsupported draft operation: {kind}")
         if not allowed or not set(payload) <= allowed:
             raise ValueError(f"invalid arguments for {kind}")
     if not operations:

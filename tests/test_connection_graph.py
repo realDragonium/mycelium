@@ -109,7 +109,7 @@ def test_unknown_and_ambiguous_endpoints_never_walk_graph(
     monkeypatch.setattr(
         search,
         "_search_statement_candidates",
-        lambda *args: [(a, 0.9, 0.9), (b, 0.89, 0.89)],
+        lambda *args: ([(a, 0.9), (b, 0.89)], False),
     )
     result = Result.model_validate(server.find_statement_connections("save", b))
     assert result.status == "needs_resolution"
@@ -245,10 +245,10 @@ def test_required_text_and_ids_resolve_once_and_connect_on_separate_branches(
     searches: list[str] = []
 
     def candidates(
-        query: str, limit: int, min_score: float
-    ) -> list[tuple[str, float, float]]:
+        query: str, limit: int, min_score: float, required_entity_ids: set[str]
+    ) -> tuple[list[tuple[str, float]], bool]:
         searches.append(query)
-        return [(page, 0.9, 0.9)]
+        return [(page, 0.9)], False
 
     monkeypatch.setattr(search, "_search_statement_candidates", candidates)
     result = Result.model_validate(
@@ -277,7 +277,7 @@ def test_unresolved_requirement_blocks_the_walk_and_reports_candidates(
     monkeypatch.setattr(
         search,
         "_search_statement_candidates",
-        lambda *args: [(a, 0.9, 0.9), (b, 0.89, 0.89)],
+        lambda *args: ([(a, 0.9), (b, 0.89)], False),
     )
     result = Result.model_validate(
         server.find_statement_connections(

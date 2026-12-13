@@ -213,7 +213,9 @@ def test_an_external_agent_writes_inside_the_audience_and_its_gates(
     )
     assert public in read["content"] and SECRET not in read["content"]
 
-    assert "preview_flow" in {t["name"] for t in task["brief"]["read_tools"]}
+    reads = {tool["name"]: tool for tool in task["brief"]["read_tools"]}
+    assert "preview_flow" in reads
+    assert "system" not in reads["search_statements"]["input_schema"]["properties"]
     flow = _call(
         client,
         writer,

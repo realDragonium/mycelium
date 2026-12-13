@@ -71,12 +71,14 @@ def get_statements(ids: list[str]) -> dict[str, Any]:
     `missing` tells you exactly which ones to stop asking for. An empty `ids`
     yields empty everything.
     """
-    missing = [i for i in ids if store.get_statement(db(), i) is None]
-    ids = [i for i in ids if i not in set(missing)]
-    # Uncapped reverse edges: get_statements is an explicit, targeted fetch, so
-    # it returns the complete neighborhood (search caps it — see
-    # `_hydrate_statement_full`).
-    statements = [_hydrate_statement_full(sid, score=None) for sid in ids]
+    missing = []
+    statements = []
+    for sid in ids:
+        row = store.get_statement(db(), sid)
+        if row is None:
+            missing.append(sid)
+        else:
+            statements.append(_hydrate_statement_full(row))
     return {"statements": statements, "missing": missing}
 
 

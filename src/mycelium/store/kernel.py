@@ -23,7 +23,7 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
-from .. import request_timing, timestamps
+from .. import connections, request_timing, timestamps
 from ..connections import ConnectionProvider
 from ..when_expression import WhenExpression, is_leaf
 
@@ -371,6 +371,7 @@ CREATE TABLE IF NOT EXISTS entity_links (
     created_by     TEXT,
     PRIMARY KEY (from_entity_id, to_entity_id, link_type)
 );
+CREATE INDEX IF NOT EXISTS entity_links_to_id ON entity_links (to_entity_id);
 
 -- Vocabulary glossaries — DB-backed catalogs that document the
 -- meaning of each statement `kind`, statement-link `link_type`, and
@@ -605,21 +606,7 @@ def connect(
     Passing `history_path=None` disables history recording entirely;
     used by tests that don't care, and by tools that only read.
     """
-    conn = sqlite3.connect(
-        str(db_path), check_same_thread=False, factory=request_timing.TimedConnection
-    )
-    conn.row_factory = sqlite3.Row
-    # Enforce the REFERENCES clauses already declared in the schema.
-    # This catches dangling-reference bugs at write time without
-    # restricting the open vocabulary or single-writer posture.
-    conn.execute("PRAGMA foreign_keys = ON")
-    # WAL + a busy timeout let the background mention-recompute worker
-    # (its own connection on its own thread) write without colliding with
-    # foreground tool-calls: readers never block the writer, and a writer
-    # that finds the lock held waits rather than erroring. WAL also lets an
-    # out-of-process replicator tail the -wal file. No-op on :memory: DBs.
-    conn.execute("PRAGMA busy_timeout = 5000")
-    conn.execute("PRAGMA journal_mode = WAL")
+    conn = connections.connect(db_path)
     if history_path is not None:
         conn.execute("ATTACH DATABASE ? AS history", (str(history_path),))
     return conn

@@ -4,7 +4,6 @@ from contextlib import contextmanager
 import pytest
 
 from ingest_helpers import (
-    _DEFAULT_KINDS,
     FakeEmitter,
     FakeSubstrate,
     _emit_input,
@@ -337,8 +336,8 @@ def test_manual_scan_uses_independent_model_and_rejects_external_evidence(
 
 def test_ingest_emitter_queues_non_replaying_human_suggestion(tmp_path, monkeypatch):
     with vocabulary(tmp_path, monkeypatch) as (_, entity_id, _):
-        emitter = InProcessDraftEmitter(server)
-        assert aliases.KIND in emitter.valid_kinds()
+        emitter = InProcessDraftEmitter()
+        assert emitter.allowed_keys(aliases.KIND) == set(aliases.Proposal.model_fields)
         draft_id, _ = emitter.create(
             title="Ingest",
             kind=aliases.KIND,
@@ -381,7 +380,7 @@ def test_ingest_validates_alias_quote_against_actual_input(quote, queued):
             )
         ],
     )
-    emitter = FakeEmitter(valid_kinds=_DEFAULT_KINDS | {"alias_suggestion"})
+    emitter = FakeEmitter()
     result = run_ingest(
         "Single sign-on (SSO) is enabled",
         client=FakeAnthropic(
@@ -424,7 +423,7 @@ def test_ingest_puts_alias_suggestions_in_their_own_submitted_draft(with_knowled
             )
         ],
     )
-    emitter = FakeEmitter(valid_kinds=_DEFAULT_KINDS | {"alias_suggestion"})
+    emitter = FakeEmitter()
     result = run_ingest(
         "Single sign-on (SSO) is enabled in the Admin console",
         client=FakeAnthropic(
@@ -488,7 +487,7 @@ def test_split_renumbers_references_to_the_knowledge_draft():
             for text in ("an invite is submitted", "an invite is accepted")
         ],
     )
-    emitter = FakeEmitter(valid_kinds=_DEFAULT_KINDS | {"alias_suggestion"})
+    emitter = FakeEmitter()
     result = run_ingest(
         "Single sign-on (SSO) is used when an invite is submitted.",
         client=FakeAnthropic(

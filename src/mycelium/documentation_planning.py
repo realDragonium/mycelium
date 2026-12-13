@@ -1178,11 +1178,10 @@ def approve(item_id: str, *, decided_by: str | None) -> dict[str, object]:
     """Start the documentation run an item proposes and return its run row.
     The item stays approved with that run; a run that cannot start leaves
     it proposed."""
-    from .docgen.config import DocgenConfig
 
     drafts = drafts_store.connection()
     row = doc_plans.claim(drafts, item_id, decided_by)
-    limit = DocgenConfig.from_env().limits.max_prompt_chars
+    limit = product_settings.get(product_settings.DocgenSettings).max_prompt_chars
     try:
         run = _start_run(drafts, row, limit)
     except Exception:

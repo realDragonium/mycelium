@@ -53,8 +53,8 @@ function ResultRow({ r, rank, mode, query, tail }: { r: FindRow; rank: number; m
         {/* An id match and grep have no relevance score; show how it matched instead. */}
         {r.via === 'id'
           ? <span className="r-sub" title="the query is this statement's id">exact id</span>
-          : grep
-          ? <span className="r-sub" title={`matched via ${r.via || 'text'}`}>{r.via || 'text'}{r.occurrences > 0 && <> · {r.occurrences}×</>}</span>
+          : r.via
+          ? <span className="r-sub" title={`matched via ${r.via}`}>{r.via}{r.occurrences > 0 && <> · {r.occurrences}×</>}</span>
           : <ScoreMeter score={r.score} />}
       </div>
     </div>

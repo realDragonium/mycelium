@@ -23,9 +23,23 @@ from __future__ import annotations
 import sqlite3
 import threading
 from collections.abc import Callable
+from pathlib import Path
 from typing import Generic, TypeVar
 
+from . import request_timing
+
 ConfigT = TypeVar("ConfigT")
+
+
+def connect(db_path: Path | str) -> sqlite3.Connection:
+    conn = sqlite3.connect(
+        str(db_path), check_same_thread=False, factory=request_timing.TimedConnection
+    )
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 5000")
+    conn.execute("PRAGMA journal_mode = WAL")
+    return conn
 
 
 class ConnectionProvider(Generic[ConfigT]):

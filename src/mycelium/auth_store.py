@@ -21,8 +21,8 @@ import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from . import request_timing
 from .connections import ConnectionProvider
+from .connections import connect as connect
 
 _log = logging.getLogger("mycelium.auth")
 
@@ -165,26 +165,6 @@ CREATE TABLE IF NOT EXISTS oauth_consents (
 );
 CREATE INDEX IF NOT EXISTS oauth_consents_expiry ON oauth_consents (expires_at);
 """
-
-
-def connect(db_path: Path | str) -> sqlite3.Connection:
-    """Open the auth DB. Same convention as `store.connect`:
-    `check_same_thread=False` because uvicorn workers reuse the
-    connection across requests, and `row_factory=Row` for dict-style
-    access. FKs are enforced so cascade-on-user-delete works."""
-    conn = sqlite3.connect(
-        str(db_path), check_same_thread=False, factory=request_timing.TimedConnection
-    )
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    # WAL + a busy timeout so each request thread can hold its OWN connection:
-    # a token/user write committed on one thread is visible to a read on
-    # another (WAL readers see the last committed snapshot), and a concurrent
-    # writer waits rather than erroring with SQLITE_BUSY. Mirrors store.connect
-    # and drafts_store.connect. No-op on :memory: (unit tests pin one conn).
-    conn.execute("PRAGMA busy_timeout = 5000")
-    conn.execute("PRAGMA journal_mode = WAL")
-    return conn
 
 
 # --- per-thread connection provider -----------------------------------------

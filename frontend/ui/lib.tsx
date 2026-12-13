@@ -104,10 +104,10 @@ export type IconName = keyof typeof I;
 /* ---------------- Tags ---------------- */
 // A statement kind, coloured by its layer (descriptive or prescriptive).
 export function KindTag({ kind }: { kind: string }) {
-  const def = substrate.vocab.statementKinds.find(k => k.name === kind);
-  const layer = def ? def.layer : layerOf(kind);
+  const gloss = substrate.glosses.get(kind);
+  const layer = layerOf(kind);
   return (
-    <span className={`kind layer-${layer}`} title={def?.gloss ? `${kind} · ${layer} · ${def.gloss}` : `${kind} · ${layer}`}>
+    <span className={`kind layer-${layer}`} title={gloss ? `${kind} · ${layer} · ${gloss}` : `${kind} · ${layer}`}>
       <span className="kg" />{kind}
     </span>
   );

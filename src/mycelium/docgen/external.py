@@ -39,6 +39,7 @@ from .. import (
     audience_scope,
     documentation_profiles,
     media,
+    product_settings,
 )
 from ..agent_tasks import Finding, ReadResult, Submitted, Task
 from ..agentloop import RunTrace
@@ -61,7 +62,6 @@ from .schema import (
 from .tools import (
     _EMIT_SCHEMA,
     READ_TOOLS,
-    build_tools,
     emit_tool_def,
     parse_emit_flows,
     parse_emit_input,
@@ -154,8 +154,8 @@ def queue(conn: sqlite3.Connection, request: Request) -> str:
 
 
 def _config(request: Request) -> DocgenConfig:
-    return dataclasses.replace(
-        DocgenConfig.from_env(),
+    return DocgenConfig(
+        limits=product_settings.get(product_settings.DocgenSettings),
         provider=request.provider,
         model=request.model,
         reasoning_effort=request.reasoning_effort,
@@ -164,7 +164,7 @@ def _config(request: Request) -> DocgenConfig:
 
 def _open(request: Request) -> loop._RunContext | NothingWritten:
     config = _config(request)
-    instructions = ai_prompts.resolve(DOCTRINE_NAME, default_path=config.doctrine_path)
+    instructions = ai_prompts.resolve(DOCTRINE_NAME)
     review_instructions = ai_prompts.resolve("document_review")
     profiles = documentation_profiles.capture()
     return loop._open(
@@ -272,11 +272,7 @@ def prepare(task: Task, claimant: str) -> Task | None:
 def _brief(ctx: loop._RunContext) -> dict[str, JsonValue]:
     request_message = ctx.messages[0]["content"]
     assert isinstance(request_message, str)
-    reads = [
-        tool
-        for tool in build_tools(ctx.substrate.tool_specs())
-        if tool["name"] in READ_TOOLS
-    ]
+    reads = [tool for tool in ctx.tools if tool["name"] in READ_TOOLS]
     return _json.validate_python(
         {
             "protocol": agent_tasks.PROTOCOL,

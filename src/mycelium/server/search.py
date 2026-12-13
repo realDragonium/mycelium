@@ -21,7 +21,12 @@ from ..runtime import db, idx, name_idx
 from ..store.connection_graph import ConnectionGraph
 from ..tracing import trace_span
 from . import systems
-from .hydration import _REVERSE_EDGE_CAP, _expand_graph, _hydrate_statement_full
+from .hydration import (
+    _REVERSE_EDGE_CAP,
+    _expand_graph,
+    _hydrate_hit,
+    _hydrate_statement_full,
+)
 from .registry import tool
 from .specs import ResultLimit, _check_limit
 
@@ -143,12 +148,12 @@ def _score_candidates(
     name_boost: float,
     min_score: float,
     system: str | None = None,
-) -> list[tuple[str, float, float]]:
+) -> list[tuple[str, float]]:
     """Fold raw vector hits into deduped, filtered, boosted candidates.
-    Returns (statement_id, final_score, cosine) tuples sorted by final
+    Returns (statement_id, final_score) tuples sorted by final
     score descending. Applies the mentions-subset, kind, system and
     min_score filters that only direct hits are subject to."""
-    scored: list[tuple[str, float, float]] = []  # (statement_id, final, cosine)
+    scored: list[tuple[str, float]] = []
     seen: set[str] = set()
     for vector_id, distance in raw_hits:
         cosine = 1.0 - distance
@@ -174,7 +179,7 @@ def _score_candidates(
         if final < min_score:
             continue
         seen.add(statement_id)
-        scored.append((statement_id, final, cosine))
+        scored.append((statement_id, final))
 
     scored.sort(key=lambda x: x[1], reverse=True)
     return scored
@@ -186,7 +191,7 @@ def _keyword_candidates(
     kind: str | None,
     required_entity_ids: set[str],
     system: str | None = None,
-) -> list[tuple[str, float, float]]:
+) -> list[tuple[str, float]]:
     tokens = list(
         dict.fromkeys(
             token
@@ -212,89 +217,7 @@ def _keyword_candidates(
             (str(row["id"]), matched / len(tokens), occurrences, int(row["rid"]))
         )
     ranked.sort(key=lambda item: (-item[1], -item[2], item[3]))
-    return [(statement_id, score, score) for statement_id, score, _n, _rid in ranked][
-        :limit
-    ]
-
-
-def _keyword_fallback(
-    query: str,
-    limit: int,
-    min_score: float,
-    kind: str | None,
-    required_entity_ids: set[str],
-    error: embed.EmbeddingError,
-    system: str | None = None,
-) -> list[tuple[str, float, float]]:
-    logger.warning("embedding search failed; using keyword retrieval: %s", error)
-    candidates = _keyword_candidates(query, limit, kind, required_entity_ids, system)
-    return [item for item in candidates if item[1] >= min_score]
-
-
-def _search_statement_candidates_with_mode(
-    query: str,
-    limit: int,
-    min_score: float,
-    mentions: list[str] = [],
-    kind: str | None = None,
-    name_boost: float = 0.3,
-    name_top_k: int = 5,
-    name_min_score: float | None = None,
-    system: str | None = None,
-) -> tuple[list[tuple[str, float, float]], bool]:
-    """Rank hits without hydrating them; return whether keyword fallback ran.
-    `system` is resolved: an entity id or `store.MAIN_SYSTEM`."""
-    resolved_name_min_score = (
-        embed.thresholds().name_match if name_min_score is None else name_min_score
-    )
-    required_entity_ids = _entity_ids_for_names(mentions) if mentions else set()
-    try:
-        with trace_span("embed"):
-            vec = embed.embed(query)
-    except embed.EmbeddingError as exc:
-        return (
-            _keyword_fallback(
-                query, limit, min_score, kind, required_entity_ids, exc, system
-            ),
-            True,
-        )
-    return (
-        _vector_candidates(
-            vec,
-            limit,
-            min_score,
-            required_entity_ids,
-            kind,
-            name_boost,
-            name_top_k,
-            resolved_name_min_score,
-            system,
-        ),
-        False,
-    )
-
-
-def _search_statement_candidates(
-    query: str,
-    limit: int,
-    min_score: float,
-    mentions: list[str] = [],
-    kind: str | None = None,
-    name_boost: float = 0.3,
-    name_top_k: int = 5,
-    name_min_score: float | None = None,
-) -> list[tuple[str, float, float]]:
-    """Rank vector hits, falling back to keyword candidates on provider failure."""
-    return _search_statement_candidates_with_mode(
-        query,
-        limit,
-        min_score,
-        mentions,
-        kind,
-        name_boost,
-        name_top_k,
-        name_min_score,
-    )[0]
+    return [(sid, score) for sid, score, _, _ in ranked[:limit]]
 
 
 def _system_index(system: str | None) -> vector.Index:
@@ -305,82 +228,64 @@ def _system_index(system: str | None) -> vector.Index:
     return idx().restricted(store.system_vector_ids(db(), system))
 
 
-def _vector_candidates(
-    vec: list[float],
-    limit: int,
-    min_score: float,
-    required_entity_ids: set[str],
-    kind: str | None,
-    name_boost: float,
-    name_top_k: int,
-    name_min_score: float,
-    system: str | None = None,
-) -> list[tuple[str, float, float]]:
-    entity_boost = _alias_entity_boost(vec, name_boost, name_top_k, name_min_score)
-    # Filtering and alias boosts need a wider pool before ranking.
-    fetch_k = (
-        max(limit * 4, 40) if entity_boost or required_entity_ids or kind else limit
-    )
-    index = _system_index(system)
-    with trace_span("vector_search"):
-        raw_hits = index.search(vec, k=fetch_k)
-    return _score_candidates(
-        raw_hits,
-        required_entity_ids=required_entity_ids,
-        kind=kind,
-        entity_boost=entity_boost,
-        name_boost=name_boost,
-        min_score=min_score,
-        system=system,
-    )[:limit]
-
-
-def _decomposed_candidates(
+def _search_statement_candidates(
     query: str,
     limit: int,
     min_score: float,
-    mentions: list[str],
-    kind: str | None,
-    name_boost: float,
-    name_top_k: int,
-    name_min_score: float,
+    required_entity_ids: set[str],
+    kind: str | None = None,
+    name_boost: float = 0.3,
+    name_top_k: int = 5,
+    name_min_score: float | None = None,
     system: str | None = None,
+    decompose: bool = False,
 ) -> tuple[list[tuple[str, float]], bool]:
-    """Search each clause of `query` separately and rank the union: first by
-    how many clauses surfaced a statement, then by its best score. Returns
-    whether keyword fallback ran."""
-    required_entity_ids = _entity_ids_for_names(mentions) if mentions else set()
+    """Rank direct hits without hydrating them and report keyword fallback."""
     parts: list[tuple[str, list[float]]] = []
     try:
         with trace_span("embed"):
-            for part in survey.decompose(query):
-                if survey.usable(part):
-                    parts.append((part, embed.embed(part)))
-            parts = survey.dedup_subqueries(
-                parts, threshold=embed.thresholds().subquery_dedup
-            )
+            if decompose:
+                parts = survey.dedup_subqueries(
+                    [
+                        (part, embed.embed(part))
+                        for part in survey.decompose(query)
+                        if survey.usable(part)
+                    ],
+                    threshold=embed.thresholds().subquery_dedup,
+                )
             if not parts:
                 parts = [(query, embed.embed(query))]
     except embed.EmbeddingError as exc:
-        keyword = _keyword_fallback(
-            query, limit, min_score, kind, required_entity_ids, exc, system
-        )
-        return [(sid, score) for sid, score, _cosine in keyword], True
+        logger.warning("embedding search failed; using keyword retrieval: %s", exc)
+        hits = _keyword_candidates(query, limit, kind, required_entity_ids, system)
+        return [hit for hit in hits if hit[1] >= min_score], True
+
+    if name_min_score is None:
+        name_min_score = embed.thresholds().name_match
+    index = _system_index(system)
     union: dict[str, tuple[int, float]] = {}
-    for _part, vec in parts:
-        for sid, final, _cosine in _vector_candidates(
-            vec,
-            limit,
-            min_score,
-            required_entity_ids,
-            kind,
-            name_boost,
-            name_top_k,
-            name_min_score,
-            system,
-        ):
-            count, best = union.get(sid, (0, float("-inf")))
-            union[sid] = (count + 1, max(best, final))
+    for _, vec in parts:
+        entity_boost = _alias_entity_boost(vec, name_boost, name_top_k, name_min_score)
+        # Filtering and alias boosts need a wider pool before ranking.
+        fetch_k = (
+            max(limit * 4, 40) if entity_boost or required_entity_ids or kind else limit
+        )
+        with trace_span("vector_search"):
+            raw_hits = index.search(vec, k=fetch_k)
+        ranked = _score_candidates(
+            raw_hits,
+            required_entity_ids=required_entity_ids,
+            kind=kind,
+            entity_boost=entity_boost,
+            name_boost=name_boost,
+            min_score=min_score,
+            system=system,
+        )[:limit]
+        if not decompose:
+            return ranked, False
+        for sid, score in ranked:
+            count, best = union.get(sid, (0, score))
+            union[sid] = (count + 1, max(best, score))
     return survey.rank_statements(union), False
 
 
@@ -486,42 +391,30 @@ def search_statements(
     system_id = None if system is None else systems.resolve_filter(system)
     if system is not None and system_id is None:
         return []
+    required_entity_ids = _entity_ids_for_names(mentions)
     id_match = _statement_id_match(
         query,
         kind=kind,
-        required_entity_ids=_entity_ids_for_names(mentions) if mentions else set(),
+        required_entity_ids=required_entity_ids,
         system=system_id,
     )
-    if decompose:
-        ranked, keyword_fallback = _decomposed_candidates(
-            query,
-            limit,
-            min_score,
-            mentions,
-            kind,
-            name_boost,
-            name_top_k,
-            embed.thresholds().name_match if name_min_score is None else name_min_score,
-            system_id,
-        )
-    else:
-        scored, keyword_fallback = _search_statement_candidates_with_mode(
-            query,
-            limit,
-            min_score,
-            mentions,
-            kind,
-            name_boost,
-            name_top_k,
-            name_min_score,
-            system_id,
-        )
-        ranked = [(sid, final) for sid, final, _cos in scored]
+    ranked, keyword_fallback = _search_statement_candidates(
+        query,
+        limit,
+        min_score,
+        required_entity_ids,
+        kind,
+        name_boost,
+        name_top_k,
+        name_min_score,
+        system_id,
+        decompose=decompose,
+    )
 
     direct: list[dict[str, Any]] = []
     if id_match is not None:
         id_hit = _hydrate_statement_full(
-            id_match["id"], score=None, reverse_cap=_REVERSE_EDGE_CAP
+            id_match, score=None, reverse_cap=_REVERSE_EDGE_CAP
         )
         id_hit["matched_via"] = "id"
         direct.append(id_hit)
@@ -529,7 +422,7 @@ def search_statements(
         if not decompose:
             ranked = ranked[: limit - 1]
     for sid, score in ranked:
-        hit = _hydrate_statement_full(sid, score=score, reverse_cap=_REVERSE_EDGE_CAP)
+        hit = _hydrate_hit(sid, score)
         if keyword_fallback:
             hit["retrieval"] = "keyword"
         direct.append(hit)
@@ -619,9 +512,10 @@ def find_statement_connections(
 
     def candidates(query: str) -> list[statement_connections.Candidate]:
         matches: list[statement_connections.Candidate] = []
-        for sid, score, _cosine in _search_statement_candidates(
-            query, 3, embed.thresholds().endpoint_match
-        ):
+        ranked, _ = _search_statement_candidates(
+            query, 3, embed.thresholds().endpoint_match, set()
+        )
+        for sid, score in ranked:
             statement = graph.statement(sid)
             if statement is not None:
                 matches.append(
