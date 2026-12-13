@@ -171,16 +171,13 @@ function BlockedWorkBanner() {
 /* ---------------- Screen for a route ---------------- */
 type ScreenProps = { route: Route; queue: Async<QueueSummary>; refreshQueue: () => void; ingestion: ReturnType<typeof useIngestion>; refresh: () => Promise<void> };
 
-const FULL_DATA: View[] = ['browse', 'activity'];
-
 function Screen(props: ScreenProps) {
   const { route } = props;
   const screen = <RouteScreen {...props} />;
-  const needsDump = FULL_DATA.includes(route.view)
-    || (route.view === 'graph' && route.all)
+  const needsDump = (route.view === 'graph' && route.all)
     || (route.view === 'entities' && (route.all || route.focus));
   if (needsDump) return <NeedsData load={ensureSubstrate}>{screen}</NeedsData>;
-  if (route.view === 'draft' || route.view === 'statement' || route.view === 'entity' || route.view === 'find' || route.view === 'health' || (route.view === 'settings' && route.section === 'audiences')) {
+  if (route.view === 'browse' || route.view === 'draft' || route.view === 'statement' || route.view === 'entity' || route.view === 'find' || route.view === 'health' || (route.view === 'settings' && route.section === 'audiences')) {
     return <NeedsData load={loadKindGlosses}>{screen}</NeedsData>;
   }
   return screen;
@@ -208,8 +205,8 @@ function RouteScreen({ route, queue, refreshQueue, ingestion, refresh }: ScreenP
     case 'statement': case 'entity': return <RecordDetail kind={route.view} id={route.id} />;
     case 'documentation': return <DocumentationWorkspace updates={dataOf(queue)?.document_updates ?? 0} refreshQueue={refreshQueue} />;
     case 'ingest': return <IngestSurface ingestion={ingestion} />;
-    case 'drafts': return <DraftsList filter={route.filter} />;
-    case 'draft': return <DraftReview key={route.id} queueFilter={route.filter} id={route.id} refreshQueue={refreshQueue} />;
+    case 'drafts': return <DraftsList q={route.q} page={route.page} filter={route.filter} />;
+    case 'draft': return <DraftReview key={route.id} q={route.q} page={route.page} queueFilter={route.filter} id={route.id} refreshQueue={refreshQueue} />;
     case 'health': return <KnowledgeHealthScreen list={route.list} />;
     case 'media': return <MediaLibrary show={route.show} />;
     case 'gaps': return <KnowledgeGapsScreen />;

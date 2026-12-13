@@ -406,6 +406,94 @@ def draft_counts(conn: sqlite3.Connection) -> dict[str, int]:
     return dict(row)
 
 
+DraftQueue = Literal[
+    "all", "active", "completed", "questions", "corrections", "attention"
+]
+
+
+def draft_queue(
+    conn: sqlite3.Connection,
+    queue: DraftQueue,
+    page: int,
+    q: str,
+    authors: dict[str, str],
+    submitted_only: bool,
+) -> dict[str, object]:
+    size = 50
+    q = q.strip().lower()
+    params = {
+        "q": q,
+        "authors": _json.dumps(
+            [uid for uid, name in authors.items() if q and q in name.lower()]
+        ),
+        "size": size,
+        "offset": (page - 1) * size,
+        "submitted": submitted_only,
+    }
+    source = """
+        WITH candidates AS (
+            SELECT id, created_at, coalesce(decision, CASE WHEN submitted_at IS NULL
+                THEN 'open' ELSE 'submitted' END) AS state,
+                CASE WHEN decided_at IS NULL AND submitted_at IS NOT NULL AND
+                   json_extract(review_assessment_json,'$.status')='completed' THEN
+                   CASE json_extract(review_assessment_json,'$.application')
+                       WHEN 'needs_human' THEN 'questions'
+                       WHEN 'held' THEN CASE WHEN revision=json_extract(review_assessment_json,'$.draft_revision')
+                           THEN 'corrections' END
+                   END
+                END AS attention
+            FROM drafts d WHERE :q='' OR instr(lower(id),:q) OR instr(lower(title),:q)
+                OR instr(lower(coalesce(created_by,'ingest')),:q)
+                OR created_by IN (SELECT value FROM json_each(:authors))
+                OR instr(state,:q)
+                OR EXISTS (SELECT 1 FROM draft_ops o WHERE o.draft_id=d.id AND instr(lower(o.payload_json),:q))
+                OR EXISTS (SELECT 1 FROM draft_applications a WHERE a.draft_id=d.id
+                    AND a.status='committed' AND instr(lower(a.result_json),:q))
+        )"""
+    counts = dict(
+        conn.execute(
+            source
+            + """
+        SELECT count(*) AS total, count(*) FILTER (WHERE state='open') AS open,
+           count(*) FILTER (WHERE state='submitted') AS submitted,
+           count(*) FILTER (WHERE attention='questions') AS questions,
+           count(*) FILTER (WHERE attention='corrections') AS corrections,
+           coalesce(sum((SELECT count(*) FROM draft_ops WHERE draft_id=c.id))
+                    FILTER (WHERE state='open'), 0) AS operations
+        FROM candidates c""",
+            params,
+        ).fetchone()
+    )
+    condition = {
+        "all": "1",
+        "active": "state IN ('open','submitted')",
+        "completed": "state NOT IN ('open','submitted')",
+        "attention": "attention IS NOT NULL",
+        "questions": "attention='questions'",
+        "corrections": "attention='corrections'",
+    }[queue]
+    ids = [
+        row[0]
+        for row in conn.execute(
+            source
+            + f"""
+        SELECT id FROM candidates WHERE {condition} AND (NOT :submitted OR state='submitted')
+        ORDER BY attention IS NOT NULL DESC, created_at DESC, id DESC LIMIT :size OFFSET :offset""",
+            params,
+        )
+    ]
+    rows = {str(d["id"]): d for d in list_draft_summaries(conn, ids=ids)}
+    return {
+        "drafts": [
+            {**rows[i], "author": authors.get(str(rows[i]["created_by"]))}
+            for i in ids
+            if i in rows
+        ],
+        "counts": counts,
+        "size": size,
+    }
+
+
 def list_draft_summaries(
     conn: sqlite3.Connection,
     status: str = "all",
@@ -413,10 +501,16 @@ def list_draft_summaries(
     label: str | None = None,
     application: str | None = None,
     created_by: str | None = None,
+    ids: list[str] | None = None,
 ) -> list[dict[str, JsonValue]]:
     """`list_drafts`, serialized as `serialize_draft` would but without review
     evidence and with only a summary of each review assessment, optionally
     only those whose latest assessment has `label` or `application`."""
+    where = _DRAFT_STATUS_FILTERS[status]
+    if ids is not None:
+        where += (
+            " AND " if where else " WHERE "
+        ) + "id IN (SELECT value FROM json_each(:ids))"
     paths = ", ".join(f"'$.{key}'" for key in _ASSESSMENT_SUMMARY)
     rows = conn.execute(
         f"""
@@ -426,9 +520,10 @@ def list_draft_summaries(
                submitted_at, decided_at, decided_by, decision,
                (SELECT COUNT(*) FROM draft_ops o WHERE o.draft_id = drafts.id) AS op_count,
                json_extract(review_assessment_json, {paths}) AS assessment
-        FROM drafts {_DRAFT_STATUS_FILTERS[status]}
+        FROM drafts {where}
         ORDER BY created_at DESC
-        """
+        """,
+        {"ids": _json.dumps(ids)},
     ).fetchall()
     summaries = []
     for row in rows:

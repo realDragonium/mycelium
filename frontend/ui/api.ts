@@ -402,7 +402,7 @@ export interface ActivityEvent {
   target_kind: string;
   target_id: string;
 }
-export interface ActivityResponse { events: ActivityEvent[]; total: number; limit: number; offset: number }
+export interface ActivityResponse { context: import('./data').RawDump; events: ActivityEvent[]; total: number; limit: number; offset: number }
 export const getActivity = (query: URLSearchParams) => getJSON<ActivityResponse>(`/api/history?${query.toString()}`);
 
 /* -------------------------------- Ask --------------------------------- */

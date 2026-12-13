@@ -6,15 +6,27 @@ consumer composing primitives over MCP.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 
 from .. import document_maintenance, drafts_store, runtime, store
 from ..request_timing import TimedRoute
+from ..store.read_models import BrowseTab, browse_page
 from .access import _require_principal
 
 router = APIRouter(route_class=TimedRoute)
+
+
+@router.get("/api/browse")
+def browse(
+    tab: BrowseTab = "statement",
+    page: int = Query(1, ge=1, le=1000000000),
+    q: str = "",
+    hidden: Annotated[list[str] | None, Query()] = None,
+    system: str = "all",
+) -> dict[str, object]:
+    return browse_page(store.substrate_connection(), tab, page, q, hidden or [], system)
 
 
 @router.get("/api/data")

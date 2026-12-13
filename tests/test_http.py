@@ -2960,6 +2960,47 @@ def test_history_target_id_passthrough():
     assert _history_target_id("statement_link", "42", None) == "42"
 
 
+def test_paged_browse_and_draft_queue(tmp_path, monkeypatch):
+    with _client(tmp_path, monkeypatch, deterministic_embed) as client:
+        from mycelium import drafts_store
+
+        draft = client.post("/open-draft", json={"title": "Proposed changes"}).json()[
+            "draft_id"
+        ]
+        knowledge = store.substrate_connection()
+        queue = runtime.drafts_db()
+        with store.transaction(knowledge), store.transaction(queue):
+            for i in range(51):
+                entity = store.create_entity(knowledge, "Example")
+                store.create_name(knowledge, f"Entry {i}", entity)
+            for i in range(50):
+                drafts_store.create_draft(
+                    queue, title=f"Proposed {i}", created_by=f"user{i}", session_id=None
+                )
+        for tab in ("name", "entity"):
+            path = f"/api/browse?tab={tab}&q=ENTRY"
+            first = client.get(path).json()
+            last = client.get(path + "&page=2").json()
+            assert first["total"] == 51 and len(first["rows"]) == 50
+            assert len(last["rows"]) == 1
+            assert last["rows"][0]["id"] not in {r["id"] for r in first["rows"]}
+        drafts = client.get("/api/draft-queue?q=proposed&page=2").json()
+        assert drafts["counts"]["open"] == 51 and len(drafts["drafts"]) == 1
+        client.post(
+            "/upsert-entity",
+            json={"name": "Unique record", "description": "A test", "draft_id": draft},
+        ).raise_for_status()
+        match = client.get("/api/draft-queue?q=unique%20record").json()
+        assert [d["id"] for d in match["drafts"]] == [draft]
+        assert match["counts"]["operations"] == 1
+        assert not client.get("/api/draft-queue?queue=completed").json()["drafts"]
+        client.post(f"/api/drafts/{draft}/submit").raise_for_status()
+        assert (
+            client.get("/api/draft-queue?q=submitted").json()["drafts"][0]["id"]
+            == draft
+        )
+
+
 def test_history_api_shows_deletes_and_link_composite(tmp_path, monkeypatch):
     with _client(tmp_path, monkeypatch, fake_embed_factory()) as client:
         a = client.post(
@@ -2975,6 +3016,18 @@ def test_history_api_shows_deletes_and_link_composite(tmp_path, monkeypatch):
                 "links": [{"to_id": a, "link_type": "triggers"}],
             },
         ).json()["statement_id"]
+        page = client.get(
+            "/api/history?context=true&limit=1&target_kind=statement"
+        ).json()
+        assert [s["id"] for s in page["context"]["statements"]] == [b]
+        event_id = page["events"][0]["event_id"]
+        selected = client.get(
+            f"/api/history?context=true&limit=1&target_kind=statement&selected={event_id}"
+        ).json()
+        assert {s["id"] for s in selected["context"]["statements"]} == {a, b}
+        rows = client.get("/api/browse?q=beta").json()["rows"]
+        assert rows[0]["id"] == b and rows[0]["outgoing"] == 1
+        assert client.get("/api/browse?hidden=event").json()["total"] == 0
         assert client.post("/delete-statement", json={"id": b}).status_code == 200
 
         events = client.get("/api/history?limit=200").json()["events"]

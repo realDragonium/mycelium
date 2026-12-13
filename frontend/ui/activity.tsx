@@ -1,11 +1,18 @@
 // Activity feed — paginated stream of mutations from history.history_events
 // with a context panel that shows the affected target plus 1–2 hops of
 // neighbors so the reviewer can judge whether the change reads correctly.
-import { useState, useEffect, useMemo } from 'react';
+import { createContext, useContext, useState, useEffect, useMemo } from 'react';
 import { errorMessage, getActivity, getJSON, type ActivityEvent } from './api';
 import { I, PageHeader } from './lib';
 import { useRouter, type Router } from './router';
-import { substrate, type IndexedRecord, type SubstrateData, type SubstrateIndex } from './data';
+import { buildIndex, fromWire, type IndexedRecord, type SubstrateData, type SubstrateIndex } from './data';
+
+const ActivityRecords = createContext<{ data: SubstrateData; index: SubstrateIndex } | null>(null);
+function useActivityRecords() {
+  const records = useContext(ActivityRecords);
+  if (!records) throw new Error('Missing activity records');
+  return records;
+}
 
 const PAGE_SIZE = 50;
 
@@ -15,7 +22,7 @@ const KIND_OPTIONS = [
   'statement_link', 'entity_link', 'entity_statement_link',
 ];
 
-interface ActivityState { loading: boolean; error: string | null; events: ActivityEvent[]; total: number }
+interface ActivityState { records?: { data: SubstrateData; index: SubstrateIndex }; loading: boolean; error: string | null; events: ActivityEvent[]; total: number }
 interface ActivityFilters { ops?: string; kinds?: string; q?: string }
 type GraphKind = 'entity' | 'statement';
 type NeighborDirection = 'out' | 'in' | 'mention';
@@ -45,11 +52,17 @@ function ActivityScreen({ page = 1, selected = null, ops = '', kinds = '', q = '
     if (ops) qs.set('op', ops);
     if (kinds) qs.set('target_kind', kinds);
     if (q) qs.set('q', q);
+    qs.set('context', 'true');
+    if (selected) qs.set('selected', selected);
     getActivity(qs)
-      .then(d => { if (alive) setState({ loading: false, error: null, events: d.events || [], total: d.total || 0 }); })
+      .then(d => {
+        if (!alive) return;
+        const data = fromWire(d.context);
+        setState({ loading: false, error: null, events: d.events, total: d.total, records: { data, index: buildIndex(data) } });
+      })
       .catch(err => { if (alive) setState({ loading: false, error: errorMessage(err), events: [], total: 0 }); });
     return () => { alive = false; };
-  }, [page, ops, kinds, q]);
+  }, [page, ops, kinds, q, selected]);
 
   const totalPages = Math.max(1, Math.ceil(state.total / PAGE_SIZE));
   const selectedEvent = useMemo(
@@ -79,6 +92,7 @@ function ActivityScreen({ page = 1, selected = null, ops = '', kinds = '', q = '
   const submitQ = (e?: { preventDefault: () => void }) => { e?.preventDefault(); if (qDraft !== q) updateFilters({ q: qDraft }); };
 
   return (
+    <ActivityRecords.Provider value={state.records ?? null}>
     <main className="page activity-page">
       <PageHeader eyebrow="Curate" title="Activity"
         blurb={<>Every change to the knowledge base, newest first. Select an event to see what it touched in context. {state.total} event{state.total === 1 ? '' : 's'}{hasFilters ? ' match these filters' : ''}.</>}
@@ -155,6 +169,7 @@ function ActivityScreen({ page = 1, selected = null, ops = '', kinds = '', q = '
         )}
       </div>
     </main>
+    </ActivityRecords.Provider>
   );
 }
 
@@ -204,7 +219,7 @@ function ActivityTable({ events, selectedId, onPick, offset }: {
               <td className="col-meta" title={ev.at}>{formatAgo(ev.at)}</td>
               <td><OpTag op={ev.op} /></td>
               <td className="col-meta">{ev.target_kind}</td>
-              <td className="col-title">{describeTarget(ev)}</td>
+              <td className="col-title"><Target ev={ev} /></td>
               <td className="col-meta">{ev.actor || '—'}</td>
             </tr>
           );
@@ -223,9 +238,8 @@ function OpTag({ op }: { op: string }) {
   return <span className={`tag ${cls}`} style={{fontFamily:'var(--mono)', fontSize:10.5}}>{op}</span>;
 }
 
-function describeTarget(ev: ActivityEvent) {
-  const idx = substrate.index;
-  const data = substrate.data;
+function Target({ ev }: { ev: ActivityEvent }) {
+  const { index: idx, data } = useActivityRecords();
   const { target_kind: k, target_id: id } = ev;
 
   if (k === 'statement') {
@@ -289,8 +303,7 @@ function ActivityContextPanel({ event, onClose }: { event: ActivityEvent; onClos
 // their 1-hop neighbors, so the reviewer can see the change in context.
 function ContextNeighbors({ event }: { event: ActivityEvent }) {
   const router = useRouter();
-  const idx = substrate.index;
-  const data = substrate.data;
+  const { index: idx, data } = useActivityRecords();
 
   const model = useMemo(() => buildContextGraph(event, idx, data), [event, idx, data]);
 
@@ -379,8 +392,7 @@ function shapeFor(kind: string) {
 }
 
 function MiniGraph({ model, router }: { model: ContextGraph; router: Router }) {
-  const data = substrate.data;
-  const idx = substrate.index;
+  const { index: idx, data } = useActivityRecords();
   const W = 720;
   const ANCHOR_W = 220;
   const ANCHOR_H = 76;

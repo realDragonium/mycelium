@@ -3,6 +3,7 @@
 // replays the operations, or reject, which drops them.
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { draftReviewProviderName } from './ai-settings';
+import { PageControls, SearchList, useListPosition } from './pagination';
 import { GraphView } from './graph';
 import { RecordIndex, useRecordIndex, EmptyState, useCanWrite, useMe, I, KindTag, LinkTag, LoadError, Loading, Notice, PageHeader, formatDate, relTime } from './lib';
 import { canLeave, hasUnsavedChanges, Link, useRouter, useUnsavedChanges, type DraftFilter, type Route } from './router';
@@ -41,6 +42,7 @@ const asksPerson = (a: AssessmentSummary | null | undefined) => !!a && a.status 
 // corrections to a curator.
 export const heldForCurator = (a: AssessmentSummary | null | undefined) => !!a && a.status === 'completed' && a.application === 'held';
 interface DraftSummary {
+  author?: string | null;
   id: string; title: string | null; status: DraftStatus; created_at: string; created_by: string | null;
   submitted_at: string | null; decided_at: string | null; op_count?: number; review_assessment: AssessmentSummary | null;
 }
@@ -71,8 +73,14 @@ const rejectionsOf = (e: unknown): RejectedStatement[] => {
 };
 interface ReviewSettings { mode: string; can_review: boolean; provider?: string | null; model?: string | null; external_agent?: boolean }
 
+interface DraftPage {
+  drafts: DraftSummary[]; size: number;
+  counts: { total: number; open: number; submitted: number; questions: number; corrections: number; operations: number };
+}
+
 const drafts = {
-  list: () => getJSON<{ drafts: DraftSummary[] }>('/api/drafts?status=all').then(r => r.drafts),
+  list: (queue: DraftFilter, page: number, q: string, submitted = false, signal?: AbortSignal) =>
+    getJSON<DraftPage>('/api/draft-queue?' + new URLSearchParams({ queue, page: String(page), q, submitted_only: String(submitted) }), signal),
   get: (id: string) => getJSON<{ draft: Draft }>(`/api/drafts/${enc(id)}?preview=true`).then(r => r.draft),
   act: (draft: Draft, action: 'submit' | 'withdraw' | 'approve' | 'reject' | 'review') =>
     postJSON<unknown>(`/api/drafts/${enc(draft.id)}/${action}${action === 'review' ? '' : '?expected_revision=' + draft.revision + (action === 'approve' ? '&expected_knowledge=' + draft.knowledge_version : '')}`),
@@ -580,7 +588,7 @@ function PastAnswers({ answers }: { answers: Answer[] }) {
 }
 
 /* ============================ review ============================ */
-export function DraftReview({ id, queueFilter = 'active', refreshQueue }: { id: string; queueFilter?: DraftFilter; refreshQueue: () => void }) {
+export function DraftReview({ id, queueFilter = 'active', page = 1, q = '', refreshQueue }: { page?: number; q?: string; id: string; queueFilter?: DraftFilter; refreshQueue: () => void }) {
   const { go } = useRouter();
   const me = useMe();
   const curator = me?.role === 'admin' || me?.role === 'writer';
@@ -651,8 +659,8 @@ export function DraftReview({ id, queueFilter = 'active', refreshQueue }: { id: 
     if (!await run(action, () => drafts.act(draft, action), action === 'approve' ? invalidateSubstrate : undefined)) return;
     if (next) {
       try {
-        const following = ordered(await drafts.list()).find(d => d.id !== id && d.status === 'submitted' && matches(d, queueFilter));
-        go(following ? { view: 'draft', id: following.id, filter: queueFilter } : { view: 'drafts', filter: queueFilter });
+        const following = (await drafts.list(queueFilter, 1, q, true)).drafts[0];
+        go(following ? { view: 'draft', id: following.id, filter: queueFilter, page, q } : { view: 'drafts', filter: queueFilter, page, q });
       } catch (e) { setError('Approved. Could not load the next draft. ' + errorMessage(e)); }
     }
   };
@@ -679,7 +687,7 @@ export function DraftReview({ id, queueFilter = 'active', refreshQueue }: { id: 
 
   return (
     <RecordIndex.Provider value={idx}><main className="page">
-      <PageHeader eyebrow={<Link to={{ view: 'drafts', filter: queueFilter }}>← Drafts</Link>}
+      <PageHeader eyebrow={<Link to={{ view: 'drafts', filter: queueFilter, page, q }}>← Drafts</Link>}
         title={draft.title || draft.id}
         blurb={<span className="mono small">{draft.id} · {ops.length} operation{ops.length === 1 ? '' : 's'} · created {formatDate(draft.created_at)}{draft.created_by ? ` by ${draft.created_by.slice(0, 8)}` : ''}</span>}
         actions={<span className={`status-badge ${draft.status}`}>{draft.status}</span>} />
@@ -779,32 +787,19 @@ export function DraftReview({ id, queueFilter = 'active', refreshQueue }: { id: 
         </aside>
       </div>
       {draft.review_assessment && <AssessmentPanel assessment={draft.review_assessment} />}
-      {!active && <p className="hint"><button className="link-btn" onClick={() => go({ view: 'drafts', filter: queueFilter })}>Back to drafts</button></p>}
+      {!active && <p className="hint"><button className="link-btn" onClick={() => go({ view: 'drafts', filter: queueFilter, page, q })}>Back to drafts</button></p>}
     </main></RecordIndex.Provider>
   );
 }
 
 /* ============================ list ============================ */
-function matches(d: DraftSummary, filter: DraftFilter): boolean {
-  switch (filter) {
-    case 'all': return true;
-    case 'completed': return !isActive(d);
-    case 'active': return isActive(d);
-    case 'questions': return d.status === 'submitted' && asksPerson(d.review_assessment);
-    case 'corrections': return d.status === 'submitted' && !d.review_assessment?.stale && heldForCurator(d.review_assessment);
-    case 'attention': return matches(d, 'questions') || matches(d, 'corrections');
-  }
-}
-
-function ordered(list: DraftSummary[]) {
-  return [...list].sort((a, b) => Number(matches(b, 'attention')) - Number(matches(a, 'attention')) || Date.parse(b.created_at) - Date.parse(a.created_at));
-}
-
-export function DraftsList({ filter = 'active' }: { filter?: DraftFilter }) {
+export function DraftsList({ filter = 'active', q = '', page = 1 }: { filter?: DraftFilter; q?: string; page?: number }) {
   const canWrite = useCanWrite();
   const { go } = useRouter();
-  const { state, reload } = useAsync(useCallback(() => drafts.list(), []));
-  const list = dataOf(state);
+  const { state, reload } = useAsync(useCallback((signal: AbortSignal) => drafts.list(filter, page, q, false, signal), [filter, page, q]));
+  const result = dataOf(state);
+  useListPosition(!!result);
+  const list = result?.drafts;
   const running = !!list?.some(d => d.review_assessment?.status === 'running');
   useEffect(() => {
     if (!running) return;
@@ -812,27 +807,23 @@ export function DraftsList({ filter = 'active' }: { filter?: DraftFilter }) {
     return () => clearInterval(t);
   }, [running, reload]);
 
-  const sorted = ordered(list || []);
-  const questions = sorted.filter(d => matches(d, 'questions')).length;
-  const held = sorted.filter(d => matches(d, 'corrections')).length;
-  const open = sorted.filter(d => d.status === 'open');
-  const submitted = sorted.filter(d => d.status === 'submitted');
-  const activeCount = open.length + submitted.length;
-  const shown = sorted.filter(d => matches(d, filter));
+  const { total, questions, corrections: held, open, submitted, operations } = result?.counts ??
+    { total: 0, questions: 0, corrections: 0, open: 0, submitted: 0, operations: 0 };
+  const activeCount = open + submitted;
   const filters: { id: DraftFilter; label: string; count: number }[] = [
     { id: 'active', label: 'Active', count: activeCount },
     { id: 'attention', label: 'Needs your attention', count: questions + held },
     { id: 'questions', label: 'Questions', count: questions },
     { id: 'corrections', label: 'Corrections', count: held },
-    { id: 'completed', label: 'Completed', count: sorted.length - activeCount },
-    { id: 'all', label: 'All', count: sorted.length },
+    { id: 'completed', label: 'Completed', count: total - activeCount },
+    { id: 'all', label: 'All', count: total },
   ];
   const summary: [number, string][] = [
     [questions, 'reviewer questions for you'],
     [held, 'reviewer corrections to accept'],
-    [submitted.length, 'awaiting a decision'],
-    [open.length, 'open with their authors'],
-    [open.reduce((n, d) => n + (d.op_count || 0), 0), 'operations in open drafts'],
+    [submitted, 'awaiting a decision'],
+    [open, 'open with their authors'],
+    [operations, 'operations in open drafts'],
   ];
 
   return (
@@ -840,10 +831,11 @@ export function DraftsList({ filter = 'active' }: { filter?: DraftFilter }) {
       <PageHeader eyebrow="Curate" title="Drafts"
         blurb="Every change from ingest, agents and drafters waits here. Open drafts are still with their authors; submitted drafts wait for a curator to approve or reject them."
         actions={canWrite && <Link className="ingest-btn" to={{ view: 'ingest' }}><I.ingest width="15" height="15" />Ingest text</Link>} />
+      <SearchList label="Search by title, author, record or status" q={q} search={q => go({ view: 'drafts', filter, q })} />
       <div className="summary-cells">{summary.map(([n, l]) => <div key={l} className="sum-cell"><div className="sum-n">{n}</div><div className="sum-l">{l}</div></div>)}</div>
       <div className="filter-row" role="group" aria-label="Filter drafts">
         {filters.map(item => (
-          <button key={item.id} className={`fchip${filter === item.id ? ' on' : ''}`} aria-pressed={filter === item.id} onClick={() => go({ view: 'drafts', filter: item.id })}>
+          <button key={item.id} className={`fchip${filter === item.id ? ' on' : ''}`} aria-pressed={filter === item.id} onClick={() => go({ view: 'drafts', filter: item.id, q })}>
             {item.label}<span className="fc-ct">{item.count}</span>
           </button>
         ))}
@@ -852,24 +844,26 @@ export function DraftsList({ filter = 'active' }: { filter?: DraftFilter }) {
       </div>
       {state.status === 'error' && <LoadError error={state.error} what="drafts" onRetry={reload} />}
       {!list && state.status === 'loading' && <Loading what="drafts" />}
-      {list && (sorted.length === 0
+      {list && (!total && !q
         ? <EmptyState title="No drafts yet" blurb="Ingest raw text or connect an agent: every change stages here as a draft before it reaches the knowledge base." />
-        : shown.length === 0
-          ? <EmptyState title="No drafts in this queue" blurb="Choose another filter to see other drafts." />
-          : <div className="row-list">{shown.map(d => <DraftRow key={d.id} d={d} filter={filter} />)}</div>)}
+        : list.length === 0
+          ? <EmptyState title="No drafts in this queue" blurb="Try another search or choose a different filter." />
+          : <div className="row-list">{list.map(d => <DraftRow key={d.id} d={d} queue={{ filter, page, q }} />)}</div>)}
+      {result && <PageControls page={page} size={result.size} total={filters.find(f => f.id === filter)?.count ?? 0}
+        change={page => go({ view: 'drafts', filter, q, page })} />}
     </main>
   );
 }
 
-function DraftRow({ d, filter }: { d: DraftSummary; filter: DraftFilter }): ReactNode {
+function DraftRow({ d, queue }: { d: DraftSummary; queue: { filter: DraftFilter; page: number; q: string } }): ReactNode {
   const ops = d.op_count || 0;
   return (
-    <Link to={{ view: 'draft', id: d.id, filter }} className="list-row">
+    <Link to={{ view: 'draft', id: d.id, ...queue }} className="list-row">
       <span className={`dot ${d.status}`} />
       <span className="lr-body">
         <span className="lr-title">{d.title || d.id}</span>
         {d.review_assessment && <AssessmentBadge assessment={d.review_assessment} />}
-        <span className="lr-meta"><span className="mono">{d.id}</span><span>·</span><span>{d.created_by ? d.created_by.slice(0, 8) : 'ingest'}</span><span>·</span><span>{ops} op{ops === 1 ? '' : 's'}</span></span>
+        <span className="lr-meta"><span className="mono">{d.id}</span><span>·</span><span>{d.author || d.created_by?.slice(0, 8) || 'ingest'}</span><span>·</span><span>{ops} op{ops === 1 ? '' : 's'}</span></span>
       </span>
       <span className={`status-badge ${d.status}`}>{d.status}</span>
       <span className="lr-time">{relTime(d.created_at)}</span>

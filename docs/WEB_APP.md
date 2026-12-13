@@ -171,12 +171,18 @@ statement graph around a focus loads only that neighbourhood from
 entity search, including literal alias matches in grep mode. Ask loads citation
 titles in one batch from `POST /get-statements`. Following a citation and going Back restores the
 answer from this tab's last 20 answers. Ask again starts a fresh request.
-Browse remembers the selected table, filters and scroll position per history
-entry. Record pages request a fresh neighbourhood including context such as
-containment, systems and conditions. Documents load their own sources and
-concept suggestions. Browse, the full graphs, the focused entity map,
-draft details and activity still share the in-memory index loaded
-from `GET /api/data`. Approval invalidates it for the next screen that needs it.
+Browse and Drafts fetch 50 results per page. Browse remembers the search,
+table, filters, page and scroll position when you go back. Drafts searches
+titles, authors, statuses, operation contents and assigned record IDs within
+the chosen queue. The URL keeps the search, queue and page. **Approve and next**
+stays within that search and queue.
+
+Record pages request a fresh neighbourhood including containment, systems and
+conditions. Drafts fetch the affected records. Activity loads labels for the
+visible events and neighbours for the selected event. Documents load their own
+sources and concept suggestions. The full graphs and focused entity map still
+share the index from `GET /api/data`. Approval invalidates it for the next
+screen that needs it.
 
 Find explains when a semantic request used keyword matching. An unavailable
 entity lookup offers a retry and leaves statement results visible. Read-only
