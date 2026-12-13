@@ -43,6 +43,9 @@ class Operations(BaseModel):
 # fields: prompts, agent briefs, review evidence and draft bodies stay private.
 _JOBS = """
 WITH work(kind, id, status, updated_at, reason, target, target_id) AS (
+    SELECT 'ingest', id, status, updated_at, reason, NULL, NULL
+    FROM ingest_runs WHERE status IN ('queued', 'running', 'failed')
+    UNION ALL
     SELECT 'documentation', id,
         CASE WHEN delivery = 'failed' THEN 'delivery_failed'
              WHEN finished_at IS NOT NULL THEN outcome

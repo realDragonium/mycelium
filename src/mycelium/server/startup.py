@@ -202,6 +202,9 @@ def _init(data_dir: Path) -> None:
     from .. import document_maintenance
 
     document_maintenance.mark_interrupted(drafts_db())
+    from . import ingestions
+
+    ingestions.mark_interrupted()
 
     # The .vec files are re-derivable from the substrate, so a backup may omit
     # them while keeping the *_vector_ids mappings in the DB. When a .vec is

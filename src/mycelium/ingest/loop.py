@@ -87,6 +87,7 @@ def run_ingest(
     emitter: DraftEmitter | None = None,
     config: IngestConfig | None = None,
     system: str | None = None,
+    run_id: str | None = None,
 ) -> IngestResult:
     """Turn `text` into a reviewable DRAFT. Returns `DraftCreated` or
     `NothingToIngest` — never raises for extraction/closure reasons, and never
@@ -103,6 +104,7 @@ def run_ingest(
         substrate=substrate,
         emitter=emitter,
         config=config,
+        run_id=run_id,
     )
 
 

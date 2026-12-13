@@ -44,6 +44,22 @@ if TYPE_CHECKING:  # the record shape is the server's review contract
 logger = logging.getLogger(__name__)
 
 DRAFTS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS ingest_runs (
+    id TEXT PRIMARY KEY,
+    requested_by TEXT,
+    source TEXT,
+    system TEXT,
+    status TEXT NOT NULL CHECK(status IN ('queued','running','agent','done','failed')),
+    attempt INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    reason TEXT,
+    draft_id TEXT,
+    alias_draft_id TEXT,
+    submitted_for_review INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS ingest_recent ON ingest_runs(requested_by, updated_at DESC);
+
 -- A drafter's pending change set. One open draft per MCP session;
 -- additional drafts arrive via explicit start (not in v1) or by the
 -- prior open one being submitted.

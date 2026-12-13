@@ -184,6 +184,9 @@ MCP_TOOLS = frozenset(
         "ask",
         # Author
         "ingest",
+        "request_ingestion",
+        "list_ingestions",
+        "retry_ingestion",
         "upsert_entity",
         "upsert_name",
         "upsert_statement",

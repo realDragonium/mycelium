@@ -245,3 +245,18 @@ The system SHALL create a draft for an ingest, connect or curation run only toge
 #### Scenario: First operation refused
 - **WHEN** a run's first operation is refused as it is queued and its second is accepted
 - **THEN** one draft exists, holding only the second operation
+
+### Requirement: Recoverable background extraction
+The system SHALL track a requested background ingestion across page reloads, together with the requester, attempt, status and any resulting drafts. Only the requester can list the run or retry its failed attempt. Replaying a request ID or a retry for an earlier attempt SHALL return the existing run without starting another extraction.
+
+#### Scenario: Extraction interrupted before creating a draft
+- **WHEN** the server restarts during local extraction before any draft was created
+- **THEN** the requester can retry the failed run with the saved text and system
+
+#### Scenario: Extraction interrupted after writing a draft
+- **WHEN** a local extraction stops after committing the first operation
+- **THEN** the run directs its requester to inspect that draft and disallows retry
+
+#### Scenario: An outside agent completes the run
+- **WHEN** the requester returns to Ingest after an outside agent has completed extraction
+- **THEN** the history shows the result and links to any drafts the agent created

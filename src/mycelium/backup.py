@@ -234,6 +234,7 @@ _SECTIONS: tuple[_Section, ...] = (
             "draft_decisions",
             "draft_review_runs",
             "ai_usage",
+            "ingest_runs",
         ),
         _migrate_drafts,
         "includes_drafts",

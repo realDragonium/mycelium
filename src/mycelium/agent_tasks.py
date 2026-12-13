@@ -30,7 +30,7 @@ from typing import Literal, TypedDict, get_args
 
 from pydantic import BaseModel, JsonValue, TypeAdapter
 
-from . import timestamps
+from . import store, timestamps
 
 Kind = Literal[
     "documentation",
@@ -216,22 +216,22 @@ def create(
     """Queue a task."""
     task_id = "agt_" + uuid.uuid4().hex[:16]
     now = timestamps.now()
-    conn.execute(
-        "INSERT INTO agent_tasks (id, kind, subject_id, status, brief, state, "
-        "requested_by, created_at, updated_at) "
-        "VALUES (?, ?, ?, 'waiting', ?, ?, ?, ?, ?)",
-        (
-            task_id,
-            kind,
-            subject_id,
-            None if brief is None else json.dumps(brief),
-            json.dumps(state),
-            requested_by,
-            now,
-            now,
-        ),
-    )
-    conn.commit()
+    with store.transaction(conn):
+        conn.execute(
+            "INSERT INTO agent_tasks (id, kind, subject_id, status, brief, state, "
+            "requested_by, created_at, updated_at) "
+            "VALUES (?, ?, ?, 'waiting', ?, ?, ?, ?, ?)",
+            (
+                task_id,
+                kind,
+                subject_id,
+                None if brief is None else json.dumps(brief),
+                json.dumps(state),
+                requested_by,
+                now,
+                now,
+            ),
+        )
     return task_id
 
 

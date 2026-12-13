@@ -211,7 +211,7 @@ function JobAction({ job }: { job: BackgroundJob }) {
     {job.status === 'failed' || job.status === 'nothing_written' ? 'Review and retry' : 'View run'}
   </a>;
   if (id && job.target === 'plan') return <a href={'#/documentation?tab=plan&profile=' + encodeURIComponent(id)}>View plan</a>;
-  if (job.status === 'failed' && job.kind === 'ingest') return <Link to={{ view: 'ingest' }}>Start a new ingestion</Link>;
+  if (job.status === 'failed' && job.kind === 'ingest') return <Link to={{ view: 'ingest' }}>View your ingestions</Link>;
   return job.status === 'failed' ? 'No direct retry' : null;
 }
 
