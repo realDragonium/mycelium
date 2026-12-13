@@ -465,7 +465,8 @@ function ReviewerQuestion({ draftId, assessment, onAnswered, onMoved }: {
 }
 
 /* ============================ corrections held for a curator ============================ */
-function HeldCorrections({ draftId, assessment, onApplied, onMoved }: {
+function HeldCorrections({ draftId, assessment, canApprove, onApplied, onMoved }: {
+  canApprove: () => boolean;
   draftId: string; assessment: Assessment; onApplied: () => void; onMoved: (message: string) => void;
 }) {
   const [chosen, setChosen] = useState<{ on: boolean; c: Correction }[]>(() => assessment.corrections.map(c => ({ on: true, c })));
@@ -474,7 +475,7 @@ function HeldCorrections({ draftId, assessment, onApplied, onMoved }: {
   const edit = (i: number, change: Partial<Correction>) => setChosen(cs => cs.map((x, j) => j === i ? { ...x, c: { ...x.c, ...change } } : x));
   const picked = chosen.filter(x => x.on).map(x => x.c);
   const apply = async () => {
-    if (busy || !picked.length) return;
+    if (busy || !picked.length || !canApprove()) return;
     setBusy(true); setError(null);
     try { await drafts.accept(draftId, assessment.run_id, picked); onApplied(); }
     catch (ex) {
@@ -604,11 +605,13 @@ export function DraftReview({ id, queueFilter = 'active', refreshQueue }: { id: 
     }
     finally { setBusy(false); }
   };
+  const canApprove = () => {
+    if (!hasUnsavedChanges(new Set(draft.ops.map(op => op.operation_ref)))) return true;
+    setError('Save or cancel your operation edits before approving this draft.');
+    return false;
+  };
   const decide = async (action: 'approve' | 'reject' | 'withdraw', question: string, next = false) => {
-    if (action === 'approve' && hasUnsavedChanges(new Set(draft.ops.map(op => op.operation_ref)))) {
-      setError('Save or cancel your operation edits before approving this draft.');
-      return;
-    }
+    if (action === 'approve' && !canApprove()) return;
     if (!window.confirm(question)) return;
     if (!await run(action, () => drafts.act(draft, action), action === 'approve' ? invalidateSubstrate : undefined)) return;
     if (next) {
@@ -670,7 +673,7 @@ export function DraftReview({ id, queueFilter = 'active', refreshQueue }: { id: 
           onAnswered={() => { setMoved(null); reloadDraft(); }} onMoved={m => { setMoved(m); reloadDraft(); }} />
       )}
       {curator && heldForCurator(draft.review_assessment) && draft.review_assessment && !draft.review_assessment.stale && draft.status === 'submitted' && (
-        <HeldCorrections key={draft.review_assessment.run_id} draftId={id} assessment={draft.review_assessment}
+        <HeldCorrections canApprove={canApprove} key={draft.review_assessment.run_id} draftId={id} assessment={draft.review_assessment}
           onApplied={() => { invalidateSubstrate(); setMoved(null); reloadDraft(); }} onMoved={m => { setMoved(m); reloadDraft(); }} />
       )}
       {!!draft.review_assessment?.answers?.length && <PastAnswers answers={draft.review_assessment.answers} />}
