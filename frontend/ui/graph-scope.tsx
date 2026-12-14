@@ -1,12 +1,13 @@
 // What the two graph views open on. Drawing every record at once is an
 // unreadable clump on a real knowledge base, so a graph opens on a picked
 // concept's neighbourhood, and the whole substrate only when asked.
-import { useCallback, useMemo, useState } from 'react';
-import { GraphView } from './graph';
+import { lazy, useCallback, useMemo, useState } from 'react';
 import { LoadError, Loading, PageHeader } from './lib';
 import { Link } from './router';
 import { loadGraphConcepts, loadNeighbourhood } from './data';
 import { useAsync } from './use-async';
+
+export const GraphView = lazy(() => import('./graph').then(m => ({ default: m.GraphView })));
 
 type GraphViewName = 'graph' | 'entities';
 

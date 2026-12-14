@@ -1,11 +1,11 @@
 // Revisioned AI texts: the per-action prompts (doctrine) and the
 // documentation writing profiles (guidance, disclosure rules, templates).
 import { useCallback, useState, type FormEvent } from 'react';
-import { Card, LoadError, Loading, Notice, formatDate } from './lib';
+import { Card, LoadError, Loading, Notice, formatDate, AudienceIdentity } from './lib';
 import { useUnsavedChanges } from './router';
 import { HttpError, sessionFetch, deleteJSON, enc, errorMessage, getJSON, postJSON, putJSON } from './api';
 import { useAsync } from './use-async';
-import { AudienceIdentity, type AudiencesResponse, type AudienceView } from './audiences';
+import type { AudiencesResponse, AudienceView } from './audiences';
 
 // Saves are guarded by revision; a 409 keeps the edits and asks for a reload.
 function saveMessage(e: unknown): string {

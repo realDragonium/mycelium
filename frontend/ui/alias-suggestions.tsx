@@ -1,5 +1,6 @@
 import React from 'react';
 import { errorMessage, getJSON, postJSON, type WorkspaceConcept } from './api';
+import { useActionModel } from './lib';
 import { Link } from './router';
 
 type AliasStatus = 'pending' | 'accepted' | 'rejected' | 'all';
@@ -36,6 +37,7 @@ const isAliasStatus = (value: string): value is AliasStatus =>
   ['pending', 'accepted', 'rejected', 'all'].includes(value);
 
 function AliasSuggestions({ canWrite, onChanged }: AliasSuggestionsProps) {
+  const model = useActionModel('alias_discovery');
   const [entries, setEntries] = React.useState<AliasEntry[]>([]);
   const [status, setStatus] = React.useState<AliasStatus>('pending');
   const [query, setQuery] = React.useState('');
@@ -93,7 +95,7 @@ function AliasSuggestions({ canWrite, onChanged }: AliasSuggestionsProps) {
     {notice && <p role="status">{notice}</p>}
     {skipped.length > 0 && <div role="status"><p>{skipped.length} suggestion{skipped.length === 1 ? ' was' : 's were'} skipped:</p><ul>{skipped.map((item, index) => <li key={index}>“{item.proposal.alias}”: {item.reason}</li>)}</ul></div>}
     {canWrite && <details><summary>Discover aliases in existing statements</summary>
-      <p>Select up to 50 statements. Discovery uses the independent Alias discovery model configured in AI settings.</p>
+      <p>Select up to 50 statements. {model?.external_agent ? 'Discovery waits for an external agent.' : model ? 'Discovery uses a paid API.' : 'Discovery may use a paid API.'} <Link to={{ view: 'settings', section: 'models' }}>Model settings</Link></p>
       <form onSubmit={search} className="row gap-sm"><input className="input" aria-label="Find statements for alias discovery" value={query} onChange={event => setQuery(event.target.value)} required /><button disabled={busy}>Search statements</button></form>
       <ul className="names-examples">{matches.map(item => <li key={item.id}><label><input type="checkbox" checked={selected.some(chosen => chosen.id === item.id)} disabled={busy || (selected.length >= 50 && !selected.some(chosen => chosen.id === item.id))} onChange={event => setSelected(current => event.target.checked ? [...current, { id: item.id, text: item.text }] : current.filter(chosen => chosen.id !== item.id))} /> {item.text}</label></li>)}</ul>
       {selected.length > 0 && <><p>{selected.length} statement{selected.length === 1 ? '' : 's'} selected across searches.</p><ul>{selected.map(item => <li key={item.id}>{item.text} <button disabled={busy} onClick={() => setSelected(current => current.filter(chosen => chosen.id !== item.id))}>Remove selection</button></li>)}</ul></>}

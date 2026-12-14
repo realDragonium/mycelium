@@ -15,24 +15,24 @@ import { useAsync } from './use-async';
 
 const ROLES: Role[] = ['reader', 'drafter', 'writer', 'admin'];
 
-interface SectionDef { id: SettingsSection; label: string; blurb: string }
+interface SectionDef { admin?: boolean; id: SettingsSection; label: string; blurb: string }
 const GROUPS: { title: string; sections: SectionDef[] }[] = [
   { title: 'You', sections: [
     { id: 'account', label: 'Account & tokens', blurb: 'Who you are signed in as, and the MCP tokens your clients use.' },
     { id: 'appearance', label: 'Appearance', blurb: 'Theme and density for this browser.' },
   ] },
   { title: 'Instance', sections: [
-    { id: 'setup', label: 'Set up Mycelium', blurb: 'What this instance still needs before its AI work runs, each step linking to where it is done.' },
+    { id: 'setup', admin: true, label: 'Set up Mycelium', blurb: 'What this instance still needs before its AI work runs, each step linking to where it is done.' },
   ] },
   { title: 'People', sections: [
-    { id: 'members', label: 'Members & invites', blurb: 'Who can use this instance, with which role, plus service accounts for agents.' },
+    { id: 'members', admin: true, label: 'Members & invites', blurb: 'Who can use this instance, with which role, plus service accounts for agents.' },
   ] },
   { title: 'AI', sections: [
     { id: 'models', label: 'Models', blurb: 'Which provider and model each AI action uses.' },
     { id: 'prompts', label: 'Prompts', blurb: 'The behavioural instructions each AI action follows.' },
     { id: 'review', label: 'Draft review', blurb: 'Whether submitted drafts get an automatic AI review, and whether it may apply them.' },
     { id: 'limits', label: 'Limits', blurb: 'Token, time and concurrency limits that stop a runaway AI run.' },
-    { id: 'usage', label: 'AI usage', blurb: 'Tokens each AI action and model used. Spend and spend limits are on each provider’s billing dashboard.' },
+    { id: 'usage', admin: true, label: 'AI usage', blurb: 'Tokens each AI action and model used. Spend and spend limits are on each provider’s billing dashboard.' },
   ] },
   { title: 'Publishing', sections: [
     { id: 'documentation', label: 'Documentation', blurb: 'Writing profiles and templates, and the GitHub repositories documents publish to.' },
@@ -48,16 +48,17 @@ export function SettingsScreen({ section }: { section: SettingsSection }) {
     : Promise.resolve([]), [me]);
   const audiences = useAsync(audienceLoad).state;
   const waiting = audiences.status === 'ready' ? audiences.data.reduce((total, audience) => total + audience.pending_statements, 0) : 0;
+  const groups = GROUPS.map(group => ({ ...group, sections: group.sections.filter(s => !s.admin || me?.role === 'admin') }));
   const def = SECTIONS.find(s => s.id === section) || SECTIONS[0];
   return (
     <main className="page settings-page">
       <PageHeader eyebrow="Settings" title={def.label} blurb={def.blurb} />
       <div className="settings-layout">
         <nav className="settings-nav" aria-label="Settings sections">
-          {GROUPS.map(g => (
+          {groups.map(g => g.sections.length > 0 && (
             <div key={g.title} className="sn-group">
               <div className="sn-title">{g.title}</div>
-              {g.sections.map(s => <Link key={s.id} to={{ view: 'settings', section: s.id }} className={`sn-link${s.id === def.id ? ' on' : ''}`}>{s.label}{s.id === 'audiences' && waiting > 0 && <span className="sn-count" aria-label={`${waiting} grants waiting for confirmation`}>{waiting}</span>}</Link>)}
+              {g.sections.map(s => <Link key={s.id} current={s.id === def.id} to={{ view: 'settings', section: s.id }} className={`sn-link${s.id === def.id ? ' on' : ''}`}>{s.label}{s.id === 'audiences' && waiting > 0 && <span className="sn-count" aria-label={`${waiting} grants waiting for confirmation`}>{waiting}</span>}</Link>)}
             </div>
           ))}
         </nav>

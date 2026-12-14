@@ -22,7 +22,15 @@ def run(data_dir: str) -> None:
         MYCELIUM_DISABLE_BACKGROUND_WORK="1",
     )
     from docgen_helpers import written_document
-    from mycelium import docgen, embed, ingest, model_settings, store
+    from mycelium import (
+        agent_tasks,
+        docgen,
+        embed,
+        ingest,
+        model_settings,
+        runtime,
+        store,
+    )
     from mycelium.http import create_app
     from mycelium.ingest.draft import DraftEmitter
     from settings_helpers import save_model
@@ -91,6 +99,9 @@ def run(data_dir: str) -> None:
                 time.sleep(0.05)
             save_model("ingest", provider="claude", claude_model="claude-sonnet-5-5")
             save_model("docgen", provider="claude", claude_model="claude-sonnet-5-5")
+            agent_tasks.create(
+                runtime.drafts_db(), "alias_discovery", subject_id=None, state={}
+            )
             subprocess.run(
                 ["node", "tests/browser.mjs", url],
                 cwd=Path(__file__).resolve().parents[1] / "frontend",

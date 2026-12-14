@@ -1,8 +1,8 @@
 // Shared primitives: icons, tags, statement text, page chrome, error boundary.
 import { Component, createContext, useContext, useCallback, useEffect, useState, type ErrorInfo, type ReactNode, type SVGProps } from 'react';
-import { searchEntities, HttpError, editStatement, errorMessage, getAskExternal, forbidden, type Me } from './api';
+import { searchEntities, HttpError, editStatement, errorMessage, getModels, type ModelSettings, forbidden, type Me } from './api';
 import { invalidateSubstrate, layerOf, refreshStatement, substrate, type SubstrateIndex, type Entity, type Statement } from './data';
-import { Link, useRouter, useUnsavedChanges } from './router';
+import { hasUnsavedChanges, Link, useRouter, useUnsavedChanges } from './router';
 import { dataOf, useAsync, useOnSettingsSaved } from './use-async';
 
 /* ---------------- Substrate reload ----------------
@@ -19,13 +19,27 @@ export function useCanWrite() {
   return !!me && me.role !== 'reader';
 }
 
-const AskExternalCtx = createContext<boolean | undefined>(undefined);
-export const useAskExternal = () => useContext(AskExternalCtx);
+const ModelsCtx = createContext<ModelSettings | undefined>(undefined);
+export const useActionModel = (action: 'ask' | 'ingest' | 'docgen' | 'documentation_planning' | 'alias_discovery') =>
+  useContext(ModelsCtx)?.actions.find(item => item.action === action);
+export const useAskExternal = () => useActionModel('ask')?.external_agent;
 
-export function AskExternalProvider({ children }: { children: ReactNode }) {
-  const { state, reload } = useAsync(getAskExternal);
+export function ModelsProvider({ children }: { children: ReactNode }) {
+  const { state, reload } = useAsync(getModels);
   useOnSettingsSaved(reload);
-  return <AskExternalCtx.Provider value={dataOf(state)}>{children}</AskExternalCtx.Provider>;
+  useEffect(() => {
+    const refresh = () => { if (!hasUnsavedChanges()) reload(); };
+    window.addEventListener('focus', refresh);
+    return () => window.removeEventListener('focus', refresh);
+  }, [reload]);
+  return <ModelsCtx.Provider value={dataOf(state)}>
+    {state.status === 'error' && <LoadError error={state.error} what="model settings" onRetry={reload} />}
+    {children}
+  </ModelsCtx.Provider>;
+}
+
+export function draftReviewProviderName(provider: string | null | undefined): string {
+  return provider === 'claude' ? 'Claude' : provider === 'openai' ? 'GPT (OpenAI)' : provider === 'agent' ? 'External agent' : 'Unknown provider';
 }
 
 export function Elapsed({ since }: { since: number }) {
@@ -54,6 +68,7 @@ export function relTime(iso: string | null | undefined): string {
   return `${Math.floor(s / 86400)}d ago`;
 }
 
+export const tokens = (count: number) => count >= 1_000_000 ? `${(count / 1_000_000).toFixed(1)}M` : count >= 1000 ? `${(count / 1000).toFixed(1)}k` : String(count);
 export const formatDate = (iso: string | null | undefined) => iso ? new Date(iso).toLocaleString() : '—';
 
 /* ---------------- Icons ---------------- */
@@ -111,6 +126,11 @@ export type IconName = keyof typeof I;
 
 /* ---------------- Tags ---------------- */
 // A statement kind, coloured by its layer (descriptive or prescriptive).
+export type AudienceScope = 'internal' | 'external';
+export interface AudienceRef { id: string; name: string; scope: AudienceScope }
+export const AudienceBadge = ({ scope }: { scope: AudienceScope }) => <span className={`audience-badge ${scope}`}>{scope}</span>;
+export const AudienceIdentity = ({ audience }: { audience: AudienceRef }) => <span className="audience-identity"><span>{audience.name}</span><AudienceBadge scope={audience.scope} /></span>;
+
 export function KindTag({ kind }: { kind: string }) {
   const gloss = substrate.glosses.get(kind);
   const layer = layerOf(kind);
@@ -369,17 +389,19 @@ export const Loading = ({ what }: { what: string }) => <p className="muted mono 
 /* ---------------- Error boundary ----------------
    Contains a crash to the screen that threw, so the shell and navigation stay
    usable. The shell keys it by route, so navigating away clears the error. */
-export class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
+export class ErrorBoundary extends Component<{ children: ReactNode; fallback?: ReactNode }, { error: Error | null }> {
   state: { error: Error | null } = { error: null };
   static getDerivedStateFromError(error: Error) { return { error }; }
   componentDidCatch(error: Error, info: ErrorInfo) { console.error(error, info.componentStack); }
   render() {
     const { error } = this.state;
     if (!error) return this.props.children;
+    if (this.props.fallback) return this.props.fallback;
     return (
       <main className="page narrow" role="alert">
-        <EmptyState title="This screen failed to render"
-          blurb={`${error.message || String(error)}. The rest of the app still works — go back or pick another screen.`} />
+        <EmptyState title="This screen could not open" blurb={error.message || String(error)}>
+          <button className="btn" onClick={() => location.reload()}>Reload app</button>
+        </EmptyState>
       </main>
     );
   }

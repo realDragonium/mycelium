@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { I, LoadError, Loading, Notice, PageHeader, useCanWrite } from './lib';
-import { Link, type Router, type Route } from './router';
-import { errorMessage, getReviewMode, postJSON, type ReviewMode } from './api';
+import { I, LoadError, Loading, Notice, PageHeader, useActionModel, useCanWrite, useMe } from './lib';
+import { useListPosition } from './pagination';
+import { Link, useBeforeUnload, type Router, type Route } from './router';
+import { errorMessage, getReviewSettings, postJSON, type ReviewMode } from './api';
 import { dataOf, useAsync } from './use-async';
 import { loadGraphConcepts } from './data';
 
@@ -46,6 +47,8 @@ export function useIngestion(route: Extract<Route, { view: 'ingest' }> | null, r
     visible ? postJSON<History>('/list-ingestions', { run_id: focus || null, offset: (page - 1) * 20 }, signal)
       : Promise.resolve({ runs: [], has_more: false }), [visible, focus, page]));
   const history = dataOf(state);
+  // The shell retains the composer across in-app navigation.
+  useBeforeUnload(!submitted && !!(title || source || system));
   const runs = history?.runs ?? [];
   const previous = useRef<Run[]>([]);
   useEffect(() => {
@@ -89,6 +92,18 @@ export function useIngestion(route: Extract<Route, { view: 'ingest' }> | null, r
   return { focus, page, hasMore: history?.has_more, title, setTitle, source, system, setSource, setSystem, start, reset, busy, error, submitted, runs, state, reload };
 }
 
+function ExtractionCost() {
+  const model = useActionModel('ingest');
+  const provider = model?.providers.find(item => item.provider === model.provider);
+  const issue = model && !model.external_agent && (!model.model ? 'Choose a model before extracting.' : provider?.reason);
+  return <p className="hint">{!model ? 'Extraction may use a paid API.' : model.external_agent
+    ? 'Extraction waits for an external agent.'
+    : `Extraction uses the paid ${model.provider === 'claude' ? 'Claude' : 'OpenAI'} API.`}{' '}
+    {issue && <strong>{issue} </strong>}
+    <Link to={{ view: 'settings', section: 'models' }}>Model settings</Link>
+  </p>;
+}
+
 type Ingestion = ReturnType<typeof useIngestion>;
 
 const labels = {
@@ -98,20 +113,22 @@ const labels = {
 };
 
 function Result({ run, ingestion }: { run: Run; ingestion: Ingestion }) {
+  const admin = useMe()?.role === 'admin';
   const warnings = Object.entries(run.summary?.warnings ?? {});
   return <section className="card stack-sm">
-    <h3><Link to={{ view: 'ingest', run: run.id }}>{run.title || 'Ingestion ' + run.id.slice(-6)}</Link></h3>
+    <h3><Link to={{ view: 'ingest', run: run.id, page: ingestion.page }}>{run.title || 'Ingestion ' + run.id.slice(-6)}</Link></h3>
     <div className="row gap-sm">
       <strong>{run.status === 'done' && warnings.length ? 'Extraction completed with warnings' : labels[run.status]}</strong>
       <span className="muted small">{new Date(run.updated_at).toLocaleString()} · Attempt {run.attempt}</span>
     </div>
+    {run.status === 'waiting' && <p>A connected agent with writer or admin access must claim this extraction. {admin && <Link to={{ view: 'health', list: null, status: 'waiting', kind: 'ingest' }}>View waiting extractions</Link>}</p>}
     {run.summary && <p>{run.summary.proposed} proposed changes · {run.summary.compared} existing statements compared · {run.summary.duplicates} duplicates skipped</p>}
     {!!warnings.length && <details><summary>Inspect warnings ({warnings.reduce((n, [, count]) => n + count, 0)})</summary>
       <ul>{warnings.map(([name, count]) => <li key={name}>{name} × {count}</li>)}</ul>
     </details>}
     {run.reason && <Notice tone={run.status === 'failed' ? 'error' : 'warn'}>{run.reason}</Notice>}
     {run.status === 'failed' && !run.draft_id &&
-      <button className="btn" disabled={ingestion.busy} onClick={() => ingestion.start(run)}>Retry extraction</button>}
+      <><ExtractionCost /><button className="btn" disabled={ingestion.busy} onClick={() => ingestion.start(run)}>Retry extraction</button></>}
     {!active(run) && run.draft_id && <div className="result-cards">
       <Link to={{ view: 'draft', id: run.draft_id }} className="result-card write">
         <span className="rc-title">Open draft →</span>
@@ -129,11 +146,12 @@ function Result({ run, ingestion }: { run: Run; ingestion: Ingestion }) {
 
 export function IngestSurface({ ingestion }: { ingestion: Ingestion }) {
   const { reset, submitted, error, runs, state, reload } = ingestion;
+  useListPosition(!ingestion.focus && !!dataOf(state));
   if (!useCanWrite()) return <main className="page"><Notice>Ingestion requires drafter, writer or admin access.</Notice></main>;
   return <main className="page"><div className="ingest-stage stack-sm">
     {ingestion.focus ? <>
       <PageHeader eyebrow="Add knowledge" title="Ingestion details" />
-      <Link to={{ view: 'ingest' }}>← All ingestions</Link>
+      <Link to={{ view: 'ingest', page: ingestion.page }}>← All ingestions</Link>
       {state.status === 'ready' && !runs.length && <Notice>This ingestion is unavailable for your account.</Notice>}
     </> : submitted ? <>
       <PageHeader eyebrow="Add knowledge" title="Ingest text" />
@@ -160,8 +178,8 @@ function Composer({ ingestion }: { ingestion: Ingestion }) {
   const { source, setSource, system, setSystem, start } = ingestion;
   const loaded = useAsync(loadGraphConcepts).state;
   const entityNames = loaded.status === 'ready' ? loaded.data.concepts.map(e => e.name) : [];
-  const mode = useAsync(getReviewMode).state;
-  const reviewMode = mode.status === 'ready' ? mode.data : null;
+  const mode = useAsync(getReviewSettings).state;
+  const reviewMode = mode.status === 'ready' ? mode.data.mode : null;
   const words = source.trim() ? source.trim().split(/\s+/).length : 0;
   return (
     <>
@@ -179,6 +197,9 @@ function Composer({ ingestion }: { ingestion: Ingestion }) {
         <datalist id="ingest-system-names">{entityNames.map(n => <option key={n} value={n} />)}</datalist>
         <span id="ingest-system-help" className="muted small">The app or platform the text is about, such as a payment platform. Leave empty for our product.</span>
       </div>
+      <ExtractionCost />
+      {mode.status === 'error' && <Notice tone="warn">Review settings are unavailable. Extraction may trigger paid review or automatic approval.</Notice>}
+      {mode.status === 'ready' && mode.data.mode !== 'off' && <p className="hint">{mode.data.external_agent ? 'Draft review waits for an external agent.' : 'Draft review uses a paid API.'}</p>}
       <div className="ingest-field">
         <textarea disabled={ingestion.busy} value={source} onChange={e => setSource(e.target.value)} spellCheck={false} aria-label="Text to ingest"
           placeholder="Paste raw text here. The more context, the richer the extracted draft…" />
@@ -188,7 +209,7 @@ function Composer({ ingestion }: { ingestion: Ingestion }) {
           <button className="btn write" disabled={!source.trim() || ingestion.busy} onClick={() => start()}><I.ask width="15" height="15" />Extract to draft</button>
         </div>
       </div>
-      <p className="hint">Extraction runs on the server. Failed runs keep your text for retry.</p>
+      <p className="hint">Failed extractions keep your text for retry. Only you can open your ingestion history.</p>
     </>
   );
 }

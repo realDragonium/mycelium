@@ -31,6 +31,12 @@ async function reviewDraft() {
   const local = JSON.stringify({ name: 'Workspace export', description: 'An export.' });
   const editor = page.locator('.ops textarea');
   await editor.fill(local);
+  await page.route('**/ui/assets/*.js', route => route.abort());
+  await button('Show graph').click();
+  await page.getByText(/The graph could not load/).waitFor();
+  await page.unroute('**/ui/assets/*.js');
+  assert.equal(await editor.inputValue(), local);
+  await button('Hide graph').click();
   await page.request.patch('/api/drafts/' + draft_id + '/ops/' + queued.operation_ref, {
     data: { payload: { name: 'Workspace export', description: 'Concurrent edit' } }, failOnStatusCode: true,
   });
@@ -120,8 +126,10 @@ async function generateAndRecover() {
   await page.getByLabel('What should be documented?').fill('Write an invoice export guide.');
   await button('Generate document').click();
   await page.getByText(/The writer was unavailable/).first().waitFor();
-  await go('health');
+  await go('');
+  await page.getByRole('link', { name: 'Jobs needing attention' }).click();
   await page.getByRole('heading', { name: 'Background work' }).waitFor();
+  assert.equal(await page.getByLabel('Task status').inputValue(), 'attention');
   await page.getByRole('link', { name: 'Review and retry' }).click();
   const failed = page.url();
   await button('Retry').click();
@@ -157,7 +165,9 @@ async function generateAndRecover() {
   assert.equal(await page.getByLabel('Run status').inputValue(), 'failed');
   await go('documentation');
   await page.getByLabel('Document status').selectOption('unpublished');
-  await page.locator('.docw-list').getByText('Invoice export guide').waitFor();
+  await page.locator('.docw-list').getByText('Invoice export guide').click();
+  await button('← Back to documents').click();
+  assert.equal(await page.getByLabel('Document status').inputValue(), 'unpublished');
 }
 
 async function editTwoOperations() {
@@ -180,6 +190,9 @@ async function editTwoOperations() {
   });
   await go('drafts/' + draft_id);
   const ops = page.locator('.ops .op');
+  await button('Show graph').click();
+  await page.locator('.draft-graph canvas').waitFor();
+  await button('Hide graph').click();
   for (const index of [0, 1]) {
     const op = ops.nth(index);
     await op.getByRole('button', { name: 'Edit', exact: true }).click();
@@ -264,9 +277,26 @@ async function browseAndReturn() {
   await page.getByLabel('Statement kind', { exact: true }).selectOption('event');
   await page.getByLabel('Statement system', { exact: true }).selectOption('main');
   await page.getByText('1 matching statement').waitFor();
+  const query = page.getByLabel('Find query');
+  await query.fill('Transfers');
+  await query.press('Enter');
+  await page.waitForURL('**/find?q=Transfers&mode=grep&kind=event&system=main');
   await page.locator('.r-text').filter({ hasText: 'deposits' }).click();
   await page.waitForURL('**/s/' + statement_id);
   await page.locator('.stmt-head').filter({ hasText: 'deposits' }).waitFor();
+  await button('Report a gap').click();
+  const report = page.getByLabel('What is missing or incorrect in this statement?');
+  await report.fill('Check the supported transfer types.');
+  discard = false;
+  await page.getByRole('link', { name: 'Home', exact: true }).click();
+  await page.waitForURL('**/s/' + statement_id);
+  assert.equal(await report.inputValue(), 'Check the supported transfer types.');
+  discard = true;
+  await button('File gap report').click();
+  await page.getByRole('link', { name: 'Open report' }).click();
+  await button('Propose correction').click();
+  await page.getByText('Current wording — Transfers support deposits.').waitFor();
+  await page.getByLabel('Replacement text').waitFor();
 }
 
 async function reviewImpact() {
@@ -409,10 +439,17 @@ async function readerAndDegradedSearch() {
   assert.equal(await button('Approve and apply').count(), 0);
   assert.equal(await button('Edit').count(), 0);
   assert.equal(await button('Withdraw').count(), 0);
+  assert.equal(await page.getByRole('link', { name: 'Agent tasks' }).count(), 0);
   await page.route('**/search-statements', route => route.fulfill({ json: [
     { id: 'stm_example', text: 'Example result', kind: 'event', retrieval: 'keyword', score: 0.5 },
   ] }));
   await page.route('**/search-entities', route => route.fulfill({ status: 503 }), { times: 1 });
+  await go('settings/account');
+  await page.getByRole('navigation', { name: 'Settings sections' }).waitFor();
+  assert.equal(await page.getByRole('link', { name: 'Members & invites' }).count(), 0);
+  await go('documentation');
+  await page.getByRole('heading', { name: 'Saved documents' }).waitFor();
+  assert.equal(await button('Generate document').count(), 0);
   await go('find?mode=semantic&q=example');
   await page.getByText(/Showing keyword matches/).waitFor();
   await page.locator('.r-text').filter({ hasText: 'Example result' }).waitFor();
@@ -420,15 +457,37 @@ async function readerAndDegradedSearch() {
   await button('Retry search').click();
   await page.locator('.r-text').filter({ hasText: 'Example result' }).waitFor();
   await button('Retry search').waitFor({ state: 'hidden' });
+  await page.route('**/search-statements', route => route.fulfill({ json: [] }), { times: 1 });
+  await page.route('**/search-entities', route => route.fulfill({ status: 503 }), { times: 1 });
+  await go('find?mode=semantic&q=missing');
+  await button('Report a gap').click();
+  const report = page.getByLabel('Gap report');
+  await report.fill('Missing data');
+  discard = false;
+  await button('Retry search').click();
+  assert.equal(await report.inputValue(), 'Missing data');
+  discard = true;
+  await button('Retry search').click();
+  await page.locator('.r-text').filter({ hasText: 'Example result' }).waitFor();
 }
 
 async function gapDecision() {
-  const { gap_id } = await post('/report-knowledge-gap', { text: 'Missing exchange rate' });
   await go('gaps');
+  await button('Report a gap').click();
+  await page.getByLabel('Gap report').fill('Missing exchange rate');
+  const filed = page.waitForResponse('**/report-knowledge-gap');
+  await button('File gap report').click();
+  const { gap_id } = await (await filed).json();
+  await button('Report another gap').click();
+  assert.equal(await page.getByLabel('Gap report').inputValue(), '');
+  await button('Cancel').click();
   await page.getByLabel('Search gaps').fill('exchange rate');
   await button('Search').click();
-  await page.getByRole('link', { name: 'Gap ' + gap_id }).click();
+  await button('Clear').waitFor();
+  await page.getByRole('link', { name: 'Open report' }).click();
+  await page.waitForURL('**/gaps/' + gap_id + '?q=*');
   await button('Propose correction').click();
+  await page.getByRole('combobox', { name: 'Statement kind' }).selectOption('state');
   await page.getByLabel('New statement', { exact: true }).fill('The exchange rate is fixed.');
   await button('Stage correction').click();
   await page.getByRole('link', { name: 'Review staged correction' }).waitFor();
@@ -437,6 +496,76 @@ async function gapDecision() {
   await page.getByText(/dismissed .*Tracked in the billing guide/).waitFor();
   await button('Reopen').click();
   await button('Resolve').waitFor();
+}
+
+async function recoverScreenDownload() {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await go('');
+  await page.locator('.attention-card').first().waitFor();
+  await page.route('**/ui/assets/*.js', route => route.abort(), { times: 1 });
+  await button('Open navigation').click();
+  await page.getByRole('link', { name: 'Names & aliases' }).click();
+  await button('Reload app').click();
+  await page.getByRole('navigation', { name: 'Names workspace' }).waitFor();
+  await page.setViewportSize({ width: 1280, height: 800 });
+}
+
+async function externalWork() {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.route('**/api/model-settings', async route => {
+    const response = await route.fetch();
+    const settings = await response.json();
+    for (const action of settings.actions) action.external_agent = true;
+    await route.fulfill({ json: settings });
+  });
+  await page.route('**/api/documentation/options', async route => {
+    const response = await route.fetch();
+    const options = await response.json();
+    options.default_provider = 'agent';
+    options.models.push({ provider: 'agent', label: 'External agent', available: true });
+    options.guideline_sets = { Billing: ['Guide', 'Reference'] };
+    await route.fulfill({ json: options });
+  });
+  await go('');
+  await page.reload();
+  await page.getByText(/For a cited answer/).waitFor();
+  assert.equal(await page.getByRole('button', { name: /Ask/ }).count(), 0);
+  const query = page.getByLabel('Find query');
+  await query.fill('Unrecorded subject');
+  await query.press('Enter');
+  await page.waitForURL('**/find?q=Unrecorded+subject&mode=grep');
+  await button('Report a gap').click();
+  assert.match(await page.getByLabel('Gap report').inputValue(), /Unrecorded subject/);
+  assert((await query.boundingBox()).width > 100);
+  await button('Open navigation').click();
+  const tasks = page.getByRole('link', { name: 'Agent tasks' });
+  await tasks.click();
+  assert.equal(await page.getByLabel('Task status').inputValue(), 'agent');
+  const job = page.locator('.jobs tr').filter({ hasText: 'alias discovery' });
+  await job.getByText('Waiting for an external agent').waitFor();
+  assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
+  await page.getByRole('link', { name: /out-of-date documents/ }).click();
+  assert.equal(await page.getByLabel('Document status').inputValue(), 'outdated');
+  await button('Generate').click();
+  await page.getByText(/Review uses the paid Claude API/).waitFor();
+  await page.getByLabel('What should be documented?').fill('Invoice fields');
+  assert(await button('Generate document').isDisabled());
+  await page.getByRole('combobox', { name: 'Writing profile' }).selectOption('Billing');
+  await page.getByLabel('Document template').selectOption('Guide');
+  assert(await button('Generate document').isEnabled());
+  assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
+  await go('ingest');
+  await page.getByText(/Extraction waits for an external agent/).first().waitFor();
+  await page.getByLabel('Text to ingest').fill('Still writing');
+  await button('Open navigation').click();
+  await page.getByRole('link', { name: 'Home', exact: true }).click();
+  await page.getByRole('link', { name: 'Ingest text & past runs' }).click();
+  assert.equal(await page.getByLabel('Text to ingest').inputValue(), 'Still writing');
+  await page.getByLabel('Text to ingest').fill('');
+  await page.unroute('**/api/model-settings');
+  await page.unroute('**/api/documentation/options');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.reload();
 }
 
 async function homeRetry() {
@@ -450,6 +579,7 @@ async function homeRetry() {
 
 try {
   await homeRetry();
+  await recoverScreenDownload();
   await reviewDraft();
   await ingestAndReview();
   await focusedReads();
@@ -462,6 +592,7 @@ try {
   await recoverSession();
   await protectForms();
   await gapDecision();
+  await externalWork();
   await readerAndDegradedSearch();
   assert.deepEqual(errors, []);
   console.log('Browser journeys passed');

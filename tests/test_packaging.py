@@ -118,7 +118,7 @@ _WEBUI = _REPO_ROOT / "src" / "mycelium" / "webui"
 
 def test_browser_app_ships_inside_the_wheel(wheel):
     """`uv run mycelium-http` must serve /ui/ without Node, so the committed
-    build output — the app's page, every bundle it references and the
+    build output — the app's page, every bundle (including lazy imports) and the
     self-hosted fonts — has to reach the wheel unaltered. A page whose
     script or stylesheet is missing loads blank, with nothing failing
     server-side."""
@@ -135,6 +135,7 @@ def test_browser_app_ships_inside_the_wheel(wheel):
         for path in [
             page,
             *(_WEBUI / "ui" / a for a in assets),
+            *(_WEBUI / "ui" / "assets").glob("*.js"),
             *(fonts.parent / f for f in font_files),
         ]:
             member = path.relative_to(_REPO_ROOT / "src").as_posix()

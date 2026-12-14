@@ -3,16 +3,15 @@
 // nothing reaches.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { draftFate } from './ingest';
-import { Card, Elapsed, EmptyState, KindTag, LoadError, Loading, Notice, PageHeader, useMe } from './lib';
-import { PageControls } from './pagination';
+import { Card, Elapsed, EmptyState, KindTag, LoadError, Loading, Notice, PageHeader, useMe, tokens } from './lib';
+import { PageControls, useListPosition } from './pagination';
 import { Link, useRouter, type Route } from './router';
 import {
-  JOB_FILTERS, JOB_KINDS, JOB_STATUS, jobFilter, jobKind, errorMessage, getReviewMode, isStatementFilter, knowledgeHealth,
+  JOB_FILTERS, JOB_KINDS, JOB_STATUS, jobFilter, jobKind, errorMessage, getReviewSettings, isStatementFilter, knowledgeHealth,
   type AutomationKind, type AutomationStop, type BackgroundJob, type Operations, type ConnectLimits, type ConnectResult, type CurationSummary, type EntityFilter, type HealthCounts, type HealthEntity,
   type HealthList, type HealthStatement, type StatementFilter, type SystemCount,
 } from './api';
 import { dataOf, useAsync } from './use-async';
-import { tokens } from './ai-usage';
 
 const LISTS: Record<HealthList, { title: string; blurb: string; empty: string }> = {
   isolated: { title: 'Isolated statements', blurb: 'No link leads to or from these statements or holds only when they do, so Ask, documentation and the planner only reach them by search.', empty: 'Every statement has a link.' },
@@ -34,8 +33,8 @@ function tiles(c: HealthCounts, uncovered: Record<string, number>): Tile[] {
     { n: c.unused, label: 'concepts no statement mentions', sub: of(c.unused, c.entities), to: list('unused') },
     { n: c.unlabelled, label: 'statements without an audience label', sub: c.labelling_failed ? `${c.labelling_failed} failed to label` : 'none failed', to: list('unlabelled') },
     { n: c.open_gaps, label: 'open knowledge gaps', sub: 'reported by agents and people', to: { view: 'gaps' }, tone: 'warn' },
-    { n: c.out_of_date_documents, label: 'out-of-date documents', sub: 'a statement they cite has changed', to: { view: 'documentation' } },
-    ...Object.entries(uncovered).map(([profile, n]): Tile => ({ n, label: `statements no ${profile} document cites`, sub: 'visible to its audience; plan them under Documents → Plan', to: { view: 'documentation' } })),
+    { n: c.out_of_date_documents, label: 'out-of-date documents', sub: 'a statement they cite has changed', to: { view: 'documentation', status: 'outdated' } },
+    ...Object.entries(uncovered).map(([profile, n]): Tile => ({ n, label: `statements no ${profile} document cites`, sub: 'open the plan for this profile', to: { view: 'documentation', tab: 'plan', profile } })),
     { n: c.old_media, label: 'old media', sub: 'older than the configured age or an older product version', to: { view: 'media', show: 'old' } },
     { n: c.pending_drafts, label: 'drafts awaiting a decision', sub: `${c.open_drafts} still open with their authors`, to: { view: 'drafts' }, tone: 'write' },
   ];
@@ -110,7 +109,7 @@ function ConnectPanel({ limits, onDone }: { limits: ConnectLimits; onDone: () =>
   const [scope, setScope] = useState<StatementFilter>('isolated');
   const [count, setCount] = useState(limits.batch_size);
   const [empty, setEmpty] = useState(false);
-  const mode = useAsync(getReviewMode).state;
+  const mode = useAsync(getReviewSettings).state;
   const { run, start } = useConnect(onDone);
   const n = Math.max(1, Math.min(limits.batch_size, count || 1));
 
@@ -127,7 +126,7 @@ function ConnectPanel({ limits, onDone }: { limits: ConnectLimits; onDone: () =>
       <h2 id="health-connect">Connect statements with AI</h2>
       <p>
         Proposes links to existing statements and concept mentions for statements that have none. It never rewrites or deletes a statement.
-        {' '}{draftFate(mode.status === 'ready' ? mode.data : null, 'proposal')}
+        {' '}{draftFate(mode.status === 'ready' ? mode.data.mode : null, 'proposal')}
       </p>
       <div className="filter-row compact" role="group" aria-label="Which statements">
         {(['isolated', 'unmentioned'] as const).map(s => (
@@ -141,7 +140,7 @@ function ConnectPanel({ limits, onDone }: { limits: ConnectLimits; onDone: () =>
       <p className="hint">
         {limits.external_agent
           ? `Runs are queued for an outside agent; at most ${limits.batch_size} statements a run.`
-          : <>{limits.model} · at most {limits.batch_size} statements a run · {limits.max_run_tokens ? `stops at ${tokens(limits.max_run_tokens)} tokens a run` : 'no token cap'}.</>}
+          : <>Paid API · {limits.model} · at most {limits.batch_size} statements a run · {limits.max_run_tokens ? `stops at ${tokens(limits.max_run_tokens)} tokens a run` : 'no token cap'}.</>}
         {' '}Statements in a pending draft, and those it already looked at, are skipped until they or the statements around them change. <Link to={{ view: 'settings', section: 'limits' }}>Limits</Link> · <Link to={{ view: 'settings', section: 'models' }}>Model</Link>
       </p>
       {empty && <Notice>No {scope === 'isolated' ? 'isolated statements' : 'statements naming no concept'} left that the AI has not already looked at.</Notice>}
@@ -226,7 +225,7 @@ function JobAction({ job }: { job: BackgroundJob }) {
 function BackgroundWork({ jobs, route }: { jobs: Operations; route: HealthRoute }) {
   const { go } = useRouter();
   const rows = [...jobs.active, ...jobs.recent];
-  return <section className="card health-agents" aria-labelledby="background-work">
+  return <section className="card health-agents background-work" aria-labelledby="background-work">
     <h2 id="background-work">Background work</h2>
     {jobs.workers.some(w => w.stopped || w.failure) && <Notice tone="warn">A worker needs attention. Check the last pass below and the server logs.</Notice>}
     {jobs.workers.length > 0 && <details open={jobs.workers.some(w => w.stopped || w.failure)}>
@@ -239,7 +238,9 @@ function BackgroundWork({ jobs, route }: { jobs: Operations; route: HealthRoute 
     </details>}
     {jobs.quarantine && <Notice tone="warn">Background workers are paused in quarantine.</Notice>}
     {jobs.blocked.map(b => <Notice key={b.worker} tone="warn"><strong>{b.worker}</strong> · {b.reason} <Link to={{ view: 'settings', section: 'models' }}>Check models</Link></Notice>)}
-    <p>{jobs.active_count} active jobs overall. Times as of {new Date(jobs.as_of).toLocaleTimeString()}. Refresh for the latest status.</p>
+    <p className="muted small" role="status">{jobs.active_count} active overall · {jobs.total} matching · Updated {new Date(jobs.as_of).toLocaleTimeString()}</p>
+    {(route.status === 'waiting' || route.status === 'agent' || rows.some(job => job.status === 'waiting')) &&
+      <p>Waiting tasks need a <a href="/connect">connected agent</a> with writer or admin access. Ask it to use <code>mycelium-agent-tasks</code> to claim work. <Link to={{ view: 'settings', section: 'models' }}>Model settings</Link></p>}
     <div className="filter-row">
       <label>Task type <select className="input" value={route.kind ?? ''} onChange={event => go({ ...route, kind: jobKind(event.target.value), page: 1 })}>
         <option value="">All tasks</option>
@@ -252,15 +253,16 @@ function BackgroundWork({ jobs, route }: { jobs: Operations; route: HealthRoute 
         <option value="">All statuses</option>
         {Object.entries(JOB_FILTERS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
       </select></label>
+      {(route.kind || route.status) && <Link className="btn sm" to={{ view: 'health', list: null }}>Clear filters</Link>}
     </div>
     {!rows.length && <p>No matching background work.</p>}
-    {!!rows.length && <table className="tbl"><thead><tr><th>Job</th><th>Status</th><th>Elapsed</th><th>Last update</th><th>Action</th></tr></thead>
+    {!!rows.length && <table className="tbl jobs"><thead><tr><th>Job</th><th>Status</th><th>Elapsed</th><th>Last update</th><th>Action</th></tr></thead>
       <tbody>{rows.map(job => <tr key={job.agent_id || job.id}>
         <td>{job.kind.replaceAll('_', ' ')}<div className="mono small">{job.id}</div>
           {job.agent_id && job.agent_id !== job.id && <div className="mono small">{job.agent_id}</div>}</td>
-        <td>{JOB_STATUS[job.status]}{job.reason && <div className="small">{job.reason}</div>}</td>
-        <td>{duration(job.created_at, jobs.active.includes(job) ? jobs.as_of : job.updated_at)}</td>
-        <td title={new Date(job.updated_at).toLocaleString()}>{duration(job.updated_at, jobs.as_of)} ago</td>
+        <td className={`job-status ${job.status}`}>{JOB_STATUS[job.status]}{job.reason && <div className="small">{job.reason}</div>}</td>
+        <td data-label="Elapsed">{duration(job.created_at, jobs.active.includes(job) ? jobs.as_of : job.updated_at)}</td>
+        <td data-label="Updated" title={new Date(job.updated_at).toLocaleString()}>{duration(job.updated_at, jobs.as_of)} ago</td>
         <td><JobAction job={job} /></td>
       </tr>)}</tbody>
     </table>}
@@ -331,6 +333,7 @@ function StatementRows({ which, limits, canConnect, onDone }: { which: Statement
   return <>
     {selectable && <div className="row gap-sm health-select">
       <button className="btn write sm" disabled={!selected.size || tooMany || run.phase === 'running'} onClick={() => { void start([...selected]); }}>Connect selected ({selected.size})</button>
+      <span className="hint">{limits.external_agent ? 'Waits for an external agent' : 'Uses a paid API'}</span>
       {tooMany && <span className="hint">At most {limits?.batch_size} a run.</span>}
     </div>}
     {selectable && <RunStatus run={run} />}
@@ -394,6 +397,7 @@ export function KnowledgeHealthScreen({ route }: { route: HealthRoute }) {
   const me = useMe();
   const { state, reload } = useAsync(useCallback((signal: AbortSignal) => knowledgeHealth.view(kind, status, page, signal), [kind, status, page]));
   const view = dataOf(state);
+  useListPosition(!!view && !list);
   const canConnect = !!me && me.role !== 'reader';
 
   if (list) {
@@ -410,7 +414,7 @@ export function KnowledgeHealthScreen({ route }: { route: HealthRoute }) {
   return (
     <main className="page">
       <PageHeader eyebrow="Curate" title="Knowledge health"
-        blurb="Knowledge nothing leads to is hard for search, Ask, documentation and planning to use. Each count opens the list behind it."
+        blurb={me?.role === 'admin' ? 'Check coverage, follow background jobs and open a count to review the records behind it.' : 'Open a count to review the records behind it.'}
         actions={<button className="btn sm" disabled={state.status === 'loading'} onClick={reload}>Refresh</button>} />
       {state.status === 'loading' && !view && <Loading what="knowledge health" />}
       {state.status === 'error' && <LoadError error={state.error} what="knowledge health" onRetry={reload} />}

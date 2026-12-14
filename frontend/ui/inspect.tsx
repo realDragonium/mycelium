@@ -1,11 +1,12 @@
 // Statement and entity detail: where provenance links and graph clicks land.
 import { Fragment, useCallback, useState, type FormEvent, type MouseEvent } from 'react';
-import { DataCtx, useCanWrite, RecordIndex, useRecordIndex, useEntityMatches, EditableStatementText, EmptyState, EntityChip, I, KindTag, LoadError, Loading, Notice, PageHeader, formatDate, useAskExternal, useDataCtx } from './lib';
+import { DataCtx, useCanWrite, RecordIndex, useRecordIndex, useEntityMatches, EditableStatementText, EmptyState, EntityChip, I, KindTag, LoadError, Loading, Notice, PageHeader, formatDate, useAskExternal, useDataCtx, AudienceIdentity, type AudienceRef } from './lib';
 import { Link, useRouter } from './router';
 import { HttpError, deleteJSON, enc, errorMessage, getJSON, forbidden, putJSON, setStatementSystem, upsertEntity, upsertName } from './api';
 import { layerOf, loadNeighbourhood, invalidateSubstrate, refreshStatement, substrate, type Entity, type EntityLink, type Link as SubstrateLink, type Statement, type SubstrateIndex, type When } from './data';
-import { AudienceIdentity, PendingGrantActions, TextChangedActions, type AudienceLabel, type AudienceRef } from './audiences';
+import { PendingGrantActions, TextChangedActions, type AudienceLabel } from './audiences';
 import { useAsync } from './use-async';
+import { ReportGap } from './knowledge-gaps';
 import { MediaPanel } from './media';
 
 /* ============================ when-conditions ============================ */
@@ -511,7 +512,7 @@ function StatementDetail({ id, onChanged }: { id: string; onChanged: () => void 
         actions={<>
           <CopyId id={s.id} />
           <Link to={{ view: 'graph', focus: s.id, all: false }} className="btn ghost sm"><I.graph width="14" height="14" />View in graph</Link>
-          {askExternal !== true && <button className="btn sm ask" onClick={() => go({ view: 'ask', query: `Explain: ${s.title}` })}><I.ask width="14" height="14" />Ask about this</button>}
+          {askExternal === false && <button className="btn sm ask" onClick={() => go({ view: 'ask', query: `Explain: ${s.title}` })}><I.ask width="14" height="14" />Ask about this · paid API</button>}
         </>} />
 
       <div className="inspect-grid">
@@ -528,6 +529,7 @@ function StatementDetail({ id, onChanged }: { id: string; onChanged: () => void 
             )}
           </header>
 
+          <ReportGap statementId={s.id} />
           <SystemField key={`${s.id}:${s.system ?? ''}`} statement={s} onSaved={changed} />
 
           <section className="sec">

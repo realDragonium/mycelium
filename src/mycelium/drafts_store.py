@@ -390,17 +390,27 @@ def list_drafts(conn: sqlite3.Connection, status: str = "all") -> list[sqlite3.R
 _ASSESSMENT_SUMMARY = ("run_id", "status", "label", "application", "draft_revision")
 
 
+_DRAFT_ATTENTION = """
+CASE WHEN decided_at IS NULL AND submitted_at IS NOT NULL AND
+   json_extract(review_assessment_json,'$.status')='completed' THEN
+   CASE json_extract(review_assessment_json,'$.application')
+       WHEN 'needs_human' THEN 'questions'
+       WHEN 'held' THEN CASE WHEN revision=json_extract(review_assessment_json,'$.draft_revision')
+           THEN 'corrections' END
+   END
+END
+"""
+
+
 def draft_counts(conn: sqlite3.Connection) -> dict[str, int]:
     row = conn.execute(
-        """
+        f"""
         SELECT COUNT(*) FILTER (WHERE submitted_at IS NULL) AS open,
                COUNT(*) FILTER (WHERE submitted_at IS NOT NULL) AS submitted,
-               COUNT(*) FILTER (
-                   WHERE submitted_at IS NOT NULL
-                     AND json_extract(review_assessment_json, '$.status') = 'completed'
-                     AND json_extract(review_assessment_json, '$.application') = 'needs_human'
-               ) AS questions
-        FROM drafts WHERE decided_at IS NULL
+               COUNT(*) FILTER (WHERE attention = 'questions') AS questions,
+               COUNT(*) FILTER (WHERE attention = 'corrections') AS corrections
+        FROM (SELECT submitted_at, {_DRAFT_ATTENTION} AS attention
+              FROM drafts WHERE decided_at IS NULL)
         """
     ).fetchone()
     return dict(row)
@@ -430,18 +440,11 @@ def draft_queue(
         "offset": (page - 1) * size,
         "submitted": submitted_only,
     }
-    source = """
+    source = f"""
         WITH candidates AS (
             SELECT id, created_at, coalesce(decision, CASE WHEN submitted_at IS NULL
                 THEN 'open' ELSE 'submitted' END) AS state,
-                CASE WHEN decided_at IS NULL AND submitted_at IS NOT NULL AND
-                   json_extract(review_assessment_json,'$.status')='completed' THEN
-                   CASE json_extract(review_assessment_json,'$.application')
-                       WHEN 'needs_human' THEN 'questions'
-                       WHEN 'held' THEN CASE WHEN revision=json_extract(review_assessment_json,'$.draft_revision')
-                           THEN 'corrections' END
-                   END
-                END AS attention
+                {_DRAFT_ATTENTION} AS attention
             FROM drafts d WHERE :q='' OR instr(lower(id),:q) OR instr(lower(title),:q)
                 OR instr(lower(coalesce(created_by,'ingest')),:q)
                 OR created_by IN (SELECT value FROM json_each(:authors))

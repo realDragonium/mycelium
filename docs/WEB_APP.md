@@ -32,11 +32,14 @@ review separately to keep the review off the provider API too.
 
 The sidebar groups screens by what you are doing. Ask and Find are not in the
 sidebar: the command bar at the top of every screen runs them, and ⌘K / Ctrl-K
-focuses it.
+focuses it. It starts in **Find → Grep** for literal text, aliases and IDs.
+Semantic and Survey use the configured embedding service. **Ask** uses a paid
+model. When Ask is external, use your own connected agent for research. The
+web app keeps Find and queues no question.
 
 | Group | Screen | Address | What it is for |
 |---|---|---|---|
-| | Home | `#/` | Ask or Find, what is waiting for a person, what the knowledge base holds |
+| | Home | `#/` | Search, review queues, document updates, recent work, totals and the admin setup checklist |
 | | Ask | `#/ask?q=…` | A reasoned answer with confidence, gaps, provenance and a trace; report a gap from it |
 | | Find | `#/find?q=…&mode=semantic\|grep\|survey` | Raw scored statements, plus entities whose names match. A pasted statement id comes first, marked exact id |
 | Explore | Browse | `#/browse` | Every statement, entity and name as a table; statements filter by kind and, once any statement has one, by system |
@@ -48,6 +51,7 @@ focuses it.
 | Add knowledge | Ingest text | `#/ingest` | Paste prose, optionally naming the system (app or platform) it is about; return from any tab to check your recent extractions, retry failures and open drafts |
 | Curate | Drafts | `#/drafts`, `#/drafts/<id>` | Filter by questions or suggested corrections, compare edits, approve and advance, or open applied records. Edit, submit, reject or withdraw drafts; reopen a rejected draft, the automatic reviewer's rejections included, with a reason; see who decided each draft (a person or an agent), with their reason, evidence and corrections, under **Decisions**; answer the reviewer's questions; accept, untick or edit the corrections a reviewer suggests and approve with them. A draft from CI links its pull request, merge commit and workflow run; a draft reviewed in parts lists each part's assessment. Each operation shows the evidence its creator attached (location, excerpt and claim; a URL opens). Approving is all-or-nothing: if any statement is refused (the phrasing linter), nothing is applied and each refusal is listed with its reasons. Applying a draft resolves the gaps reported about it |
 | | Knowledge health | `#/health`, `#/health/<list>` | Counts of what needs a curator, each opening its list: isolated statements, statements naming no concept, concepts without a description or without statements, statements without an audience label, open gaps, out-of-date documents, statements no document of a profile cites (per profile), old media, drafts awaiting a decision (with those still open with their authors). Statements per system: our product, then each app or platform, opening its entity. Connect the next N isolated or unnamed statements with AI, or a selected batch, as a reviewed draft. Per curation list (including duplicates and concepts without a description or statements), which agents hold work, how many items were looked at and with what outcome; an admin releases an agent's claims. Stopped automations, with their reasons; an admin retries them ([Knowledge health](KNOWLEDGE_HEALTH.md)) |
+| | Agent tasks | `#/health?status=agent` | Admin shortcut to Background work in Knowledge health. Filter by task type or status and open the relevant run, draft or plan |
 | | Media | `#/media`, `#/media?show=unattached\|no_alt_text\|unlabelled\|old` | The screenshot and recording library: upload, filter, edit alt text and caption, replace, label for audiences, attach to a statement or concept by id, detach; admins delete ([Media](MEDIA.md)) |
 | | Knowledge gaps | `#/gaps`, `#/gaps/<id>` | Search reports and their references, follow document links and share individual gaps. Writers can propose a new statement or replacement in their open draft, then separately resolve or dismiss the report with a reason. Reopening clears the decision. |
 | | Names & aliases | `#/names` | Curate a concept's names; merge or dismiss possible duplicate concepts, and restore dismissed pairs; decide AI alias suggestions |
@@ -65,9 +69,18 @@ changed the operations, review the updated draft before trying again.
 Approval invalidates the browser's cached knowledge. If Home cannot load
 its queue or totals, it offers a retry.
 
-The sidebar badges count drafts that are open or submitted, and open knowledge
-gaps. Home lists the same, plus drafts whose AI reviewer is waiting on a
-person's answer.
+The sidebar badges count open and submitted drafts, open gaps and document
+updates. Home links directly to the drafts with questions or current suggested
+corrections and to **Documents → Updates**. Queue counts refresh every minute
+while Home is visible. The **Waiting for an agent** and **Jobs needing
+attention** shortcuts open separate filters for admins.
+
+Anyone can report a gap from Knowledge gaps, a statement, a Find search
+without statement matches or an incomplete Ask answer. Use **Open report**
+to share its address. Reports from a statement link back to it. A writer or
+admin can choose **Propose correction** from the list or the report to stage
+replacement text or a new statement of a kind from the glossary. Staging
+leaves the gap open. Review the draft before resolving the report.
 
 ## Settings
 
@@ -197,7 +210,8 @@ screen that needs it.
 Find filters statements by kind and system. Grep gives a complete count and
 pages through 80 literal and alias matches at a time, with an exact ID first.
 Semantic and Survey return ranked selections. Going back from a result restores
-the filters, page and position.
+the filters, page and position. A new query in Find keeps the selected kind
+and system and starts on page one.
 
 Find explains when a semantic request used keyword matching. An unavailable
 entity lookup offers a retry and leaves statement results visible. Read-only
@@ -205,20 +219,27 @@ accounts can inspect records and drafts without seeing curator actions.
 
 Generation history searches prompts, document titles, profiles and IDs in
 pages of 50. Filter for active external work, unsuccessful runs or publication
-failures. The library separates outdated documents and unpublished changes.
+failures. The library separates outdated documents and unpublished changes. Knowledge
+health opens **Out of date** directly, and each uncovered count opens that
+profile’s plan. When an external writer needs a template, choose a profile
+and template until there is only one possible match. The form shows whether
+the reviewer is another agent task or a paid model.
 Updates includes all outstanding work plus the last 30 days of activity.
 The browser remembers the server timestamp for each account.
 
 Knowledge health counts on the server. Admins can inspect the most recent
 successful pass of each periodic worker since startup. A failed pass will be
-retried on schedule. A stopped worker needs investigation in the server logs. Admins can refresh Background work to
-see up to 50 active jobs and 10 recent failures or unsaved runs. The overview
-combines ingestion, document generation and planning, draft review and external agent
-tasks. Follow a run to review the error and retry, or open a draft to request
+retried on schedule. A stopped worker needs investigation in the server logs. Admins can refresh Background work and filter by task type and status in
+pages of 30 jobs. The overview combines ingestion, document generation and
+planning, draft review and external agent tasks, including recovered attempts.
+Waiting tasks need an agent connected over MCP with writer or admin access.
+See [Agent tasks](AGENT_TASKS.md). Follow a run to review the error and retry, or open a draft to request
 review. Stopped automations have their own Retry action. Configuration problems
 link to model settings.
 
-Ingest shows your runs in pages of 20, newest update first. Give a run a title to find it later. Select a title to open its private link, inspect warnings and see the draft. Existing runs may lack a summary. Server extraction keeps the
+Ingest shows your runs in pages of 20, newest update first. Give a run a title to find it later. Select a title to open its private link, inspect warnings and see the draft.
+**All ingestions** returns to the same history page. The composer keeps
+unsubmitted text across in-app navigation and warns before a reload. Existing runs may lack a summary. Server extraction keeps the
 pasted text in the drafts database while pending or failed so you can retry it.
 That database is included in exports. Completing the run clears its copy of
 the text. External tasks keep their existing inputs under the agent task policy.

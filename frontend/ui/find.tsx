@@ -2,18 +2,19 @@
 // entities whose names match. Shows real scores and never hides the tail.
 import { useCallback, type ReactNode } from 'react';
 import { EditableStatementText, EmptyState, I, KindTag, LoadError, Notice, PageHeader, ScoreMeter, type IconName } from './lib';
-import { Link, useRouter, type Route } from './router';
+import { canLeave, Link, useRouter, type Route } from './router';
+import { ReportGap } from './knowledge-gaps';
 import { PageControls, useListPosition } from './pagination';
 import { FIND_SIZE, statementFilters, findStatements, searchEntities, type EntityHit, type FindMode, type FindRow } from './api';
 import { useAsync } from './use-async';
 
 const MODES: Record<FindMode, { name: string; icon: IconName; desc: string; note: ReactNode }> = {
-  semantic: { name: 'Semantic', icon: 'semantic', desc: 'meaning · fuzzy',
-    note: <>Vector search over embeddings, ranked by <b>meaning</b> rather than wording. Near-misses are expected.</> },
-  grep: { name: 'Grep', icon: 'grep', desc: 'literal · alias-aware',
-    note: <>Literal substring match, <b>alias-aware</b>: a hit on any name routes through to the statements that mention it.</> },
-  survey: { name: 'Survey', icon: 'survey', desc: 'breadth · no floor',
-    note: <>Splits the query into parts and merges the results. <b>No score floor</b>: the long tail rides along and you judge it.</> },
+  semantic: { name: 'Semantic', icon: 'semantic', desc: 'by meaning',
+    note: <>Results are ranked by <b>meaning</b>. Related wording may also match.</> },
+  grep: { name: 'Grep', icon: 'grep', desc: 'text & aliases',
+    note: <>Matches <b>exact text</b> inside statements and includes statements that mention a matching name or alias.</> },
+  survey: { name: 'Survey', icon: 'survey', desc: 'broader results',
+    note: <>Searches each part of your query and combines the results, including weaker matches.</> },
 };
 
 export function FindLanes({ mode, onMode }: { mode: FindMode; onMode: (mode: FindMode) => void }) {
@@ -136,7 +137,7 @@ export function FindResults({ query, mode, page = 1, kind = '', system = '' }: E
       ) : (
         <>
           {entityFallback && <Notice>Entity suggestions use keyword matching while semantic lookup is unavailable.</Notice>}
-          {state.data.entityError && <Notice tone="warn">Could not load matching entities. <button className="btn sm" onClick={reload}>Retry search</button></Notice>}
+          {state.data.entityError && <Notice tone="warn">Could not load matching entities. <button className="btn sm" onClick={() => { if (canLeave()) reload(); }}>Retry search</button></Notice>}
           <EntityStrip hits={state.data.entities} />
           {rows.length === 0 && state.data.entities.length ? <p className="muted">No matching statements.</p> : rows.length === 0 ? (
             <EmptyState
@@ -151,6 +152,7 @@ export function FindResults({ query, mode, page = 1, kind = '', system = '' }: E
               </>}
             </div>
           )}
+          {!rows.length && page === 1 && <ReportGap initial={`I could not find information about “${q}”.`} />}
           {mode === 'grep' && <PageControls page={page} size={FIND_SIZE} total={state.data.total} change={page => change({ page })} />}
         </>
       )}

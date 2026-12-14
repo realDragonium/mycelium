@@ -1,13 +1,9 @@
 // Model choice per AI action, and the automatic draft review.
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { Card, LoadError, Loading, Notice } from './lib';
-import { HttpError, errorMessage, getJSON, patchJSON, postJSON, type ActionSettings, type CatalogModel, type Effort, type ModelSettings, type Provider, type ProviderStatus } from './api';
-import { tokens } from './ai-usage';
+import { Link } from './router';
+import { Card, draftReviewProviderName, LoadError, Loading, Notice, tokens } from './lib';
+import { HttpError, errorMessage, getJSON, getModels, patchJSON, postJSON, type ActionSettings, type CatalogModel, type Effort, type ModelSettings, type Provider, type ProviderStatus } from './api';
 import { dataOf, useAsync, useOnSettingsSaved } from './use-async';
-
-export function draftReviewProviderName(provider: string | null | undefined): string {
-  return provider === 'claude' ? 'Claude' : provider === 'openai' ? 'GPT (OpenAI)' : provider === 'agent' ? 'External agent' : 'Unknown provider';
-}
 
 function ReasoningEffortField({ provider, value, onChange, label = 'Reasoning effort' }: {
   provider: Provider; value: Effort; onChange: (value: Effort) => void; label?: string;
@@ -231,9 +227,9 @@ function ActionModelSettings({ settings, catalog, canConfigure }: { settings: Ac
                   : 'Agents with a writer token claim this work over MCP (claim_agent_task). See Agent tasks in the docs.' : undefined} onChange={value => edit(value === 'external' ? { external_agent: true } : { provider: value, external_agent: false })} />
               {settings.action === 'docgen' && form.external_agent && <label className="field"><span>Review</span>
                 <select className="input" value={form.agent_review} onChange={e => edit({ agent_review: e.target.value === 'agent' ? 'agent' : 'server' })}>
-                  <option value="server">Server reviewer (the provider below)</option><option value="agent">An agent</option>
+                  <option value="server">Server reviewer (paid API)</option><option value="agent">An agent</option>
                 </select>
-                <span className="hint">An agent claims the review as a task. The account that wrote the document may claim it too; run the review in a separate session.</span>
+                <span className="hint">{form.agent_review === 'agent' ? 'Use a separate agent session for review. The same account can claim it.' : 'Even when an agent writes, the server calls the selected provider for review.'}</span>
               </label>}
               {showProvider && <>
                 {form.external_agent && <ProviderSelect value={form.provider} onChange={provider => edit({ provider })} label="Reviewer provider" />}
@@ -254,13 +250,14 @@ function ActionModelSettings({ settings, catalog, canConfigure }: { settings: Ac
 }
 
 export function ActionModels() {
-  const { state, reload } = useAsync(useCallback(() => getJSON<ModelSettings>('/api/model-settings'), []));
+  const { state, reload } = useAsync(getModels);
   useOnSettingsSaved(reload);
   const data = dataOf(state);
   if (!data) return state.status === 'error' ? <LoadError error={state.error} what="model settings" onRetry={reload} /> : <Loading what="model settings" />;
   const actions = data.actions.filter(a => a.action !== 'draft_review');
   return <>
-    <p className="muted">Each action runs independently on Claude, OpenAI or an External agent. Changing one action does not change the others. Saved choices apply to new runs. API credentials stay on the server; model access is checked when a run starts. The draft reviewer's model is under Draft review.</p>
+    <p className="muted">Claude and OpenAI use paid APIs. External tasks wait for a <a href="/connect">connected agent</a>. Choose the reviewer separately for documents and <Link to={{ view: 'settings', section: 'review' }}>drafts</Link>. Saved choices apply to new runs.
+      {data.can_configure && <> <Link to={{ view: 'health', list: null, status: 'agent' }}>View agent tasks</Link></>}</p>
     <ModelCatalog canConfigure={data.can_configure} />
     <Card title="Overview"><table className="tbl compact">
         <thead><tr><th>Action</th><th>Runs on</th><th>Model</th></tr></thead>
@@ -374,7 +371,9 @@ function BacklogOffer() {
         {lastResult}
         <div><b>{n} submitted draft{n === 1 ? ' is' : 's are'} waiting from before review was on.</b> {n === 1 ? 'It is' : 'They are'} not reviewed automatically. Review {n === 1 ? 'it' : 'them'} now under these settings?</div>
         <form className="stack-sm" onSubmit={start}>
-          <div className="row gap-sm"><button type="submit" className="btn primary sm" disabled={busy}>{busy ? 'Starting…' : `Review ${n} waiting draft${n === 1 ? '' : 's'}`}</button>{external && <span className="hint">Each draft is queued for an external agent to claim.</span>}</div>
+          <div className="row wrap gap-sm"><button type="submit" className="btn primary sm" disabled={busy}>{busy ? 'Starting…' : `Review ${n} waiting draft${n === 1 ? '' : 's'}`}</button>
+            <span className="hint">{external ? 'Each draft waits for an external agent.' : 'Each review uses a paid API.'}</span>
+          </div>
           {error && <p className="form-error">{error}</p>}
         </form>
       </div>

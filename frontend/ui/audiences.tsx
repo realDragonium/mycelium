@@ -1,12 +1,9 @@
 import { Fragment, useCallback, useEffect, useState, type FormEvent } from 'react';
 import { deleteJSON, enc, errorMessage, getJSON, postJSON, putJSON } from './api';
-import { Card, KindTag, LoadError, Loading, Notice, formatDate } from './lib';
+import { Card, KindTag, LoadError, Loading, Notice, formatDate, AudienceBadge, AudienceIdentity, type AudienceRef, type AudienceScope, tokens } from './lib';
 import { Link } from './router';
 import { dataOf, useAsync } from './use-async';
-import { tokens } from './ai-usage';
 
-export type AudienceScope = 'internal' | 'external';
-export interface AudienceRef { id: string; name: string; scope: AudienceScope }
 export interface AudienceLabel {
   audiences: string[]; source: 'ai' | 'curator'; reason: string; model: string | null;
   labelled_at: string; labelled_by: string | null; text_changed_at: string | null; pending: string[];
@@ -45,9 +42,6 @@ const LABEL_STATES = ['unlabelled', 'ai', 'curator', 'text_changed', 'pending', 
 const isLabelState = (value: string): value is Exclude<LabelState, ''> => (LABEL_STATES as readonly string[]).includes(value);
 interface StatementFilter { audience: string; visibility: Visibility; state: LabelState }
 interface AudienceDraft { id: string; name: string; scope: AudienceScope; description: string; includes: string[] }
-
-export const AudienceBadge = ({ scope }: { scope: AudienceScope }) => <span className={`audience-badge ${scope}`}>{scope}</span>;
-export const AudienceIdentity = ({ audience }: { audience: AudienceRef }) => <span className="audience-identity"><span>{audience.name}</span><AudienceBadge scope={audience.scope} /></span>;
 
 const labelSummary = (label: AudienceLabel | null, queued: boolean) => queued ? 'Queued for labelling' : !label ? 'Unlabelled' : `${label.source === 'ai' ? `AI${label.model ? ` · ${label.model}` : ''}` : `Curator${label.labelled_by ? ` · ${label.labelled_by}` : ''}${label.text_changed_at ? ' · text changed since decision' : ''}`}${label.pending.length ? ' · waiting for confirmation' : ''}${label.narrowed ? ` · narrowed after an edit: ${label.narrowed.reason}` : ''}${label.spot_check ? ' · edited, external grant kept for a spot check' : ''}`;
 

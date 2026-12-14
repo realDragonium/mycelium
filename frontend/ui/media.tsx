@@ -1,10 +1,10 @@
 import { useCallback, useRef, useState, type FormEvent } from 'react';
-import { AudienceIdentity, type AudienceRef, type AudiencesResponse } from './audiences';
+import type { AudiencesResponse } from './audiences';
 import {
   errorMessage, getJSON, media, type MediaAttachment, type MediaDetails, type MediaFilter,
   type MediaTargetKind, type MediaView,
 } from './api';
-import { Card, EmptyState, LoadError, Loading, Notice, PageHeader, formatDate, useMe } from './lib';
+import { Card, EmptyState, LoadError, Loading, Notice, PageHeader, formatDate, useMe, AudienceIdentity, type AudienceRef } from './lib';
 import { Link, useUnsavedChanges } from './router';
 import { dataOf, useAsync } from './use-async';
 

@@ -1,13 +1,12 @@
 // Drafts: every change waits here as a draft before it reaches the knowledge
 // base. Authors submit; curators (real writers or admins) approve, which
 // replays the operations, or reject, which drops them.
-import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
-import { draftReviewProviderName } from './ai-settings';
+import { Suspense, useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { PageControls, SearchList, useListPosition } from './pagination';
-import { GraphView } from './graph';
-import { RecordIndex, useRecordIndex, EmptyState, useCanWrite, useMe, I, KindTag, LinkTag, LoadError, Loading, Notice, PageHeader, formatDate, relTime } from './lib';
+import { GraphView } from './graph-scope';
+import { draftReviewProviderName, ErrorBoundary, RecordIndex, useRecordIndex, EmptyState, useCanWrite, useMe, I, KindTag, LinkTag, LoadError, Loading, Notice, PageHeader, formatDate, relTime } from './lib';
 import { canLeave, hasUnsavedChanges, Link, useRouter, useUnsavedChanges, type DraftFilter, type Route } from './router';
-import { HttpError, deleteJSON, enc, errorMessage, getJSON, patchJSON, postJSON } from './api';
+import { type ReviewSettings, HttpError, deleteJSON, enc, errorMessage, getJSON, getReviewSettings, patchJSON, postJSON } from './api';
 import { buildIndex, invalidateSubstrate, fromWire, type RawDump, type Entity, type EntityLink, type Link as SubstrateLink, type Name, type Statement, type SubstrateData } from './data';
 import { dataOf, useAsync, useOnSettingsSaved } from './use-async';
 
@@ -71,7 +70,6 @@ const rejectionsOf = (e: unknown): RejectedStatement[] => {
   const { detail } = e;
   return detail && typeof detail === 'object' && 'rejections' in detail && Array.isArray(detail.rejections) ? detail.rejections as RejectedStatement[] : [];
 };
-interface ReviewSettings { mode: string; can_review: boolean; provider?: string | null; model?: string | null; external_agent?: boolean }
 
 interface DraftPage {
   drafts: DraftSummary[]; size: number;
@@ -89,7 +87,6 @@ const drafts = {
   accept: (id: string, runId: string, corrections: Correction[], version: string) => postJSON<unknown>(`/api/drafts/${enc(id)}/review/accept`, { run_id: runId, corrections, expected_knowledge: version }),
   discardOp: (id: string, ref: string, revision: number) => deleteJSON<unknown>(`/api/drafts/${enc(id)}/ops/${enc(ref)}?expected_revision=${revision}`),
   editOp: (id: string, ref: string, payload: Payload, revision: number) => patchJSON<unknown>(`/api/drafts/${enc(id)}/ops/${enc(ref)}`, { payload, expected_revision: revision }),
-  reviewSettings: () => getJSON<ReviewSettings>('/api/draft-review/settings'),
 };
 
 const isActive = (d: DraftSummary) => d.status === 'open' || d.status === 'submitted';
@@ -456,11 +453,18 @@ function DraftGraph({ ops, context }: { ops: DraftOp[]; context: SubstrateData }
   const scoped = useMemo(() => scopedSubstrate(ops, context), [ops, context]);
   const index = useMemo(() => buildIndex(scoped), [scoped]);
   if (scoped.entities.length + scoped.statements.length === 0) return <p className="muted small">Nothing to draw yet.</p>;
-  return <div className="draft-graph"><GraphView data={scoped} index={index} embedded /></div>;
+  return <div className="draft-graph">
+    <ErrorBoundary fallback={<Notice tone="warn">The graph could not load. Save any edits before reloading the app.</Notice>}>
+      <Suspense fallback={<Loading what="the graph" />}>
+        <GraphView data={scoped} index={index} embedded />
+      </Suspense>
+    </ErrorBoundary>
+  </div>;
 }
 
 /* ============================ the reviewer's question ============================ */
-function ReviewerQuestion({ draftId, assessment, onAnswered, onMoved }: {
+function ReviewerQuestion({ draftId, assessment, settings, onAnswered, onMoved }: {
+  settings: ReviewSettings | null;
   draftId: string; assessment: Assessment; onAnswered: () => void; onMoved: (message: string) => void;
 }) {
   const [answer, setAnswer] = useState('');
@@ -484,7 +488,7 @@ function ReviewerQuestion({ draftId, assessment, onAnswered, onMoved }: {
         <span className="qc-icon"><I.interp width="18" height="18" /></span>
         <div>
           <h2 id="reviewer-question">The reviewer needs your answer</h2>
-          <p className="muted small">Instead of rejecting this draft, the {draftReviewProviderName(assessment.provider)} reviewer stopped to ask a curator. Nothing is applied or rejected until you answer; then it reviews the draft again with your answer.</p>
+          <p className="muted small">The reviewer needs context from a curator. {settings?.external_agent ? 'Answering queues another review for an external agent.' : settings ? 'Answering starts another review via a paid API.' : 'Another review may use a paid API.'}</p>
         </div>
       </div>
       <ol className="qc-questions">{assessment.questions.map((q, i) => <li key={i}>{q}</li>)}</ol>
@@ -593,7 +597,7 @@ export function DraftReview({ id, queueFilter = 'active', page = 1, q = '', refr
   const me = useMe();
   const curator = me?.role === 'admin' || me?.role === 'writer';
   const draftQ = useAsync(useCallback(() => drafts.get(id), [id]));
-  const settingsQ = useAsync(useCallback(() => drafts.reviewSettings(), []));
+  const settingsQ = useAsync(getReviewSettings);
   const [filter, setFilter] = useState<'all' | Category>('all');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -693,7 +697,11 @@ export function DraftReview({ id, queueFilter = 'active', page = 1, q = '', refr
         actions={<span className={`status-badge ${draft.status}`}>{draft.status}</span>} />
       {source && <p className="muted small">From pull request <a href={`https://github.com/${sourceRepositoryPath}/pull/${source.pull_request}`} target="_blank" rel="noreferrer">{source.repository}#{source.pull_request}</a> · merge commit <code>{source.merged_commit.slice(0, 7)}</code> · <a href={`https://github.com/${sourceRepositoryPath}/actions/runs/${source.workflow_run_id}/attempts/${source.workflow_run_attempt}`} target="_blank" rel="noreferrer">workflow run</a></p>}
 
-      {draft.status === 'submitted' && <Notice>Submitted {relTime(draft.submitted_at)}. Nothing has reached the knowledge base yet: a curator approves or rejects it.</Notice>}
+      {draft.status === 'submitted' && <Notice>Submitted {relTime(draft.submitted_at)}. {running
+        ? draft.review_assessment?.provider === 'agent'
+          ? <>External review is pending. {me?.role === 'admin' && <Link to={{ view: 'health', list: null, kind: 'draft_review', status: 'agent' }}>Check agent tasks</Link>}</>
+          : 'Automatic review is running.'
+        : 'No changes applied yet.'}</Notice>}
       {draft.status === 'approved' && <Notice tone="success">Approved {relTime(draft.decided_at)}{draft.decided_by ? ` by ${draft.decided_by}` : ''}. The operations were applied to the knowledge base.</Notice>}
       {!!draft.records?.length && <section className="card stack-sm">
         <h2 className="section-label">Applied knowledge</h2>
@@ -712,7 +720,7 @@ export function DraftReview({ id, queueFilter = 'active', page = 1, q = '', refr
       {draftQ.state.status === 'error' && <LoadError error={draftQ.state.error} what="the latest draft" onRetry={reloadDraft} />}
       {moved && <Notice tone="warn">{moved}</Notice>}
       {curator && asksPerson(draft.review_assessment) && draft.review_assessment && draft.status === 'submitted' && (
-        <ReviewerQuestion draftId={id} assessment={draft.review_assessment}
+        <ReviewerQuestion settings={settings} draftId={id} assessment={draft.review_assessment}
           onAnswered={() => { setMoved(null); reloadDraft(); }} onMoved={m => { setMoved(m); reloadDraft(); }} />
       )}
       {curator && heldForCurator(draft.review_assessment) && draft.review_assessment && !draft.review_assessment.stale && draft.status === 'submitted' && (
@@ -755,7 +763,11 @@ export function DraftReview({ id, queueFilter = 'active', page = 1, q = '', refr
                 </>}
                 <button className="btn ghost" disabled={busy || pendingAliases} onClick={() => decide('withdraw', 'Withdraw this draft? It closes without applying anything.')}>Withdraw</button>
               </div>
-              <p className="hint">Approving and rejecting need the writer or admin role. Submitting hands an open draft to the curators.</p>
+              {draft.status === 'open' && <p className="hint">
+                {!settings ? 'Check review settings before submitting. Review may use a paid API.'
+                  : settings.mode === 'off' ? 'Submitting sends this draft to curators.'
+                  : <>{settings.external_agent ? 'Submitting queues external review.' : 'Submitting starts review via a paid API.'} {settings.mode === 'auto-apply' && 'Approved changes can be applied automatically.'}</>}
+              </p>}
             </div>
           )}
           {curator && draft.status === 'rejected' && (
@@ -778,7 +790,7 @@ export function DraftReview({ id, queueFilter = 'active', page = 1, q = '', refr
                   {!settings ? 'Review settings are unavailable.'
                     : !settings.can_review ? 'Running a review needs a real curator role.'
                     : settings.mode === 'off' ? 'Automatic review is off.'
-                    : `${settings.mode === 'review-only' ? 'Review only' : 'Review and apply'} · ${settings.external_agent ? 'External agent' : `${draftReviewProviderName(settings.provider)} · ${settings.model || 'no model configured'}`}.`}
+                    : `${settings.mode === 'review-only' ? 'Review only' : 'Review and apply'} · ${settings.external_agent ? 'External agent' : `Paid API · ${draftReviewProviderName(settings.provider)} · ${settings.model || 'no model configured'}`}.`}
                   {' '}<Link to={{ view: 'settings', section: 'review' }}>Draft review settings</Link>
                 </p>
               </div>
@@ -812,15 +824,13 @@ export function DraftsList({ filter = 'active', q = '', page = 1 }: { filter?: D
   const activeCount = open + submitted;
   const filters: { id: DraftFilter; label: string; count: number }[] = [
     { id: 'active', label: 'Active', count: activeCount },
-    { id: 'attention', label: 'Needs your attention', count: questions + held },
+    { id: 'attention', label: 'Needs a curator', count: questions + held },
     { id: 'questions', label: 'Questions', count: questions },
     { id: 'corrections', label: 'Corrections', count: held },
     { id: 'completed', label: 'Completed', count: total - activeCount },
     { id: 'all', label: 'All', count: total },
   ];
   const summary: [number, string][] = [
-    [questions, 'reviewer questions for you'],
-    [held, 'reviewer corrections to accept'],
     [submitted, 'awaiting a decision'],
     [open, 'open with their authors'],
     [operations, 'operations in open drafts'],
@@ -829,7 +839,7 @@ export function DraftsList({ filter = 'active', q = '', page = 1 }: { filter?: D
   return (
     <main className="page narrow">
       <PageHeader eyebrow="Curate" title="Drafts"
-        blurb="Every change from ingest, agents and drafters waits here. Open drafts are still with their authors; submitted drafts wait for a curator to approve or reject them."
+        blurb="Open drafts are still with their authors. Submitted drafts are ready for review."
         actions={canWrite && <Link className="ingest-btn" to={{ view: 'ingest' }}><I.ingest width="15" height="15" />Ingest text</Link>} />
       <SearchList label="Search by title, author, record or status" q={q} search={q => go({ view: 'drafts', filter, q })} />
       <div className="summary-cells">{summary.map(([n, l]) => <div key={l} className="sum-cell"><div className="sum-n">{n}</div><div className="sum-l">{l}</div></div>)}</div>

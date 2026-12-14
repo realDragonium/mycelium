@@ -2,9 +2,10 @@
 // (answered or needs clarification), real errors with retry, and a way to
 // report what the knowledge base could not answer.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { ReportGap } from './knowledge-gaps';
 import { I, useAskExternal } from './lib';
-import { Link, useRouter } from './router';
-import { ask, postJSON, errorMessage, knowledgeGaps, type AskEvent, type AskTrace, type Confidence, type RawAnswered, type RawClarification } from './api';
+import { canLeave, Link, useRouter } from './router';
+import { ask, postJSON, errorMessage, type AskEvent, type AskTrace, type Confidence, type RawAnswered, type RawClarification } from './api';
 import { titleOf, type Statement } from './data';
 import { dataOf, useAsync } from './use-async';
 
@@ -115,33 +116,6 @@ function Panel({ icon, title, count, cls = '', children, collapsible, openDefaul
   );
 }
 
-// Files a knowledge gap through report_knowledge_gap; the text is editable
-// before it is sent.
-function ReportGap({ question, detail }: { question: string; detail: string }) {
-  const [open, setOpen] = useState(false);
-  const [text, setText] = useState(`Ask could not answer: "${question}". ${detail}`);
-  const [state, setState] = useState<{ phase: 'idle' | 'sending' | 'sent' } | { phase: 'error'; message: string }>({ phase: 'idle' });
-  if (state.phase === 'sent') return <p className="flag answered report-done"><I.check width="13" height="13" />Gap reported. It is listed under <Link to={{ view: 'gaps' }}>Knowledge gaps</Link>.</p>;
-  if (!open) return <button className="btn" onClick={() => setOpen(true)}><I.gap width="14" height="14" />Report a gap</button>;
-  const send = () => {
-    setState({ phase: 'sending' });
-    knowledgeGaps.report(text.trim()).then(
-      () => setState({ phase: 'sent' }),
-      (err: unknown) => setState({ phase: 'error', message: errorMessage(err, 'The report could not be filed.') }),
-    );
-  };
-  return (
-    <div className="report-gap">
-      <label className="field"><span>Gap report</span><textarea value={text} onChange={e => setText(e.target.value)} rows={3} /></label>
-      <div className="row gap-sm">
-        <button className="btn primary" disabled={!text.trim() || state.phase === 'sending'} onClick={send}>{state.phase === 'sending' ? 'Reporting…' : 'File gap report'}</button>
-        <button className="btn ghost" onClick={() => setOpen(false)}>Cancel</button>
-      </div>
-      {state.phase === 'error' && <p className="form-error" role="alert">{state.message}</p>}
-    </div>
-  );
-}
-
 type Citation = Pick<Statement, 'id' | 'text' | 'kind'>;
 
 function useCitations(result: Answered | Clarification) {
@@ -188,7 +162,7 @@ function AnsweredView({ r }: { r: Answered }) {
         <Panel icon={<I.gap width="16" height="16" />} title="Gaps" count={r.gaps.length} cls="gaps reveal-2">
           {r.gaps.map((g, i) => <div key={i} className="gap-item"><span className="gi-mark">—</span><span>{g}</span></div>)}
           {r.gaps.length === 0 && <p className="muted small">The answer reports no gaps.</p>}
-          {r.gaps.length > 0 && <ReportGap question={r.question} detail={`Gaps: ${r.gaps.join('; ')}`} />}
+          {r.gaps.length > 0 && <ReportGap initial={`Question: ${r.question}\nMissing information: ${r.gaps.join('; ')}`} />}
         </Panel>
         <Panel icon={<I.prov width="16" height="16" />} title="Provenance" count={`${r.provenance.length} statement${r.provenance.length === 1 ? '' : 's'}`} cls="reveal-3">
           {r.provenance.map((id, i) => <StatementRef key={id} id={id} index={i + 1} citation={citations?.get(id)} />)}
@@ -275,7 +249,7 @@ export function AskSurface({ query }: { query: string }) {
   const active = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    if (external === true) go({ view: 'find', query, mode: 'semantic' }, { replace: true });
+    if (external === true) go({ view: 'find', query, mode: 'grep' }, { replace: true });
   }, [external, go, query]);
 
   const working = state.phase === 'working';
@@ -314,23 +288,24 @@ export function AskSurface({ query }: { query: string }) {
   }, [asked, attempt, external, working]);
 
   const restart = (question: string) => {
+    if (!canLeave()) return;
     history.replaceState({ answer: '' }, '');
     setProgress(''); setPartial(''); setState({ phase: 'working', startedAt: Date.now() });
     if (question === asked) setAttempt(a => a + 1); else setAsked(question);
   };
-  if (external !== false) return null;
+  if (external !== false) return <main className="page"><p role="status">Checking Ask availability…</p></main>;
 
   return (
     <main className="page">
       <div className="ask-stage">
         <div className="ask-q">
-          <div className="aq-label"><span className="dot" />question</div>
+          <div className="aq-label"><span className="dot" />question · paid API</div>
           <h1 className="aq-text">{asked}</h1>
           {state.phase === 'done' && <button className="btn sm" onClick={() => restart(asked)}>Ask again</button>}
         </div>
 
         {state.phase === 'unavailable' && <div className="card">
-          <p>The previous answer is no longer available in this tab. Asking again starts a new model request.</p>
+          <p>The previous answer is no longer available in this tab. Asking again starts a new paid model request.</p>
           <button className="btn primary" onClick={() => restart(asked)}>Ask again</button>
         </div>}
         {working && (
@@ -362,7 +337,7 @@ export function AskSurface({ query }: { query: string }) {
             <div className="ae-actions">
               <button className="btn primary" onClick={() => restart(asked)}>Retry</button>
             </div>
-            {!state.cancelled && <ReportGap question={asked} detail={state.detail} />}
+            {!state.cancelled && <ReportGap initial={`Unanswered question: ${asked}`} />}
           </div>
         )}
         {state.phase === 'done' && state.result.outcome === 'answered' && <AnsweredView r={state.result} />}
