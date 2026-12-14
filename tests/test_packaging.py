@@ -128,6 +128,10 @@ def test_browser_app_ships_inside_the_wheel(wheel):
         html = page.read_text(encoding="utf-8")
         assets = re.findall(r'(?:src|href)="/ui/([^"]+)"', html)
         assert any(a.endswith(".js") for a in assets), "the page loads no script"
+        for script in (a for a in assets if a.endswith(".js")):
+            source = (_WEBUI / "ui" / script).read_text(encoding="utf-8")
+            for dep in re.findall(r'"ui/(assets/[^"]+\.(?:js|css))"', source):
+                assert f"mycelium/webui/ui/{dep}" in members, dep
         fonts = _WEBUI / "ui" / "fonts" / "fonts.css"
         assert "fonts/fonts.css" in assets
         font_files = re.findall(r"url\(\./([^)]+)\)", fonts.read_text(encoding="utf-8"))

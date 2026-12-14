@@ -48,7 +48,11 @@ export function PrefsProvider({ children }: { children: ReactNode }) {
 const updatesKey = (user: string) => 'mycelium.documentation.updates-seen.' + user;
 const seenInTab = new Map<string, string>();
 export function updatesSeen(user: string) {
-  try { return localStorage.getItem(updatesKey(user)) || seenInTab.get(user) || ''; } catch { return seenInTab.get(user) || ''; }
+  const local = seenInTab.get(user) ?? '';
+  try {
+    const stored = localStorage.getItem(updatesKey(user)) ?? '';
+    return stored > local ? stored : local;
+  } catch { return local; }
 }
 export function markUpdatesSeen(user: string, timestamp: string) {
   seenInTab.set(user, timestamp);

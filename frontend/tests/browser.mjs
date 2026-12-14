@@ -474,12 +474,13 @@ async function readerAndDegradedSearch() {
 async function gapDecision() {
   await go('gaps');
   await button('Report a gap').click();
-  await page.getByLabel('Gap report').fill('Missing exchange rate');
+  const report = page.getByRole('textbox', { name: 'Gap report', exact: true });
+  await report.fill('Missing exchange rate');
   const filed = page.waitForResponse('**/report-knowledge-gap');
   await button('File gap report').click();
   const { gap_id } = await (await filed).json();
   await button('Report another gap').click();
-  assert.equal(await page.getByLabel('Gap report').inputValue(), '');
+  assert.equal(await report.inputValue(), '');
   await button('Cancel').click();
   await page.getByLabel('Search gaps').fill('exchange rate');
   await button('Search').click();
@@ -487,8 +488,16 @@ async function gapDecision() {
   await page.getByRole('link', { name: 'Open report' }).click();
   await page.waitForURL('**/gaps/' + gap_id + '?q=*');
   await button('Propose correction').click();
+  const correction = page.getByLabel('New statement', { exact: true });
+  await correction.waitFor();
+  const pending = Promise.withResolvers();
+  await page.route('**/api/knowledge-gaps?*', route => pending.resolve(route), { times: 1 });
+  await button('Refresh').click();
+  const refresh = await pending.promise;
+  assert(await correction.isDisabled());
+  await refresh.continue();
   await page.getByRole('combobox', { name: 'Statement kind' }).selectOption('state');
-  await page.getByLabel('New statement', { exact: true }).fill('The exchange rate is fixed.');
+  await correction.fill('The exchange rate is fixed.');
   await button('Stage correction').click();
   await page.getByRole('link', { name: 'Review staged correction' }).waitFor();
   await page.getByLabel('Closing reason').fill('Tracked in the billing guide');

@@ -146,7 +146,7 @@ function Result({ run, ingestion }: { run: Run; ingestion: Ingestion }) {
 
 export function IngestSurface({ ingestion }: { ingestion: Ingestion }) {
   const { reset, submitted, error, runs, state, reload } = ingestion;
-  useListPosition(!ingestion.focus && !!dataOf(state));
+  useListPosition(!ingestion.focus && state.status === 'ready');
   if (!useCanWrite()) return <main className="page"><Notice>Ingestion requires drafter, writer or admin access.</Notice></main>;
   return <main className="page"><div className="ingest-stage stack-sm">
     {ingestion.focus ? <>

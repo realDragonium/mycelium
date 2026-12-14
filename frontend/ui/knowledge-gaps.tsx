@@ -160,6 +160,7 @@ export function KnowledgeGapsScreen({ route, refreshQueue }: { route: GapRoute; 
   const { state, reload, update } = useAsync(useCallback((signal: AbortSignal) => knowledgeGaps.list(filter, q, page, id, signal), [filter, q, page, id]));
   const data = dataOf(state);
   useListPosition(!!data);
+  const refresh = () => { if (canLeave()) reload(); };
   // Refreshing a page can push another open editor off the end of the list.
   const refreshList = (savedId?: string) => {
     const others = new Set(data?.gaps.filter(g => g.id !== savedId).map(g => g.id));
@@ -173,7 +174,7 @@ export function KnowledgeGapsScreen({ route, refreshQueue }: { route: GapRoute; 
     <main className="page narrow">
       <PageHeader eyebrow="Curate" title="Knowledge gaps"
         blurb={data?.can_write ? 'Stage a correction in a draft. Resolve the report once addressed, or dismiss it with a reason.' : 'Review missing information, reported issues and past decisions.'}
-        actions={<>{!id && <ReportGap onReported={refreshList} />}<button className="btn sm" disabled={state.status === 'loading'} onClick={() => { if (canLeave()) reload(); }}>Refresh</button></>} />
+        actions={<>{!id && <ReportGap onReported={refreshList} />}<button className="btn sm" disabled={state.status === 'loading'} onClick={refresh}>Refresh</button></>} />
       {id ? <Link to={{ ...route, id: undefined }}>Back to gaps</Link> : <>
         <SearchList q={q} label="Search gaps" search={q => go({ ...route, q, page: 1 })} />
         <div className="filter-row" role="group" aria-label="Filter knowledge gaps">
@@ -185,9 +186,11 @@ export function KnowledgeGapsScreen({ route, refreshQueue }: { route: GapRoute; 
         </div>
       </>}
       {state.status === 'loading' && !data && <Loading what="knowledge gaps" />}
-      {state.status === 'error' && <LoadError error={state.error} what="knowledge gaps" onRetry={reload} />}
+      {state.status === 'error' && <LoadError error={state.error} what="knowledge gaps" onRetry={refresh} />}
       {data && (data.gaps.length
-        ? <ul className="card-list">{data.gaps.map(gap => <GapCard key={gap.id + gap.status} gap={gap} route={route} canWrite={data.can_write} refreshQueue={refreshQueue} saved={saved} />)}</ul>
+        ? <fieldset disabled={state.status === 'loading'} aria-label="Gap reports">
+          <ul className="card-list">{data.gaps.map(gap => <GapCard key={gap.id + gap.status} gap={gap} route={route} canWrite={data.can_write} refreshQueue={refreshQueue} saved={saved} />)}</ul>
+        </fieldset>
         : <EmptyState title={id ? 'Gap not found' : 'No matching gaps'} />)}
       {!id && data && <PageControls page={page} size={30} total={data.counts[filter] ?? 0} change={page => go({ ...route, page })} />}
     </main>

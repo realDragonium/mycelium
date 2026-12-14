@@ -701,7 +701,7 @@ export function DraftReview({ id, queueFilter = 'active', page = 1, q = '', refr
         ? draft.review_assessment?.provider === 'agent'
           ? <>External review is pending. {me?.role === 'admin' && <Link to={{ view: 'health', list: null, kind: 'draft_review', status: 'agent' }}>Check agent tasks</Link>}</>
           : 'Automatic review is running.'
-        : 'No changes applied yet.'}</Notice>}
+        : 'Awaiting a decision.'}</Notice>}
       {draft.status === 'approved' && <Notice tone="success">Approved {relTime(draft.decided_at)}{draft.decided_by ? ` by ${draft.decided_by}` : ''}. The operations were applied to the knowledge base.</Notice>}
       {!!draft.records?.length && <section className="card stack-sm">
         <h2 className="section-label">Applied knowledge</h2>
