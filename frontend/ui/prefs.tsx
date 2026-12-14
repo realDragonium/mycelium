@@ -43,3 +43,18 @@ export function PrefsProvider({ children }: { children: ReactNode }) {
   const setPref = <K extends keyof Prefs>(key: K, value: Prefs[K]) => setPrefs(p => ({ ...p, [key]: value }));
   return <PrefsCtx.Provider value={{ prefs, setPref }}>{children}</PrefsCtx.Provider>;
 }
+
+// The browser remembers when its user last opened Updates; "new" is after that.
+const updatesKey = (user: string) => 'mycelium.documentation.updates-seen.' + user;
+const seenInTab = new Map<string, string>();
+export function updatesSeen(user: string) {
+  const local = seenInTab.get(user) ?? '';
+  try {
+    const stored = localStorage.getItem(updatesKey(user)) ?? '';
+    return stored > local ? stored : local;
+  } catch { return local; }
+}
+export function markUpdatesSeen(user: string, timestamp: string) {
+  seenInTab.set(user, timestamp);
+  try { localStorage.setItem(updatesKey(user), timestamp); } catch { /* This tab still has the timestamp. */ }
+}

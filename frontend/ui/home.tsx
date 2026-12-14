@@ -1,16 +1,16 @@
-// Home: the Ask | Find entry point, what the knowledge base holds, and what
-// is waiting for a person.
 import { CommandBar } from './command-bar';
-import { I, LoadError, Loading, useCanWrite, useAskExternal } from './lib';
+import { I, LoadError, Loading, useCanWrite, useMe } from './lib';
 import { Link } from './router';
 import { getSubstrateCounts, type QueueSummary } from './api';
 import { HomeSetup } from './setup';
-import { dataOf, useAsync, type Async } from './use-async';
+import { dataOf, useAsync, useRefreshWhileVisible, type Async } from './use-async';
 
 export function HomeScreen({ queue, refreshQueue }: { queue: Async<QueueSummary>; refreshQueue: () => void }) {
+  const role = useMe()?.role;
   const canWrite = useCanWrite();
-  const askExternal = useAskExternal();
+  const curator = role === 'admin' || role === 'writer';
   const { state: counts, reload } = useAsync(getSubstrateCounts);
+  useRefreshWhileVisible(refreshQueue, 60_000);
   const pending = dataOf(queue);
   const n = dataOf(counts);
   const stats: [number, string][] = n ? [
@@ -21,69 +21,64 @@ export function HomeScreen({ queue, refreshQueue }: { queue: Async<QueueSummary>
   return (
     <main className="page home">
       <div className="home-hero">
-        <div className="eyebrow">Mycelium · knowledge base</div>
-        <h1 className="home-title">Interrogate a substrate<br />built to be <em>read by machines</em>.</h1>
-        <p className="home-blurb">
-          Knowledge enters through <b>ingest</b> or connected agents, and waits as a draft until someone approves it.
-          {askExternal === true
-            ? <> <b>Find</b> returns raw, scored matches for you to judge.</>
-            : <> Read it back two ways: <b>Ask</b> for a reasoned answer with its gaps and provenance, or <b>Find</b> for raw, scored matches you judge.</>}
-        </p>
-      </div>
-
-      <div className="home-cmd"><CommandBar hero /></div>
-
-      <HomeSetup />
-
-      <div className={`tier-cards${askExternal === true ? ' find-only' : ''}`}>
-        {askExternal !== true && <div className="tier-card ask">
-          <div className="tc-head"><span className="tc-dot" /><span className="tc-name">Ask</span><span className="tc-kind">agentic · slow</span></div>
-          <p>A reasoning loop returns one answer with confidence, the interpretation it used, explicit gaps, provenance and a trace.</p>
-        </div>}
-        <div className="tier-card find">
-          <div className="tc-head"><span className="tc-dot" /><span className="tc-name">Find</span><span className="tc-kind">deterministic · fast</span></div>
-          <p>Semantic, grep and survey return raw statements with relevance scores. Nothing is hidden; the long tail is shown, faded.</p>
-        </div>
+        <h1 className="home-title">Explore your <em>knowledge base</em></h1>
+        <CommandBar hero />
       </div>
 
       <section className="home-section" aria-labelledby="home-attention">
-        <h2 id="home-attention" className="section-label">Waiting for you</h2>
+        <div className="row between">
+          <h2 id="home-attention" className="section-label">Review queues</h2>
+          <button className="btn ghost sm" disabled={queue.status === 'loading'} onClick={refreshQueue}>Refresh</button>
+        </div>
         {queue.status === 'error' && <LoadError error={queue.error} what="the review queue" onRetry={refreshQueue} />}
         {!pending && queue.status === 'loading' && <Loading what="the review queue" />}
-        <div className="attention-grid">
-          {pending && <>
-            {pending.questions > 0 && <Link to={{ view: 'drafts', filter: 'questions' }} className="attention-card asks">
-              <span className="ac-n">{pending.questions}</span>
-              <span className="ac-l">reviewer question{pending.questions === 1 ? '' : 's'} for you</span>
-              <span className="ac-sub">the AI reviewer is waiting on a curator's answer</span>
+        {pending && <>
+          {(pending.questions > 0 || pending.corrections > 0) && <div className="row wrap gap-sm review-links">
+            {pending.questions > 0 && <Link to={{ view: 'drafts', filter: 'questions' }} className="btn ask">
+              {curator ? 'Answer questions' : 'Reviewer questions'} · {pending.questions}
             </Link>}
+            {pending.corrections > 0 && <Link to={{ view: 'drafts', filter: 'corrections' }} className="btn ask">
+              {curator ? 'Review corrections' : 'Suggested corrections'} · {pending.corrections}
+            </Link>}
+          </div>}
+          <div className="attention-grid">
             <Link to={{ view: 'drafts' }} className="attention-card write">
               <span className="ac-n">{pending.submitted}</span>
-              <span className="ac-l">draft{pending.submitted === 1 ? '' : 's'} awaiting a decision</span>
-              <span className="ac-sub">{pending.open} still open with their authors</span>
+              <span className="ac-l">Submitted drafts</span>
+              <span className="ac-sub">{pending.open} still open with authors</span>
             </Link>
             <Link to={{ view: 'gaps' }} className="attention-card warn">
               <span className="ac-n">{pending.gaps}</span>
-              <span className="ac-l">open knowledge gap{pending.gaps === 1 ? '' : 's'}</span>
-              <span className="ac-sub">reported by agents and people</span>
+              <span className="ac-l">Open knowledge gaps</span>
+              <span className="ac-sub">{curator ? 'Review reports or propose a correction' : 'Read reports and decisions'}</span>
             </Link>
-          </>}
-          {canWrite && <Link className="attention-card ingest" to={{ view: 'ingest' }}>
-            <span className="ac-icon"><I.ingest width="20" height="20" /></span>
-            <span className="ac-l">Ingest raw text</span>
-            <span className="ac-sub">Paste text to propose a draft under your review settings.</span>
-          </Link>}
-        </div>
+            <Link to={{ view: 'documentation', tab: 'updates' }} className="attention-card docs">
+              <span className="ac-n">{pending.document_updates}</span>
+              <span className="ac-l">Document updates</span>
+              <span className="ac-sub">New revisions and outstanding work</span>
+            </Link>
+          </div>
+        </>}
       </section>
 
+      <nav className="home-section row wrap gap-sm" aria-label="Quick links">
+        {canWrite && <Link className="btn" to={{ view: 'ingest' }}><I.ingest width="15" height="15" />Ingest text &amp; past runs</Link>}
+        <Link className="btn" to={{ view: 'documentation', tab: 'runs' }}>Generation history</Link>
+        {role === 'admin' && <>
+          <Link className="btn" to={{ view: 'health', list: null, status: 'waiting' }}>Waiting for an agent</Link>
+          <Link className="btn" to={{ view: 'health', list: null, status: 'attention' }}>Jobs needing attention</Link>
+        </>}
+      </nav>
+
       <section className="home-section" aria-labelledby="home-holds">
-        <h2 id="home-holds" className="section-label">What it holds</h2>
+        <h2 id="home-holds" className="section-label">Browse knowledge</h2>
         {counts.status === 'error' && <LoadError error={counts.error} what="knowledge base totals" onRetry={reload} />}
         {counts.status === 'loading' && <Loading what="knowledge base totals" />}
         {n && <Link to={{ view: 'browse' }} className="stat-strip" title="Browse every record">
-          {stats.map(([n, label]) => <span key={label} className="stat"><span className="stat-n">{n}</span><span className="stat-l">{label}</span></span>)}
+          {stats.map(([n, label]) => <span key={label} className="stat"><span className="stat-n">{n.toLocaleString()}</span><span className="stat-l">{label}</span></span>)}
         </Link>}
       </section>
+      <HomeSetup />
     </main>
   );
 }

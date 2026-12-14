@@ -147,15 +147,7 @@ export interface ActionSettings {
 export interface CatalogModel { provider: Provider; model: string }
 export interface ModelSettings { can_configure: boolean; actions: ActionSettings[]; catalog: CatalogModel[] }
 
-export async function getAskExternal(signal?: AbortSignal): Promise<boolean> {
-  try {
-    const settings = await getJSON<ModelSettings>('/api/model-settings', signal);
-    return settings.actions.some(action => action.action === 'ask' && action.external_agent === true);
-  } catch (error) {
-    if (error instanceof DOMException && error.name === 'AbortError') throw error;
-    return false;
-  }
-}
+export const getModels = (signal: AbortSignal) => getJSON<ModelSettings>('/api/model-settings', signal);
 
 /* ------------------------------ identity ------------------------------ */
 export type Role = 'reader' | 'drafter' | 'writer' | 'admin';
@@ -165,7 +157,7 @@ export const getMe = () => getJSON<Me>('/api/me');
 export interface MyDraft { id: string; op_count: number }
 export const getMyDraft = (signal?: AbortSignal) => getJSON<{ draft: MyDraft | null }>('/api/me/draft', signal).then(r => r.draft);
 export interface SubstrateCounts { statements: number; entities: number; names: number; links: number; entity_links: number }
-export interface QueueSummary { open: number; submitted: number; questions: number; gaps: number; document_updates: number }
+export interface QueueSummary { open: number; submitted: number; questions: number; corrections: number; gaps: number; document_updates: number }
 export const getSubstrateCounts = () => getJSON<SubstrateCounts>('/api/substrate-counts');
 // `partial_restore` names the databases startup found missing beside a
 // populated substrate; it and `quarantine` are fixed for the life of the
@@ -313,7 +305,8 @@ export type IngestResult =
 // Whether drafts from ingest go straight to the AI reviewer, and
 // whether an accepted review applies without a person.
 export type ReviewMode = 'off' | 'review-only' | 'auto-apply';
-export const getReviewMode = () => getJSON<{ mode: ReviewMode }>('/api/draft-review/settings').then(r => r.mode);
+export interface ReviewSettings { mode: ReviewMode; can_review: boolean; provider: Provider; model: string; external_agent: boolean }
+export const getReviewSettings = (signal: AbortSignal) => getJSON<ReviewSettings>('/api/draft-review/settings', signal);
 
 /* ---------------------------- knowledge gaps --------------------------- */
 export type GapStatus = 'open' | 'resolved' | 'dismissed';
@@ -328,6 +321,7 @@ export interface KnowledgeGap {
   // What the report came from, when the reporter named it.
   draft_id: string | null; statement_id: string | null; document_id: string | null;
 }
+export const GAP_REPORTED = 'mycelium:gap-reported';
 export const knowledgeGaps = {
   list: (status: GapStatus | 'all', query: string, page: number, id: string | undefined, signal: AbortSignal) => {
     const params = new URLSearchParams(id ? { gap_id: id } : { status, query, page: String(page) });
@@ -344,7 +338,11 @@ export const knowledgeGaps = {
     if (!result?.queued) throw new Error('Check the draft before trying again.');
     return draft_id;
   },
-  report: (text: string) => postJSON<unknown>('/report-knowledge-gap', { text }),
+  report: async (text: string, statement_id?: string) => {
+    const report = await postJSON<{ gap_id: string }>('/report-knowledge-gap', { text, statement_id });
+    window.dispatchEvent(new Event(GAP_REPORTED));
+    return report;
+  },
 };
 
 /* -------------------------- names workspace -------------------------- */

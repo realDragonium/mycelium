@@ -1,38 +1,41 @@
 // The app shell: sidebar navigation, the Ask | Find command bar, and the
 // screen for the current route.
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { ActivityScreen } from './activity';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AskSurface } from './ask';
 import { BrowseScreen } from './browse';
-import { DocumentationWorkspace, updatesSeen } from './documentation-workspace';
-import { DraftReview, DraftsList } from './draft-review';
-import { EntitiesGraph } from './entities-graph';
-import { RecordDetail } from './inspect';
 import { FindResults } from './find';
 import { CommandBar } from './command-bar';
 import { GlossaryScreen } from './glossary';
-import { FocusedStatementGraph, GraphPicker, GraphScope } from './graph-scope';
-import { GraphView } from './graph';
+import { FocusedStatementGraph, GraphPicker, GraphScope, GraphView } from './graph-scope';
 import { HomeScreen } from './home';
 import { IngestSurface, useIngestion } from './ingest';
 import { KnowledgeGapsScreen } from './knowledge-gaps';
-import { KnowledgeHealthScreen } from './knowledge-health';
-import { MediaLibrary } from './media';
-import { NamesWorkspace } from './names-workspace';
-import { SettingsScreen } from './settings';
-import { AskExternalProvider, DataCtx, ErrorBoundary, I, LoadError, Loading, MeCtx, type IconName } from './lib';
+import { ModelsProvider, DataCtx, ErrorBoundary, I, LoadError, Loading, MeCtx, type IconName } from './lib';
 import { Link, RouterCtx, routeToHash, useHashRouter, useRouter, type Route, type View } from './router';
-import { getJSON, getServerInfo, SESSION_EXPIRED, resumeSession, errorMessage, type Me, type QueueSummary } from './api';
+import { getJSON, getServerInfo, GAP_REPORTED, SESSION_EXPIRED, resumeSession, errorMessage, type Me, type QueueSummary } from './api';
 import { ensureSubstrate, loadKindGlosses, refreshSubstrate, substrate, substrateLoaded } from './data';
-import { usePrefs } from './prefs';
+import { updatesSeen, usePrefs } from './prefs';
 import { ProposalBanner, ProposeToggle, useProposeMode } from './propose';
 import { dataOf, useAsync, useRefreshWhileVisible, type Async } from './use-async';
 import { useSetup } from './setup';
 
+const ActivityScreen = lazy(() => import('./activity').then(m => ({ default: m.ActivityScreen })));
+const DocumentationWorkspace = lazy(() => import('./documentation-workspace').then(m => ({ default: m.DocumentationWorkspace })));
+const DraftReview = lazy(() => import('./draft-review').then(m => ({ default: m.DraftReview })));
+const DraftsList = lazy(() => import('./draft-review').then(m => ({ default: m.DraftsList })));
+const EntitiesGraph = lazy(() => import('./entities-graph').then(m => ({ default: m.EntitiesGraph })));
+const RecordDetail = lazy(() => import('./inspect').then(m => ({ default: m.RecordDetail })));
+const KnowledgeHealthScreen = lazy(() => import('./knowledge-health').then(m => ({ default: m.KnowledgeHealthScreen })));
+const MediaLibrary = lazy(() => import('./media').then(m => ({ default: m.MediaLibrary })));
+const NamesWorkspace = lazy(() => import('./names-workspace').then(m => ({ default: m.NamesWorkspace })));
+const SettingsScreen = lazy(() => import('./settings').then(m => ({ default: m.SettingsScreen })));
+
 /* ---------------- Sidebar ---------------- */
 interface NavItem { label: string; icon: IconName; to: Route; views: View[]; badge?: number; badgeTone?: 'warn' }
 
-function navGroups(activeDrafts: number, openGaps: number, documentUpdates: number): { title: string | null; items: NavItem[] }[] {
+const agentTasks: NavItem = { label: 'Agent tasks', icon: 'plug', to: { view: 'health', list: null, status: 'agent' }, views: ['health'] };
+
+function navGroups(admin: boolean, activeDrafts: number, openGaps: number, documentUpdates: number): { title: string | null; items: NavItem[] }[] {
   return [
     { title: null, items: [{ label: 'Home', icon: 'home', to: { view: 'home' }, views: ['home'] }] },
     { title: 'Explore', items: [
@@ -47,6 +50,7 @@ function navGroups(activeDrafts: number, openGaps: number, documentUpdates: numb
     { title: 'Curate', items: [
       { label: 'Drafts', icon: 'prov', to: { view: 'drafts' }, views: ['drafts', 'draft'], badge: activeDrafts },
       { label: 'Knowledge health', icon: 'check', to: { view: 'health', list: null }, views: ['health'] },
+      ...(admin ? [agentTasks] : []),
       { label: 'Media', icon: 'doc', to: { view: 'media', show: 'all' }, views: ['media'] },
       { label: 'Knowledge gaps', icon: 'gap', to: { view: 'gaps' }, views: ['gaps'], badge: openGaps, badgeTone: 'warn' },
       { label: 'Names & aliases', icon: 'tag', to: { view: 'names' }, views: ['names'] },
@@ -62,11 +66,27 @@ const loadCounts = (user: string, signal: AbortSignal) =>
 function Sidebar({ me, open, onClose, queue }: { me: Me | null; open: boolean; onClose: () => void; queue: QueueSummary | undefined }) {
   const { route } = useRouter();
   const { prefs, setPref } = usePrefs();
-  const groups = navGroups(queue ? queue.open + queue.submitted : 0, queue?.gaps ?? 0, queue?.document_updates ?? 0)
+  const nav = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const trigger = document.activeElement;
+    (nav.current?.querySelector<HTMLElement>('[aria-current]') ?? nav.current?.querySelector('a'))?.focus();
+    const dismiss = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        onClose();
+        if (trigger instanceof HTMLElement) trigger.focus();
+      }
+    };
+    window.addEventListener('keydown', dismiss);
+    return () => window.removeEventListener('keydown', dismiss);
+  }, [open, onClose]);
+  const groups = navGroups(me?.role === 'admin', queue ? queue.open + queue.submitted : 0, queue?.gaps ?? 0, queue?.document_updates ?? 0)
     .filter(group => me?.role !== 'reader' || !group.items.some(item => item.to.view === 'ingest'));
+  const agentView = me?.role === 'admin' && route.view === 'health' && route.status === 'agent';
+  const active = (it: NavItem) => it.views.includes(route.view) && (it === agentTasks) === agentView;
   const item = (it: NavItem) => (
     <li key={it.label}>
-      <Link to={it.to} className={`side-link${it.views.includes(route.view) ? ' on' : ''}`} onNavigate={onClose}>
+      <Link to={it.to} current={active(it)} className={`side-link${active(it) ? ' on' : ''}`} onNavigate={onClose}>
         {I[it.icon]({ className: 'side-icon', width: 16, height: 16 })}
         <span>{it.label}</span>
         {!!it.badge && <span className={`side-badge${it.badgeTone ? ` ${it.badgeTone}` : ''}`} aria-label={`${it.badge} need attention`}>{it.badge}</span>}
@@ -74,7 +94,9 @@ function Sidebar({ me, open, onClose, queue }: { me: Me | null; open: boolean; o
     </li>
   );
   return (
-    <nav className={`sidebar${open ? ' open' : ''}`} aria-label="Main">
+    <nav id="main-navigation" ref={nav} onBlur={event => {
+      if (open && event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) onClose();
+    }} className={`sidebar${open ? ' open' : ''}`} aria-label="Main">
       <Link to={{ view: 'home' }} className="brand" onNavigate={onClose}>
         <I.brand className="brand-mark" /><span className="brand-name">Mycelium</span>
       </Link>
@@ -254,40 +276,47 @@ export function App({ me }: { me: Me }) {
   const queue = dataOf(counts);
   useEffect(() => {
     window.addEventListener('hashchange', refreshQueue);
-    return () => window.removeEventListener('hashchange', refreshQueue);
+    window.addEventListener(GAP_REPORTED, refreshQueue);
+    return () => {
+      window.removeEventListener('hashchange', refreshQueue);
+      window.removeEventListener(GAP_REPORTED, refreshQueue);
+    };
   }, [refreshQueue]);
   const [version, setVersion] = useState(0);
   const refresh = useCallback(async () => { await refreshSubstrate(); setVersion(v => v + 1); }, []);
   const dataCtx = useMemo(() => ({ version, refresh }), [version, refresh]);
   const ingestion = useIngestion(route.view === 'ingest' && me.role !== 'reader' ? route : null, refreshQueue, router.go);
   const [navOpen, setNavOpen] = useState(false);
+  const closeNav = useCallback(() => setNavOpen(false), []);
   const [proposing, setProposing] = useProposeMode(me);
 
   return (
     <RouterCtx.Provider value={router}>
       <MeCtx.Provider value={me}>
         <DataCtx.Provider value={dataCtx}>
-          <AskExternalProvider>
+          <ModelsProvider>
             <div className={`shell${fullBleed(route) ? ' full-bleed' : ''}`}>
-              <Sidebar queue={queue} me={me} open={navOpen} onClose={() => setNavOpen(false)} />
+              <Sidebar queue={queue} me={me} open={navOpen} onClose={closeNav} />
               {navOpen && <div className="side-scrim" onClick={() => setNavOpen(false)} />}
               <div className="main-col">
                 <ServerBanners />
                 {me.role === 'admin' && (route.view !== 'health' || route.list) && <BlockedWorkBanner />}
                 {proposing && <ProposalBanner routeKey={routeToHash(route)} onTurnOff={() => setProposing(false)} />}
                 <header className="topbar">
-                  <button className="icon-btn menu-btn" onClick={() => setNavOpen(true)} aria-label="Open navigation"><I.menu /></button>
+                  <button className="icon-btn menu-btn" onClick={() => setNavOpen(true)} aria-label="Open navigation" aria-controls="main-navigation" aria-expanded={navOpen}><I.menu /></button>
                   {route.view !== 'home' ? <CommandBar /> : <div className="topbar-spacer" />}
                   <ProposeToggle me={me} on={proposing} onChange={setProposing} />
                   {me.role !== 'reader' && <button className="ingest-btn" onClick={() => router.go({ view: 'ingest' })}><I.ingest width="15" height="15" />{ingestion.busy ? 'Starting…' : ingestion.submitted ? 'View ingest' : 'Ingest'}</button>}
                 </header>
                 <SessionRecovery me={me} />
                 <ErrorBoundary key={`${routeToHash(route)}:${proposing}`}>
-                  <Screen route={route} queue={counts} refreshQueue={refreshQueue} ingestion={ingestion} refresh={refresh} />
+                  <Suspense fallback={<main className="page"><Loading what="this screen" /></main>}>
+                    <Screen route={route} queue={counts} refreshQueue={refreshQueue} ingestion={ingestion} refresh={refresh} />
+                  </Suspense>
                 </ErrorBoundary>
               </div>
             </div>
-          </AskExternalProvider>
+          </ModelsProvider>
         </DataCtx.Provider>
       </MeCtx.Provider>
     </RouterCtx.Provider>

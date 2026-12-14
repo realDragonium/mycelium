@@ -239,13 +239,20 @@ def test_queue_summary_counts_only_unfinished_work(agent):
 
     request = Request({"type": "http"})
     request.state.principal = agent
-    pending, decided = _draft(), _draft()
+    pending, decided, held, stale = _draft(), _draft(), _draft(), _draft()
     drafts = runtime.drafts_db()
     with store.transaction(drafts):
         drafts_store.create_draft(drafts, created_by=agent.id, session_id=None)
         for draft_id in (pending, decided):
             run = draft_review_store.new(draft_id, "auto-apply", 1)
             run.status, run.application = "completed", "needs_human"
+            draft_review_store.save(drafts, run)
+        for draft_id, revision in (
+            (held, _revision(held)),
+            (stale, _revision(stale) - 1),
+        ):
+            run = draft_review_store.new(draft_id, "auto-apply", revision)
+            run.status, run.application = "completed", "held"
             draft_review_store.save(drafts, run)
         drafts_store.set_decision(drafts, decided, decision="rejected", by=agent.id)
     conn = store.substrate_connection()
@@ -256,8 +263,9 @@ def test_queue_summary_counts_only_unfinished_work(agent):
 
     assert get_queue_summary(request) == {
         "open": 1,
-        "submitted": 1,
+        "submitted": 3,
         "questions": 1,
+        "corrections": 1,
         "gaps": 1,
         "document_updates": 0,
     }

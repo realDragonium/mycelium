@@ -2,7 +2,7 @@
 // largest recent runs. Mycelium keeps no prices and sets no budget; spend and
 // spend limits are on each provider's billing dashboard.
 import { useCallback, useState, type ReactNode } from 'react';
-import { Card, LoadError, Loading, Notice, useMe } from './lib';
+import { Card, LoadError, Loading, Notice, useMe, tokens } from './lib';
 import { Link } from './router';
 import { getJSON } from './api';
 import { useAsync } from './use-async';
@@ -23,8 +23,6 @@ export const ACTION_LABELS: Record<string, string> = {
   other: 'Other',
 };
 const actionLabel = (action: string) => ACTION_LABELS[action] || action;
-
-export const tokens = (count: number) => count >= 1_000_000 ? `${(count / 1_000_000).toFixed(1)}M` : count >= 1000 ? `${(count / 1000).toFixed(1)}k` : String(count);
 
 function RunLink({ run }: { run: RunUsage }) {
   const id = run.run_id || run.draft_id || '';

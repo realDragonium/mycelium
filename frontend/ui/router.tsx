@@ -23,7 +23,7 @@ export type Route =
   | { view: 'entities'; focus: string | null; all: boolean }
   | { view: 'statement'; id: string }
   | { view: 'entity'; id: string }
-  | { view: 'documentation' }
+  | { view: 'documentation'; tab?: 'updates' | 'plan' | 'runs'; profile?: string; status?: 'outdated' | 'agent' }
   | { view: 'ingest'; run?: string; page?: number }
   | { view: 'drafts'; filter?: DraftFilter; q?: string; page?: number }
   | { view: 'draft'; id: string; filter?: DraftFilter; q?: string; page?: number }
@@ -113,8 +113,8 @@ export function routeToHash(route: Route): string {
     case 'entities': return `#/entities${query({ focus: route.focus, all: route.all ? '1' : null })}`;
     case 'statement': return `#/s/${e(route.id)}`;
     case 'entity': return `#/e/${e(route.id)}`;
-    case 'documentation': return '#/documentation';
-    case 'ingest': return '#/ingest' + (route.run ? '?run=' + encodeURIComponent(route.run) : route.page && route.page > 1 ? '?page=' + route.page : '');
+    case 'documentation': return '#/documentation' + query({ tab: route.tab, profile: route.profile, status: route.status });
+    case 'ingest': return '#/ingest' + query({ run: route.run, page: route.page && route.page > 1 ? route.page : null });
     case 'drafts': case 'draft': {
       const base = route.view === 'draft' ? '#/drafts/' + e(route.id) : '#/drafts';
       return base + query({ filter: route.filter === 'active' ? null : route.filter, q: route.q, page: route.page && route.page > 1 ? route.page : null });
@@ -159,14 +159,22 @@ function readLocation(): Route {
 
 const dirtyEditors = new Set<{ id?: string }>();
 
+export function useBeforeUnload(dirty: boolean) {
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+}
+
 export function useUnsavedChanges(dirty: boolean, id?: string) {
+  useBeforeUnload(dirty);
   useEffect(() => {
     if (!dirty) return;
     const editor = { id };
     dirtyEditors.add(editor);
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
-    window.addEventListener('beforeunload', warn);
-    return () => { dirtyEditors.delete(editor); window.removeEventListener('beforeunload', warn); };
+    return () => { dirtyEditors.delete(editor); };
   }, [dirty, id]);
 }
 
@@ -209,8 +217,8 @@ export function useRouter(): Router {
 
 // An anchor to a route: a real link (new tab, copy address) that navigates
 // in place on a plain click.
-export function Link({ to, className, title, style, children, onNavigate }: {
-  to: Route; className?: string; title?: string; style?: CSSProperties; children: ReactNode; onNavigate?: () => void;
+export function Link({ to, className, title, style, children, onNavigate, current }: {
+  to: Route; current?: boolean; className?: string; title?: string; style?: CSSProperties; children: ReactNode; onNavigate?: () => void;
 }) {
   const { go } = useRouter();
   const click = (e: MouseEvent<HTMLAnchorElement>) => {
@@ -219,5 +227,5 @@ export function Link({ to, className, title, style, children, onNavigate }: {
     onNavigate?.();
     go(to);
   };
-  return <a href={routeToHash(to)} className={className} title={title} style={style} onClick={click}>{children}</a>;
+  return <a href={routeToHash(to)} aria-current={current ? 'page' : undefined} className={className} title={title} style={style} onClick={click}>{children}</a>;
 }

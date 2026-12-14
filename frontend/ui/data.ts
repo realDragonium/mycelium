@@ -138,8 +138,10 @@ export async function loadEntityPositions(signal: AbortSignal): Promise<Map<stri
 export interface ConceptDegree { id: string; name: string; statements: number; links: number }
 export const loadGraphConcepts = () => getJSON<{ concepts: ConceptDegree[]; statements: number }>('/api/graph/concepts');
 
+export const statementKinds = (signal?: AbortSignal) => postJSON<RawStatementKind[]>('/list-statement-kinds', {}, signal);
+
 export async function loadKindGlosses(): Promise<void> {
-  const kinds = await postJSON<RawStatementKind[]>('/list-statement-kinds', {}).catch((): RawStatementKind[] => []);
+  const kinds = await statementKinds().catch((): RawStatementKind[] => []);
   substrate.glosses = new Map(kinds.map(k => [k.kind, k.description || k.when_to_use || '']));
 }
 
