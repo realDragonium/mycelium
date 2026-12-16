@@ -239,6 +239,7 @@ class _Export:
     #: A file name for every concept without a written page.
     slugs: dict[str, str]
     feedback_url: str | None
+    locale: str | None
     #: The generated pages: concepts a written page links to.
     stubs: dict[str, _Stub] = field(default_factory=dict)
 
@@ -378,6 +379,7 @@ def _admit(
     row: sqlite3.Row,
     revision: sqlite3.Row | None,
     scope: audience_scope.Scope,
+    locale: str | None,
 ) -> _Page:
     audience = scope.audience
     if revision is None:
@@ -407,7 +409,7 @@ def _admit(
             )
     try:
         placed = media.published_files(
-            str(revision["body"]), (audience.id, audience.internal)
+            str(revision["body"]), (audience.id, audience.internal), locale
         )
     except ValueError as exc:
         raise _NotExported(str(exc)) from exc
@@ -929,7 +931,7 @@ def _frame(
 
     full_title = export.title if path == INDEX else f"{title} — {export.title}"
     return (
-        '<!doctype html>\n<html lang="en"><head><meta charset="utf-8">'
+        f'<!doctype html>\n<html lang="{escape(export.locale or "en")}"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         f"<title>{escape(full_title)}</title>"
         f'<link rel="stylesheet" href="{root}{STYLESHEET}"></head>\n'
@@ -1288,6 +1290,11 @@ def _build(
     feedback_url: str | None,
     title: str,
 ) -> tuple[dict[str, bytes], Site]:
+    locale = (
+        documentation_profiles.capture().locale(profile)
+        if prompt_store.is_configured()
+        else None
+    )
     rows = sorted(
         (
             row
@@ -1312,7 +1319,7 @@ def _build(
             )
         )
         try:
-            pages.append(_admit(row, revision, scope))
+            pages.append(_admit(row, revision, scope, locale))
         except _NotExported as exc:
             left_out.append(LeftOut(str(row["title"]), str(exc)))
 
@@ -1324,6 +1331,7 @@ def _build(
             by_concept.setdefault(anchor, []).append(page)
     export = _Export(
         title=title,
+        locale=locale,
         concepts=concepts,
         pages=pages,
         by_concept=by_concept,

@@ -54,7 +54,7 @@ class StatementChange:
 @dataclass(frozen=True)
 class MediaChange:
     media_id: str
-    change: Literal["replaced", "deleted", "no_longer_visible"]
+    change: Literal["replaced", "deleted", "no_longer_visible", "wrong_locale"]
     #: What the media shows now; empty when deleted.
     alt_text: str
 
@@ -100,6 +100,7 @@ class _Cited:
     media_ids: tuple[str, ...] = ()
     written_at: str = ""
     flows: tuple[StoredFlow, ...] = ()
+    locale: str | None = None
 
 
 def assess(
@@ -161,6 +162,8 @@ def assess_media(
             cited.audience[1],
         ):
             changes.append(MediaChange(media_id, "no_longer_visible", row["alt_text"]))
+        elif not media.matches_locale(row, cited.locale):
+            changes.append(MediaChange(media_id, "wrong_locale", row["alt_text"]))
         elif str(row["content_updated_at"]) > cited.written_at:
             changes.append(MediaChange(media_id, "replaced", row["alt_text"]))
     return tuple(changes)
@@ -399,6 +402,7 @@ def cited_snapshots(
         placeholders = ", ".join("?" for _document_id in chunk)
         rows = conn.execute(
             "SELECT r.document_id, r.cited_statements, r.body, r.created_at, r.flows, "
+            "json_extract(run.profile_snapshot, '$.locale') AS locale, "
             "json_extract(run.profile_snapshot, '$.audience.id') AS audience, "
             "json_extract(run.profile_snapshot, '$.audience.scope') AS scope "
             "FROM generated_documents AS d JOIN generated_document_revisions AS r "
@@ -417,6 +421,7 @@ def cited_snapshots(
                 tuple(media.referenced(str(row["body"]))),
                 str(row["created_at"]),
                 tuple(STORED_FLOWS.validate_json(row["flows"])) if row["flows"] else (),
+                row["locale"],
             )
     return snapshots
 
@@ -439,6 +444,10 @@ def revision_brief(
                 f"- Image {item.media_id} was replaced; it now shows: "
                 f"{_clip(item.alt_text)!r}. Keep it only where that still fits, "
                 "and update its alt text."
+            )
+        elif item.change == "wrong_locale":
+            lines.append(
+                f"- Image {item.media_id} no longer matches the document language. Use an offered variant or request the missing image."
             )
         elif item.change == "no_longer_visible":
             lines.append(

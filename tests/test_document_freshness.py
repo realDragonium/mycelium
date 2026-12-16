@@ -228,6 +228,30 @@ def test_a_placed_image_replaced_or_deleted_since_makes_it_out_of_date(
     )
 
 
+def test_retagging_a_file_can_put_a_localized_document_out_of_date(
+    connections, media_db
+):
+    drafts, substrate = connections
+    _image(media_db, "med_000000000001", updated_at="2020-01-01T00:00:00.000Z")
+    media_db.execute("UPDATE media_items SET locale = 'nl'")
+    run = docs_store.create_run(drafts, prompt="Explain exports", created_by=None)
+    drafts.execute(
+        "UPDATE documentation_runs SET profile_snapshot = ? WHERE id = ?",
+        (json.dumps({"locale": "nl-BE"}), run),
+    )
+    drafts.commit()
+    document = _save(drafts, "![Uitvoer](media:med_000000000001)", {}, run_id=run)
+    assert not document_freshness.for_documents(drafts, lambda: substrate, [document])[
+        document
+    ].media_changes
+    media_db.execute("UPDATE media_items SET locale = 'en'")
+    assert document_freshness.for_documents(drafts, lambda: substrate, [document])[
+        document
+    ].media_changes == (
+        MediaChange("med_000000000001", "wrong_locale", "The export dialog"),
+    )
+
+
 def test_an_image_relabelled_away_from_the_audience_is_no_longer_visible(media_db):
     _image(media_db, "med_000000000001", updated_at="2020-01-01T00:00:00.000Z")
     _image(

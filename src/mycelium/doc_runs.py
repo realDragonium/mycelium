@@ -566,6 +566,7 @@ def _record_profile(
                     "guideline_set": set_name,
                     "document_type": document_type,
                     "texts": texts,
+                    "locale": profiles.locale(set_name),
                     "references": references,
                     "audience": asdict(audience) if audience is not None else None,
                 }

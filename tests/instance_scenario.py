@@ -451,9 +451,16 @@ def _media(ids: dict[str, str]) -> None:
 
     item = media.create(
         media_samples.png(),
-        media.Details(alt_text="The sign-in form", caption="Signing in"),
+        media.Details(alt_text="The sign-in form", caption="Signing in", locale="en"),
         origin="uploaded",
         actor="curator",
         attach=[("statement", ids["submit"])],
     )
     media.set_label(item.id, ["external-technical"], curator="curator")
+    media.create(
+        media_samples.png(colour=1),
+        media.Details(alt_text="Het aanmeldformulier", locale="nl"),
+        origin="uploaded",
+        actor="curator",
+        variant_of=item.id,
+    )

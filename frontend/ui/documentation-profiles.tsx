@@ -201,7 +201,7 @@ type Recovery = 'person' | 'ai';
 type Delivery = 'people' | 'agents' | 'auto';
 interface Profile {
   name: string; revision: string | number; guidance: string; exposure: string; templates: Template[];
-  audience: string | null; effective_audience: string | null; maintenance: Maintenance; planning: Planning;
+  locale: string | null; audience: string | null; effective_audience: string | null; maintenance: Maintenance; planning: Planning;
   plan_review: PlanReview; recovery: Recovery; delivery: Delivery; delivery_destination: string; destinations: string[];
   retired?: boolean; ready?: boolean; issues?: string[]; retired_templates?: string[];
 }
@@ -210,7 +210,7 @@ interface Profiles { profiles: Profile[]; default_profile: string | null; can_wr
 const ALL_STATEMENTS = '*';
 const ALL_STATEMENTS_NAME = 'All statements';
 interface ProfilesView extends Profiles { audiences: AudienceView[]; destinations: string[] }
-interface SaveProfile { revision: string | number; guidance: string; exposure: string; templates: { name: string; text: string }[]; audience: string | null; maintenance: Maintenance; planning: Planning; plan_review: PlanReview; recovery: Recovery; delivery: Delivery; delivery_destination: string; destinations: string[] }
+interface SaveProfile { locale: string | null; revision: string | number; guidance: string; exposure: string; templates: { name: string; text: string }[]; audience: string | null; maintenance: Maintenance; planning: Planning; plan_review: PlanReview; recovery: Recovery; delivery: Delivery; delivery_destination: string; destinations: string[] }
 
 export function DocumentationProfiles() {
   const { state, reload } = useAsync(useCallback(async (signal: AbortSignal): Promise<ProfilesView> => {
@@ -244,7 +244,7 @@ export function DocumentationProfiles() {
   const create = (source: Profile | null) => {
     if (!discardOk()) return;
     const audience = source?.audience && (source.audience === ALL_STATEMENTS || data?.audiences.some(item => !item.retired && item.id === source.audience)) ? source.audience : null;
-    open({ name: source ? `${source.name}-copy` : '', revision: '', guidance: source?.guidance || '', exposure: source?.exposure || '', templates: source ? source.templates.map(t => ({ ...t, isNew: true })) : [], audience, effective_audience: source?.effective_audience ?? null, maintenance: source?.maintenance ?? 'manual', planning: source?.planning ?? 'off', plan_review: source?.plan_review ?? 'person', recovery: source?.recovery ?? 'person', delivery: source?.delivery ?? 'people', delivery_destination: source?.delivery_destination ?? '', destinations: source?.destinations ?? [] }, true);
+    open({ name: source ? `${source.name}-copy` : '', revision: '', guidance: source?.guidance || '', exposure: source?.exposure || '', templates: source ? source.templates.map(t => ({ ...t, isNew: true })) : [], locale: source?.locale ?? null, audience, effective_audience: source?.effective_audience ?? null, maintenance: source?.maintenance ?? 'manual', planning: source?.planning ?? 'off', plan_review: source?.plan_review ?? 'person', recovery: source?.recovery ?? 'person', delivery: source?.delivery ?? 'people', delivery_destination: source?.delivery_destination ?? '', destinations: source?.destinations ?? [] }, true);
   };
   const toggleDestination = (name: string, on: boolean) => form && change({ destinations: on ? [...form.destinations, name] : form.destinations.filter(item => item !== name) });
   const change = (patch: Partial<Profile>) => { setForm(f => f && { ...f, ...patch }); setMessage(null); };
@@ -261,7 +261,7 @@ export function DocumentationProfiles() {
   const save = (e: FormEvent) => {
     e.preventDefault();
     if (form) {
-      const body: SaveProfile = { revision: form.revision, guidance: form.guidance, exposure: form.exposure, templates: form.templates.map(({ name, text }) => ({ name, text })), audience: form.audience, maintenance: form.maintenance, planning: form.planning, plan_review: form.plan_review, recovery: form.recovery, delivery: form.delivery, delivery_destination: form.delivery_destination, destinations: form.destinations };
+      const body: SaveProfile = { locale: form.locale?.trim() || null, revision: form.revision, guidance: form.guidance, exposure: form.exposure, templates: form.templates.map(({ name, text }) => ({ name, text })), audience: form.audience, maintenance: form.maintenance, planning: form.planning, plan_review: form.plan_review, recovery: form.recovery, delivery: form.delivery, delivery_destination: form.delivery_destination, destinations: form.destinations };
       void act(() => putJSON<Profile>(path(form.name), body), 'Profile saved. New runs use it.');
     }
   };
@@ -279,7 +279,7 @@ export function DocumentationProfiles() {
         <div className="row gap-sm wrap">
           {data.profiles.filter(p => showRetired || !p.retired).map(p => (
             <button key={p.name} type="button" className={`fchip${form?.name === p.name && !creating ? ' on' : ''}`} disabled={busy} onClick={() => choose(p)}>
-              {p.name}{p.name === data.default_profile && ' · default'}{p.effective_audience ? ` · ${p.effective_audience === ALL_STATEMENTS ? ALL_STATEMENTS_NAME : data.audiences.find(a => a.id === p.effective_audience)?.name || p.effective_audience}` : ' · audience unavailable'}{p.retired ? ' · retired' : p.ready === false ? ' · incomplete' : ''}
+              {p.name}{p.locale && ' · ' + p.locale}{p.name === data.default_profile && ' · default'}{p.effective_audience ? ` · ${p.effective_audience === ALL_STATEMENTS ? ALL_STATEMENTS_NAME : data.audiences.find(a => a.id === p.effective_audience)?.name || p.effective_audience}` : ' · audience unavailable'}{p.retired ? ' · retired' : p.ready === false ? ' · incomplete' : ''}
             </button>
           ))}
           <label className="check small"><input type="checkbox" checked={showRetired} onChange={e => setShowRetired(e.target.checked)} />Show retired</label>
@@ -291,6 +291,9 @@ export function DocumentationProfiles() {
             {!creating && form.issues?.map(i => <Notice key={i} tone="warn">{i}</Notice>)}
             <form onSubmit={save}><fieldset disabled={busy || !data.can_write} className="stack">
               {creating && <label className="field"><span>Profile name</span><input className="input" value={form.name} required maxLength={200} pattern="[^/]+" placeholder="For example internal-doc" onChange={e => change({ name: e.target.value })} /></label>}
+              <label className="field"><span>Document locale</span><input className="input" value={form.locale || ''} placeholder="e.g. nl or en-GB" onChange={e => change({ locale: e.target.value || null })} />
+                <span className="hint">Sets the writing language and selects matching or language-neutral media. Leave blank to use the original files.</span>
+              </label>
               <label className="field"><span>Audience</span><select className="input" value={form.audience || ''} disabled={!creating && !data.can_retire} onChange={e => change({ audience: e.target.value || null })}>
                 <option value="">Default ({defaultAudience?.name || 'unavailable'})</option>
                 {form.audience && form.audience !== ALL_STATEMENTS && !data.audiences.some(a => !a.retired && a.id === form.audience) && <option value={form.audience}>{data.audiences.find(a => a.id === form.audience)?.name || form.audience} (retired)</option>}

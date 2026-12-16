@@ -684,3 +684,24 @@ def test_restoring_a_profile_leaves_out_what_was_removed_before_it_was_retired(d
     assert [t.name for t in restored.templates] == ["how-to"]
     with pytest.raises(ValueError, match="not retired"):
         profiles.restore("help", restored.revision, admin)
+
+
+def test_profile_locale_is_versioned_independently_of_a_template_named_locale(db):
+    writer = principal("writer")
+    body = profiles.SaveProfile(
+        revision="",
+        locale="zh-hant-tw",
+        templates=[profiles.Template(name="locale", text="Write steps.")],
+    )
+    created = profiles.save("help", body, writer)
+    snapshot = profiles.capture(db)
+    assert snapshot.catalogue() == {"help": ["locale"]}
+    assert profiles.brief("help").locale == "zh-Hant-TW"
+    cleared = profiles.save(
+        "help",
+        profiles.SaveProfile(revision=created.revision, templates=body.templates),
+        writer,
+    )
+    assert cleared.locale is None
+    assert snapshot.locale("help") == "zh-Hant-TW"
+    assert profiles.capture(db).locale("help") is None

@@ -178,8 +178,25 @@ The system SHALL move a statement's or concept's media attachments to the surviv
 - **WHEN** an admin deletes a statement with an attached screenshot
 - **THEN** the screenshot remains in the library, unattached
 
+### Requirement: Localized variants
+Writers SHALL be able to add a locale variant to a file. Variants share statement and concept attachments. Each keeps its own file, alt text, caption and audience label. Only one version per normalized locale, including one explicitly language-neutral version, is allowed.
+
+#### Scenario: Adding a variant
+- **WHEN** a writer adds a Dutch variant to an externally visible English screenshot
+- **THEN** the variant shares the same attachments and starts unlabelled
+- **AND** deleting the original keeps the Dutch file and its attachments
+
+#### Scenario: Choosing a file
+- **WHEN** a profile requests `nl-BE`
+- **THEN** the writer gets the first audience-visible version with alt text in order of `nl-BE`, `nl`, then language-neutral
+- **AND** if only other languages or unclassified files are visible, the writer receives an image request suggestion without a placeable ID
+
+#### Scenario: Legacy file
+- **WHEN** a profile has no locale
+- **THEN** the writer can still place the original unclassified file
+
 ### Requirement: Media offered to documentation runs
-The system SHALL, after each read a documentation run makes, offer the writer the media attached to the statements it just read (and, for the opening read of an anchored run, to the concept) that have alt text and that the run's audience may see, giving id, alt text and caption; the writer places one as `![alt text](media:med_<id>)`.
+The system SHALL, after each read a documentation run makes, offer the writer the media attached to the statements it just read (and, for the opening read of an anchored run, to the concept) that match the profile locale, have alt text and that the run's audience may see, giving id, alt text and caption; the writer places one as `![alt text](media:med_<id>)`.
 
 #### Scenario: Screenshot on a read statement
 - **WHEN** a run for an internal audience reads a statement with a labelled screenshot that has alt text
@@ -224,6 +241,11 @@ The system SHALL commit each image or recording a published document places besi
 
 ### Requirement: Media changes make documents out of date
 The system SHALL mark a document out of date when an image its current revision places was replaced after that revision was written, was deleted, or is no longer visible to the document's audience, and brief an `update_sources` revision with what to do about each image (see the `documentation` capability).
+
+#### Scenario: Locale changed
+- **WHEN** a placed file no longer matches the locale recorded at generation
+- **THEN** the revision is out of date with reason `wrong_locale`
+- **AND** if the file conflicts with the current profile locale, GitHub publication is refused and static export omits the page with a reason
 
 #### Scenario: Screenshot replaced
 - **WHEN** a writer replaces the bytes of an image a document places

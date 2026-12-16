@@ -77,6 +77,7 @@ def save_writing_profile(
     delivery_destination: str = "",
     recovery: documentation_profiles.Recovery = "person",
     destinations: list[str] | None = None,
+    locale: str | None = None,
 ) -> dict[str, Any]:
     """Create or update a writing profile with its whole content, as the
     web editor saves it.
@@ -88,7 +89,8 @@ def save_writing_profile(
     slot, or changing the audience or destinations of an existing profile,
     needs an admin. `audience` must be a live audience id, `*` to
     write from every statement whatever its audience label, or null for the
-    default internal audience. `delivery_destination` is the configured
+    default internal audience. Optional locale (e.g. nl-NL) sets the language
+    of the document and its media. `delivery_destination` is the configured
     destination `auto` delivery publishes a never-published document to;
     `recovery` "ai" lets the maintenance sweep retry failed AI work within
     its attempt limits. `destinations` empty allows every configured
@@ -99,6 +101,7 @@ def save_writing_profile(
             "guidance": guidance,
             "exposure": exposure,
             "audience": audience,
+            "locale": locale,
             "maintenance": maintenance,
             "planning": planning,
             "plan_review": plan_review,

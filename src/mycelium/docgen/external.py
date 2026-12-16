@@ -184,6 +184,7 @@ def _open(request: Request) -> loop._RunContext | NothingWritten:
         anchor_entity_id=request.writer_anchor,
         run_id=request.run_id,
         load_audience=profiles.audience,
+        load_locale=profiles.locale,
         scope_reader=loop._scope_reader,
         review_notes=request.review_notes,
         media_lookup=media,
@@ -198,6 +199,7 @@ def _resume(state: WritingState) -> loop._RunContext:
     request = state.request
     profiles = documentation_profiles.capture()
     audience = profiles.audience(request.guideline_set)
+    locale = profiles.locale(request.guideline_set)
     if audience is None:
         raise ValueError(
             f"profile '{request.guideline_set}' writes for an audience that is "
@@ -233,7 +235,8 @@ def _resume(state: WritingState) -> loop._RunContext:
         visible_ids=scoped.scope.statement_ids,
         audience=audience,
         media_lookup=media,
-        offered_media=media.placeable(state.offered_media, audience),
+        locale=locale,
+        offered_media=media.placeable(state.offered_media, audience, locale),
     )
 
 
@@ -613,6 +616,7 @@ def _queue_review(
                 exposure=ctx.exposure,
                 template=ctx.template,
                 audience=ctx.audience,
+                locale=ctx.locale,
             ),
             "input": prompts.review_message(
                 prompt=ctx.prompt,

@@ -34,6 +34,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from . import (
     audiences,
     drafts_store,
+    locales,
     media_bytes,
     media_formats,
     media_store,
@@ -60,6 +61,7 @@ class Details(BaseModel):
     """What a curator or agent says about a media item."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    locale: locales.MediaLocale | None = None
     alt_text: str = Field(default="", max_length=1000)
     caption: str = Field(default="", max_length=1000)
     source_url: str | None = Field(
@@ -80,6 +82,9 @@ class Attachment(BaseModel):
 
 class MediaView(BaseModel):
     id: str
+    locale: locales.MediaLocale | None
+    variant_of: str | None
+    other_locales: list[locales.MediaLocale | None]
     content_type: str
     byte_size: int
     content_version: int
@@ -102,6 +107,11 @@ class MediaView(BaseModel):
     url: str
     created_at: str
     created_by: str | None
+
+
+class MissingVariant(BaseModel):
+    description: str
+    locale: str
 
 
 class Offer(BaseModel):
@@ -161,11 +171,15 @@ def stale_reasons(
 def _view(
     row: sqlite3.Row,
     attached: Sequence[tuple[TargetKind, str]],
+    family: Sequence[str | None],
     config: product_settings.MediaSettings,
     now: datetime,
 ) -> MediaView:
     return MediaView(
         id=row["id"],
+        locale=row["locale"],
+        variant_of=row["variant_of"],
+        other_locales=[tag for tag in family if tag != row["locale"]],
         content_type=row["content_type"],
         byte_size=row["byte_size"],
         content_version=row["content_version"],
@@ -192,7 +206,11 @@ def views(rows: Sequence[sqlite3.Row]) -> list[MediaView]:
     conn = _conn()
     attached = media_store.attachments(conn, [row["id"] for row in rows])
     config, now = settings(), datetime.now(UTC)
-    return [_view(row, attached[row["id"]], config, now) for row in rows]
+    families = media_store.family_locales(conn, (_root(row) for row in rows))
+    return [
+        _view(row, attached[row["id"]], families.get(_root(row), ()), config, now)
+        for row in rows
+    ]
 
 
 def get(media_id: str) -> MediaView:
@@ -220,7 +238,7 @@ def library(show: LibraryFilter = "all", limit: int = 200) -> list[MediaView]:
     where = {
         "all": "1",
         "unattached": "NOT EXISTS (SELECT 1 FROM media_attachments a "
-        "WHERE a.media_id = m.id)",
+        "WHERE a.media_id = coalesce(m.variant_of, m.id))",
         "no_alt_text": "m.alt_text = ''",
         "unlabelled": "m.audiences IS NULL",
         "old": "1",
@@ -314,6 +332,24 @@ def _remove_bytes(key: BlobKey) -> None:
         logger.exception("could not remove the bytes of media %s", key.media_id)
 
 
+def _root(row: sqlite3.Row) -> str:
+    return str(row["variant_of"] or row["id"])
+
+
+def _check_locale(
+    conn: sqlite3.Connection, root: str, locale: str | None, media_id: str
+) -> None:
+    if locale is None and media_id != root:
+        raise ValueError("Choose a locale or mark this variant as language-neutral.")
+    if conn.execute(
+        "SELECT 1 FROM media_items WHERE coalesce(variant_of, id) = ? AND locale IS ? AND id != ?",
+        (root, locale, media_id),
+    ).fetchone():
+        raise ValueError(
+            f"This media already has a {locale} variant. Replace its file instead."
+        )
+
+
 def create(
     data: bytes,
     details: Details,
@@ -321,10 +357,13 @@ def create(
     origin: Origin,
     actor: str | None,
     attach: Sequence[tuple[TargetKind, str]] = (),
+    variant_of: str | None = None,
     claim: Callable[[sqlite3.Connection], None] | None = None,
 ) -> MediaView:
     """`claim` runs inside the transaction that writes the item and may
     refuse it by raising."""
+    if variant_of is not None and attach:
+        raise ValueError("A variant shares the original item’s attachments.")
     cleaned = _clean(data)
     for kind, target in attach:
         _require_target(kind, target)
@@ -338,12 +377,15 @@ def create(
             with store.transaction(conn):
                 if claim is not None:
                     claim(conn)
+                if variant_of is not None:
+                    variant_of = _root(_require(variant_of))
+                    _check_locale(conn, variant_of, details.locale, media_id)
                 conn.execute(
                     "INSERT INTO media_items (id, content_type, byte_size, sha256, "
                     "content_updated_at, alt_text, caption, origin, source_url, "
                     "product_version, captured_at, created_at, created_by, "
-                    "updated_at, updated_by) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "updated_at, updated_by, locale, variant_of) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         media_id,
                         cleaned.content_type,
@@ -360,6 +402,8 @@ def create(
                         actor,
                         now,
                         actor,
+                        details.locale,
+                        variant_of,
                     ),
                 )
                 for kind, target in attach:
@@ -427,12 +471,17 @@ def _key_or_none(row: sqlite3.Row) -> BlobKey | None:
 def update(media_id: str, details: Details, *, actor: str | None) -> MediaView:
     conn = _conn()
     with store.transaction(conn):
-        _require(media_id)
+        row = _require(media_id)
+        locale = (
+            details.locale if "locale" in details.model_fields_set else row["locale"]
+        )
+        _check_locale(conn, _root(row), locale, media_id)
         conn.execute(
-            "UPDATE media_items SET alt_text = ?, caption = ?, source_url = ?, "
+            "UPDATE media_items SET locale = ?, alt_text = ?, caption = ?, source_url = ?, "
             "product_version = ?, captured_at = ?, updated_at = ?, updated_by = ? "
             "WHERE id = ?",
             (
+                locale,
                 details.alt_text,
                 details.caption,
                 details.source_url,
@@ -511,19 +560,19 @@ def attach(
     _require_target(kind, target_id)
     conn = _conn()
     with store.transaction(conn):
-        _require(media_id)
-        _attach(conn, media_id, kind, target_id, actor, timestamps.now())
+        root = _root(_require(media_id))
+        _attach(conn, root, kind, target_id, actor, timestamps.now())
     return get(media_id)
 
 
 def detach(media_id: str, kind: TargetKind, target_id: str) -> MediaView:
     conn = _conn()
     with store.transaction(conn):
-        _require(media_id)
+        root = _root(_require(media_id))
         conn.execute(
             "DELETE FROM media_attachments WHERE media_id = ? AND target_kind = ? "
             "AND target_id = ?",
-            (media_id, kind, target_id),
+            (root, kind, target_id),
         )
     return get(media_id)
 
@@ -533,6 +582,24 @@ def delete(media_id: str) -> None:
     with _content_lock:
         with store.transaction(conn):
             key = _key_or_none(_require(media_id))
+            # The oldest surviving variant becomes the attachment owner.
+            successor = conn.execute(
+                "SELECT id FROM media_items WHERE variant_of = ? ORDER BY created_at, id LIMIT 1",
+                (media_id,),
+            ).fetchone()
+            if successor:
+                conn.execute(
+                    "UPDATE media_items SET variant_of = NULL WHERE id = ?",
+                    (successor["id"],),
+                )
+                conn.execute(
+                    "UPDATE media_items SET variant_of = ? WHERE variant_of = ?",
+                    (successor["id"], media_id),
+                )
+                conn.execute(
+                    "UPDATE media_attachments SET media_id = ? WHERE media_id = ?",
+                    (successor["id"], media_id),
+                )
             conn.execute("DELETE FROM media_items WHERE id = ?", (media_id,))
         if key is not None:
             _remove_bytes(key)
@@ -569,6 +636,7 @@ def _token_hash(token: str) -> str:
 
 
 class _UploadIntent(Details):
+    variant_of: str | None = None
     #: The item whose content the upload replaces; None creates one.
     replaces: str | None = None
 
@@ -579,6 +647,7 @@ def create_upload(
     actor: str | None,
     base_url: str,
     replaces: str | None = None,
+    variant_of: str | None = None,
 ) -> Upload:
     """A single-use link that turns the bytes posted to it into a media item
     with these details, or into new content for the item it `replaces`. The
@@ -587,6 +656,8 @@ def create_upload(
         _require(replaces)
     elif not details.alt_text:
         raise ValueError("Say what the media shows in alt_text.")
+    if variant_of is not None:
+        _check_locale(_conn(), _root(_require(variant_of)), details.locale, "")
     token = secrets.token_urlsafe(32)
     created = datetime.now(UTC)
     expires = timestamps.of(created + UPLOAD_TTL)
@@ -601,7 +672,7 @@ def create_upload(
             (
                 _token_hash(token),
                 _UploadIntent(
-                    **details.model_dump(), replaces=replaces
+                    **details.model_dump(), replaces=replaces, variant_of=variant_of
                 ).model_dump_json(),
                 actor,
                 timestamps.of(created),
@@ -655,7 +726,8 @@ def complete_upload(token: str, data: bytes) -> MediaView:
         )
     return create(
         data,
-        Details(**intent.model_dump(exclude={"replaces"})),
+        Details(**intent.model_dump(exclude={"replaces", "variant_of"})),
+        variant_of=intent.variant_of,
         origin="agent",
         actor=row["created_by"],
         claim=use_link,
@@ -669,9 +741,9 @@ def offers(
     statement_ids: Iterable[str],
     entity_ids: Iterable[str],
     audience: audiences.Audience | None,
-) -> list[Offer]:
-    """Media attached to these statements and concepts that the audience may
-    see and that says what it shows, for a writer to place."""
+    locale: str | None = None,
+) -> list[Offer | MissingVariant]:
+    """Choose one visible file per attachment family, or request a translation."""
     if not media_store.is_configured():
         return []
     conn = _conn()
@@ -686,17 +758,44 @@ def offers(
         ).items():
             for media_id in media_ids:
                 targets.setdefault(media_id, []).append(target)
-    return [
-        _offer(row, targets[row["id"]])
-        for row in media_store.get_many(conn, targets)
-        if row["alt_text"] and visible_to(row, audience)
-    ]
+    families: dict[str, dict[str | None, sqlite3.Row]] = {}
+    for row in media_store.get_many(conn, targets):
+        if row["alt_text"] and visible_to(row, audience):
+            families.setdefault(_root(row), {})[row["locale"]] = row
+
+    result: list[Offer | MissingVariant] = []
+    preferred = locales.preferences(locale) if locale else []
+    for variants in families.values():
+        if locale is None:
+            selected = next(
+                (r for r in variants.values() if r["variant_of"] is None),
+                variants.get("neutral"),
+            )
+        else:
+            selected = next(
+                (variants[tag] for tag in preferred if tag in variants),
+                None,
+            )
+            if selected is None:
+                source = next(iter(variants.values()))
+                result.append(
+                    MissingVariant(description=source["alt_text"], locale=locale)
+                )
+        if selected is not None:
+            result.append(_offer(selected, targets[selected["id"]]))
+    return result
+
+
+def matches_locale(row: sqlite3.Row, locale: str | None) -> bool:
+    return locale is None or row["locale"] in locales.preferences(locale)
 
 
 def placeable(
-    media_ids: Iterable[str], audience: audiences.Audience | None
+    media_ids: Iterable[str],
+    audience: audiences.Audience | None,
+    locale: str | None = None,
 ) -> dict[str, Offer]:
-    """Of these media, those the audience may see that say what they show."""
+    """Recheck the files already offered to a resuming documentation task."""
     if not media_store.is_configured():
         return {}
     conn = _conn()
@@ -705,7 +804,7 @@ def placeable(
     return {
         row["id"]: _offer(row, [target for _kind, target in attached[row["id"]]])
         for row in rows
-        if row["alt_text"] and visible_to(row, audience)
+        if row["alt_text"] and visible_to(row, audience) and matches_locale(row, locale)
     }
 
 
@@ -720,7 +819,7 @@ def _offer(row: sqlite3.Row, attached_to: list[str]) -> Offer:
 
 
 def published_files(
-    body: str, audience: tuple[str, bool] | None
+    body: str, audience: tuple[str, bool] | None, locale: str | None = None
 ) -> list[tuple[sqlite3.Row, bytes]]:
     """The media a body places, with its bytes, for publishing beside it.
     Raises `ValueError` naming what is missing or what `audience`, as
@@ -761,6 +860,10 @@ def published_files(
                 row, data = current, stored_bytes(current)
         if data is None:
             raise ValueError(f"The bytes of media {media_id} are missing.")
+        if not matches_locale(row, locale):
+            raise ValueError(
+                f"Media {media_id} does not match the profile locale {locale}. Revise the document before publishing."
+            )
         files.append((row, data))
     return files
 
@@ -853,9 +956,10 @@ def attach_applied(
     now = timestamps.now()
     with store.transaction(conn):
         existing = {
-            row["id"] for row in media_store.get_many(conn, (p[0] for p in pending))
+            row["id"]: _root(row)
+            for row in media_store.get_many(conn, (p[0] for p in pending))
         }
         for media_id, kind, target in pending:
             if media_id in existing:
-                _attach(conn, media_id, kind, target, actor, now)
+                _attach(conn, existing[media_id], kind, target, actor, now)
     return sum(1 for item in pending if item[0] in existing)
