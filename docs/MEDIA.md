@@ -103,6 +103,42 @@ archive without media leaves the instance's existing media untouched, and a
 fresh restore from one starts without media. See
 [Deployment](DEPLOYMENT.md#data-and-backups).
 
+## Localized media
+
+Set **Document locale** on a writing profile in **Settings → Documentation**.
+Use a language such as `nl`, optionally with a script or region such as
+`zh-Hant` or `nl-BE`. The writer and reviewer receive the locale for the
+document, including its alt text.
+
+In **Curate → Media**, use **Edit details** to tag an existing screenshot
+with its locale. Use **Add variant** to upload another version with its own
+alt text, caption and audience label. Attach or detach any version to change
+the attachments for all versions. Deleting a file leaves the other versions
+and their attachments intact.
+
+For a profile set to `nl-BE`, the writer gets the first available version
+with alt text that the audience may see, in this order.
+
+1. `nl-BE`
+2. `nl`
+3. **Language-neutral**, for example a diagram without text
+
+If none matches, the writer can request the picture with `image-wanted`.
+The writer gets no file ID for a different language. Files without a locale
+include existing uploads and stay available to profiles without a locale.
+These profiles use the original file, or a neutral variant if the original
+is unavailable to them.
+
+Documents keep the specific file ID selected during writing. Adding another
+variant leaves existing revisions unchanged. Revise a document to switch
+files. GitHub publishing rejects a file that conflicts with the current
+profile locale. Static exports omit the affected page and report why.
+
+For HTTP uploads and `create_media_upload`, set `locale` to a language tag
+or `neutral`. A real writer can set `variant_of` to any member’s ID to add
+a version. Each locale is unique within that group. Use `replace_content`
+to update a file already present.
+
 ## Web app
 
 The statement and concept pages list their media with alt text, caption,
@@ -135,7 +171,8 @@ Why a link rather than base64 in the tool call is in
 
 After each read a documentation run makes, the writer is told which media is
 attached to the statements (and, for the first message, the concept) it just
-read and is visible to the run's audience: id, alt text and caption. Items
+read, matches its locale and is visible to its audience. The writer receives
+the ID, alt text and caption. Items
 without alt text are not offered. The writer places one as
 
 ```markdown
@@ -172,7 +209,8 @@ version**, if that is set. The library's **Old** filter and the
 [knowledge health](KNOWLEDGE_HEALTH.md) count list them.
 
 A document is out of date when an image it places was replaced after the
-revision was written, was deleted, or is no longer visible to its audience.
+revision was written, was deleted, no longer matches the recorded locale,
+or is no longer visible to its audience.
 Its revision brief names the image and what to do.
 
 ## Out of scope

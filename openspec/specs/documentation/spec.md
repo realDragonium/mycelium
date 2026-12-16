@@ -6,12 +6,17 @@ Project accepted knowledge into audience-scoped, reviewed documents: writing pro
 ## Requirements
 
 ### Requirement: Writing profiles are guideline-set rows
-The system SHALL store each writing profile (guideline set) as prompt-store rows of type `guideline-set` named `<set>/<slot>`, where the slot is `guidance`, `exposure`, `audience`, `destinations`, one of the policy slots `maintenance`, `planning`, `plan_review`, `delivery`, `delivery_destination` and `recovery`, or a document type whose row is that type's template; any other slot name is a document type the set can write. The `destinations` row holds destination names, one per line.
+The system SHALL store writing profiles as `guideline-set` rows named `<set>/<slot>`. Profile settings use `guidance`, `exposure`, `audience`, `settings/locale`, `destinations`, `maintenance`, `planning`, `plan_review`, `delivery`, `delivery_destination` and `recovery`. Each other slot names a document type and holds its template. The `destinations` row holds one destination name per line.
 
 #### Scenario: Listing what a profile can write
 - **WHEN** the live rows are `billing-docs/guidance`, `billing-docs/exposure`, `billing-docs/how-to` and `billing-docs/reference`
 - **THEN** the catalogue offers profile `billing-docs` with document types `how-to` and `reference`
 - **AND** `guidance` and `exposure` are not offered as document types
+
+#### Scenario: Writing in a locale
+- **WHEN** a profile has locale `nl-BE` and a document template named `locale`
+- **THEN** the writer and reviewer receive `nl-BE` as the document language, including alt text
+- **AND** the catalogue keeps `locale` as a document type
 
 #### Scenario: Retired rows leave the catalogue
 - **WHEN** every row of a profile is retired
@@ -25,7 +30,7 @@ The system MUST refuse profile and template names that are blank, contain `/` or
 - **THEN** the save is refused and nothing is written
 
 ### Requirement: Profile save is versioned and conflict-checked
-The system SHALL save a profile through `PUT /api/documentation/profiles/{name}` with its guidance, exposure, audience, maintenance policy, templates and the profile `revision` the editor read; the save appends a new version only for slots whose text changed, retires slots the body no longer contains, and is refused with 409 when the stored profile revision differs. A save carrying no guidance, exposure, audience or template is refused.
+The system SHALL save a profile through `PUT /api/documentation/profiles/{name}` with its guidance, exposure, audience, optional locale, maintenance policy, templates and the profile `revision` the editor read; the save appends a new version only for slots whose text changed, retires slots the body no longer contains, and is refused with 409 when the stored profile revision differs. A save carrying no guidance, exposure, audience or template is refused.
 
 #### Scenario: Two editors save the same profile
 - **WHEN** two writers load profile `billing-docs` and the first saves a template change

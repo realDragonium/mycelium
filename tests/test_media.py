@@ -566,3 +566,92 @@ def test_an_instance_does_not_start_on_another_byte_store(tmp_path, monkeypatch)
 
     with pytest.raises(media_store.StoreMismatch):
         server.init(tmp_path)
+
+
+def test_media_variants_share_attachments_but_keep_their_own_audiences(client):
+    admin = _bearer("admin")
+    statement = _statement(client, admin, "A workspace export downloads as CSV.")
+    original = _upload(client, admin, statement, media_samples.png())
+    root = str(original["id"])
+
+    def variant(locale: str, alt: str) -> str:
+        response = client.post(
+            "/api/media",
+            headers=admin,
+            params={"variant_of": root, "locale": locale, "alt_text": alt},
+            content=media_samples.png(colour=1),
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["attachments"] == original["attachments"]
+        return str(response.json()["id"])
+
+    assert media.offers([statement], [], None, "nl") == [
+        media.MissingVariant(description="The export dialog", locale="nl")
+    ]
+    nl = variant("nl", "Uitvoer")
+    regional = variant("nl-nl", "Exporteren")
+    neutral = variant("neutral", "Export icon")
+    assert media.get(regional).locale == "nl-NL"
+    assert media.get(root).other_locales == ["neutral", "nl", "nl-NL"]
+    assert media.library("unattached") == []
+
+    def selected(locale: str | None, audience: audiences.Audience | None = None) -> str:
+        [offer] = media.offers([statement], [], audience, locale)
+        assert isinstance(offer, media.Offer)
+        return offer.id
+
+    assert selected(None) == root
+    assert selected("nl-NL") == regional
+    assert selected("nl-BE") == nl
+    assert selected("fr") == neutral
+    external = audiences.resolve("external-technical", audiences.live())
+    assert external
+    assert media.offers([statement], [], external, "nl-NL") == []
+    media.set_label(nl, [external.id], curator="curator")
+    assert selected("nl-NL", external) == nl
+    assert set(media.placeable([root, nl, regional, neutral], external, "nl-NL")) == {
+        nl
+    }
+    assert media.placeable([nl], external, "de") == {}
+
+    media.detach(regional, "statement", statement)
+    assert media.for_target("statement", statement) == []
+    media.attach(nl, "statement", statement, actor="writer")
+    media.delete(root)
+    assert {item.id for item in media.for_target("statement", statement)} == {
+        nl,
+        regional,
+        neutral,
+    }
+    assert selected("nl-NL") == regional
+
+
+def test_variant_upload_link_and_publication_check_the_locale(client):
+    writer = _bearer("writer")
+    statement = _statement(client, writer, "Invoices can be exported as CSV.")
+    source = _upload(client, writer, statement, media_samples.png())
+    request = {"alt_text": "Facturen", "locale": "nl", "variant_of": source["id"]}
+    assert (
+        client.post(
+            "/create-media-upload", headers=_bearer("drafter"), json=request
+        ).status_code
+        == 403
+    )
+    link = client.post("/create-media-upload", headers=writer, json=request)
+    assert link.status_code == 200, link.text
+    data = media_samples.png(colour=2)
+    done = client.post(link.json()["upload_url"], content=data)
+    item = media.get(done.json()["media_id"])
+    assert item.variant_of == source["id"] and item.locale == "nl"
+    body = f"![Facturen](media:{item.id})"
+    assert media.published_files(body, None, "nl-NL")[0][1] == data
+    with pytest.raises(ValueError, match="locale de"):
+        media.published_files(body, None, "de")
+    with pytest.raises(ValueError, match="already has"):
+        media.update(
+            str(source["id"]),
+            media.Details(alt_text="Facturen", locale="NL"),
+            actor="writer",
+        )
+    with pytest.raises(ValueError, match="language tag"):
+        media.Details(alt_text="Facturen", locale="nl/BE")

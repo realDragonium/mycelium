@@ -28,6 +28,9 @@ EXPOSURE_SLOT = "exposure"
 #: writes for the default internal audience.
 AUDIENCE_SLOT = "audience"
 
+# A slash cannot occur in a template name. Existing templates named "locale" stay usable.
+LOCALE_SLOT = "settings/locale"
+
 #: The set-wide maintenance slot: its text is the policy for documents that
 #: went out of date (see `mycelium.document_maintenance`). A set without one
 #: is maintained by hand.
@@ -71,6 +74,7 @@ NON_TYPE_SLOTS = frozenset(
         GUIDANCE_SLOT,
         EXPOSURE_SLOT,
         AUDIENCE_SLOT,
+        LOCALE_SLOT,
         MAINTENANCE_SLOT,
         PLANNING_SLOT,
         PLAN_REVIEW_SLOT,

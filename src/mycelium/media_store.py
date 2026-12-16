@@ -53,7 +53,9 @@ CREATE TABLE IF NOT EXISTS media_items (
     created_at          TEXT NOT NULL,
     created_by          TEXT,
     updated_at          TEXT NOT NULL,
-    updated_by          TEXT
+    updated_by          TEXT,
+    locale              TEXT,
+    variant_of          TEXT REFERENCES media_items(id) DEFERRABLE INITIALLY DEFERRED
 );
 -- Where builds before the byte store kept the bytes. Nothing is written
 -- here, and startup empties it into the byte store.
@@ -124,6 +126,17 @@ def reset() -> None:
 
 def migrate(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(media_items)")}
+    if "locale" not in columns:
+        conn.execute("ALTER TABLE media_items ADD COLUMN locale TEXT")
+    if "variant_of" not in columns:
+        conn.execute(
+            "ALTER TABLE media_items ADD COLUMN variant_of TEXT REFERENCES media_items(id) DEFERRABLE INITIALLY DEFERRED"
+        )
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS media_locales ON media_items "
+        "(coalesce(variant_of, id), coalesce(locale, ''))"
+    )
     conn.commit()
 
 
@@ -266,6 +279,23 @@ def label(row: sqlite3.Row) -> list[str] | None:
     return [str(item) for item in value] if isinstance(value, list) else []
 
 
+def family_locales(
+    conn: sqlite3.Connection, roots: Iterable[str]
+) -> dict[str, list[str | None]]:
+    wanted = sorted(set(roots))
+    found: dict[str, list[str | None]] = {}
+    for offset in range(0, len(wanted), 500):
+        chunk = wanted[offset : offset + 500]
+        for row in conn.execute(
+            "SELECT coalesce(variant_of, id) AS root, locale FROM media_items "
+            f"WHERE coalesce(variant_of, id) IN ({', '.join('?' for _ in chunk)}) "
+            "ORDER BY locale",
+            chunk,
+        ):
+            found.setdefault(row["root"], []).append(row["locale"])
+    return found
+
+
 def attachments(
     conn: sqlite3.Connection, media_ids: Sequence[str]
 ) -> dict[str, list[tuple[TargetKind, str]]]:
@@ -273,8 +303,9 @@ def attachments(
     for offset in range(0, len(media_ids), 500):
         chunk = list(media_ids[offset : offset + 500])
         for row in conn.execute(
-            "SELECT media_id, target_kind, target_id FROM media_attachments "
-            f"WHERE media_id IN ({', '.join('?' for _ in chunk)}) "
+            "SELECT m.id AS media_id, a.target_kind, a.target_id FROM media_items m "
+            "JOIN media_attachments a ON a.media_id = coalesce(m.variant_of, m.id) "
+            f"WHERE m.id IN ({', '.join('?' for _ in chunk)}) "
             "ORDER BY attached_at, target_id",
             chunk,
         ):
@@ -292,9 +323,10 @@ def attached_to(
     for offset in range(0, len(target_ids), 500):
         chunk = list(target_ids[offset : offset + 500])
         for row in conn.execute(
-            "SELECT media_id, target_id FROM media_attachments "
+            "SELECT m.id AS media_id, a.target_id FROM media_attachments a "
+            "JOIN media_items m ON a.media_id = coalesce(m.variant_of, m.id) "
             f"WHERE target_kind = ? AND target_id IN ({', '.join('?' for _ in chunk)}) "
-            "ORDER BY attached_at, media_id",
+            "ORDER BY attached_at, a.media_id, m.created_at, m.id",
             (kind, *chunk),
         ):
             found.setdefault(str(row["target_id"]), []).append(str(row["media_id"]))

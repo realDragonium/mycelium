@@ -174,6 +174,7 @@ export const isMediaFilter = (value: string): value is MediaFilter => (MEDIA_FIL
 export type MediaTargetKind = 'statement' | 'entity';
 export interface MediaAttachment { kind: MediaTargetKind; id: string }
 export interface MediaView {
+  locale: string | null; variant_of: string | null; other_locales: (string | null)[];
   id: string; content_type: string; byte_size: number; content_version: number; content_updated_at: string;
   alt_text: string; caption: string; origin: 'uploaded' | 'agent' | 'captured';
   source_url: string | null; product_version: string | null; captured_at: string | null;
@@ -182,6 +183,7 @@ export interface MediaView {
   url: string; created_at: string; created_by: string | null;
 }
 export interface MediaDetails {
+  locale: string | null;
   alt_text: string; caption: string; source_url: string | null; product_version: string | null; captured_at: string | null;
 }
 
@@ -189,8 +191,10 @@ export const media = {
   library: (show: MediaFilter, signal?: AbortSignal) => getJSON<MediaView[]>(`/api/media?show=${enc(show)}`, signal),
   attached: (kind: MediaTargetKind, id: string, signal?: AbortSignal) =>
     postJSON<MediaView[]>('/list-media', kind === 'statement' ? { statement_id: id } : { entity_id: id }, signal),
-  upload: (file: File, details: MediaDetails, target?: MediaAttachment) => {
+  upload: (file: File, details: MediaDetails, target?: MediaAttachment, variantOf?: string) => {
     const params = new URLSearchParams({ alt_text: details.alt_text, caption: details.caption });
+    if (variantOf) params.set('variant_of', variantOf);
+    if (details.locale) params.set('locale', details.locale);
     if (details.source_url) params.set('source_url', details.source_url);
     if (details.product_version) params.set('product_version', details.product_version);
     if (details.captured_at) params.set('captured_at', details.captured_at);

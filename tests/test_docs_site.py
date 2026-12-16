@@ -29,13 +29,22 @@ from mycelium import (
     auth,
     docs_store,
     drafts_store,
+    guidelines,
     media_bytes,
     media_store,
     prompt_store,
     store,
 )
 from mycelium.audiences import Audience
-from mycelium.docgen import autolink, flows, reads, render, site, site_search
+from mycelium.docgen import (
+    autolink,
+    flows,
+    publication,
+    reads,
+    render,
+    site,
+    site_search,
+)
 from mycelium.docgen.schema import StoredFlow
 from mycelium.http import create_app
 from mycelium.http.authentication import AuthMiddleware
@@ -651,6 +660,39 @@ def test_placed_media_is_copied_and_referenced_beside_the_pages(
         '<img src="../media/med_000000000001.png" alt="The dialog" loading="lazy">'
         in (tmp_path / "site" / PAGE / "dialog.html").read_text()
     )
+
+
+def test_exports_check_the_current_profile_locale(db, docs, media_db):  # noqa: F811
+    corpus = _corpus(db)
+    _image(media_db, "med_000000000001")
+    media_db.execute("UPDATE media_items SET locale = 'en'")
+    document = _document(
+        docs, corpus, "Dialoog", "![Het venster](media:med_000000000001)"
+    )
+    prompts = prompt_store.connect(":memory:")
+    prompt_store.migrate(prompts)
+    prompt_store.use_connection(prompts)
+    try:
+        prompt_store.save(
+            prompts,
+            type="guideline-set",
+            name=f"{PROFILE}/{guidelines.LOCALE_SLOT}",
+            text="nl-NL",
+        )
+        with pytest.raises(ValueError, match="locale nl-NL"):
+            publication.publish(docs, document, "github")
+        files, result = site.build_site(db, docs, profile=PROFILE, audience=INTERNAL)
+        assert "locale nl-NL" in result.left_out[0].reason
+        assert "media/med_000000000001.png" not in files
+
+        media_db.execute("UPDATE media_items SET locale = 'nl'")
+        files, result = site.build_site(db, docs, profile=PROFILE, audience=INTERNAL)
+        assert not result.left_out
+        assert b'<html lang="nl-NL">' in files[f"{PAGE}/dialoog.html"]
+        assert files["media/med_000000000001.png"] == media_samples.png()
+    finally:
+        prompt_store.reset()
+        prompts.close()
 
 
 def test_a_placed_recording_is_a_player_on_its_page(

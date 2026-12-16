@@ -39,7 +39,7 @@ from .schema import FlowDefinition, RefusedDraft, ReviewFinding, StoredFlow
 
 if TYPE_CHECKING:
     from ..audiences import Audience
-    from ..media import Offer
+    from ..media import MissingVariant, Offer
     from .reads import ConceptContext, ExistingPage
     from .trace import ReviewNote
 
@@ -309,6 +309,7 @@ def build_system_prompt(
     exposure: str | None,
     template: str | None,
     audience: Audience | None = None,
+    locale: str | None = None,
 ) -> str:
     """The base protocol, the loaded doctrine, then the guideline set — each
     delimited so the model can tell which is which when they disagree.
@@ -320,6 +321,8 @@ def build_system_prompt(
     if doctrine:
         out += _DOCTRINE_HEADER + doctrine + _DOCTRINE_FOOTER
     out += _guideline_block(guideline_set, document_type, guidance, exposure, template)
+    if locale:
+        out += f"\n\nWrite the document, including all alt text and image requests, in locale {locale}.\n"
     return out + _audience_block(audience) if audience is not None else out
 
 
@@ -331,6 +334,7 @@ def build_review_system_prompt(
     exposure: str | None,
     template: str | None,
     audience: Audience | None = None,
+    locale: str | None = None,
 ) -> str:
     """The independent review protocol and only the rules it judges.
 
@@ -355,6 +359,10 @@ def build_review_system_prompt(
             "separately."
         )
     parts = [_REVIEW_PROTOCOL.format(checks=checks, instructions=instructions)]
+    if locale:
+        parts.append(
+            f"\n\nCheck conformance with locale {locale}, including the document’s alt text.\n"
+        )
     if audience is not None:
         parts.append(
             f"\n\n=== AUDIENCE `{audience.name}` ({audience.scope}) ===\n"
@@ -807,6 +815,13 @@ def _media_line(item: Offer) -> str:
     return (
         f"- `{item.id}` ({item.content_type}). Alt text: "
         f"{json.dumps(item.alt_text, ensure_ascii=False)}.{caption}"
+    )
+
+
+def missing_variant_note(item: MissingVariant) -> str:
+    return (
+        f"\n\nNo media in {item.locale} for {json.dumps(item.description, ensure_ascii=False)}. "
+        "If needed here, request it with ![description in the document language](image-wanted)."
     )
 
 

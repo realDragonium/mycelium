@@ -1600,7 +1600,7 @@ class FakeMedia:
         )
         self.asked: list[tuple[list[str], list[str]]] = []
 
-    def offers(self, statement_ids, entity_ids, audience):
+    def offers(self, statement_ids, entity_ids, audience, locale=None):
         self.asked.append((sorted(statement_ids), sorted(entity_ids)))
         return [self.offer] if "stm_1" in statement_ids else []
 
@@ -1659,3 +1659,34 @@ def test_media_is_offered_once_however_often_its_statement_is_read(kb_set):
 
     read = client.calls[1]["messages"][-1]["content"][0]["content"]
     assert "AVAILABLE MEDIA" not in read
+
+
+def test_profile_locale_reaches_writer_media_lookup_and_review(kb_set):
+    from mycelium import documentation_profiles
+
+    _save_set(kb_set, "kb-authoring", {guidelines.LOCALE_SLOT: "nl-NL"})
+
+    class MissingDutch:
+        def offers(self, statement_ids, entity_ids, audience, locale=None):
+            assert locale == "nl-NL"
+            return [media.MissingVariant(description="SSO settings", locale=locale)]
+
+    client = FakeAnthropic(
+        [
+            _emit(body="# SSO\n\n![De instellingen voor SSO](image-wanted)\n"),
+            _review_ok(),
+        ]
+    )
+    result = _run(
+        client,
+        media_lookup=MissingDutch(),
+        profiles=documentation_profiles.capture(),
+        scope_reader=_everything_visible,
+        guideline_set="kb-authoring",
+        document_type="how-to",
+    )
+    assert isinstance(result, DocumentWritten)
+    opening = _content_text(client.calls[0]["messages"][0]["content"])
+    assert "No media in nl-NL" in opening and "image-wanted" in opening
+    assert "AVAILABLE MEDIA" not in opening
+    assert all("nl-NL" in _content_text(call["system"]) for call in client.calls)

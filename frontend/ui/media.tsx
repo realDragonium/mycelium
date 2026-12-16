@@ -17,9 +17,10 @@ const FILTERS: { id: MediaFilter; label: string }[] = [
   { id: 'old', label: 'Old' },
 ];
 
-interface DetailsDraft { alt_text: string; caption: string; source_url: string; product_version: string; captured_at: string }
+interface DetailsDraft { locale: string; alt_text: string; caption: string; source_url: string; product_version: string; captured_at: string }
 
 const detailsOf = (item?: MediaView): DetailsDraft => ({
+  locale: item?.locale || '',
   alt_text: item?.alt_text || '',
   caption: item?.caption || '',
   source_url: item?.source_url || '',
@@ -28,6 +29,7 @@ const detailsOf = (item?: MediaView): DetailsDraft => ({
 });
 
 const detailsBody = (draft: DetailsDraft): MediaDetails => ({
+  locale: draft.locale.trim() || null,
   alt_text: draft.alt_text.trim(),
   caption: draft.caption.trim(),
   source_url: draft.source_url.trim() || null,
@@ -37,13 +39,21 @@ const detailsBody = (draft: DetailsDraft): MediaDetails => ({
 
 const canEditMedia = (me: ReturnType<typeof useMe>) => !!me && (me.role === 'writer' || me.role === 'admin');
 
-function DetailsFields({ value, onChange, file }: {
+function DetailsFields({ value, onChange, file, variant }: {
+  variant?: boolean;
   value: DetailsDraft; onChange: (value: DetailsDraft) => void; file?: { required: boolean; onChange: (file: File | null) => void };
 }) {
   const change = (key: keyof DetailsDraft, next: string) => onChange({ ...value, [key]: next });
   return <div className="field-grid">
     {file && <label className="field"><span>File</span><input className="input" type="file" accept={ACCEPT} required={file.required} onChange={event => file.onChange(event.target.files?.[0] || null)} /></label>}
     <label className="field"><span>Alt text</span><input className="input" required maxLength={1000} value={value.alt_text} onChange={event => change('alt_text', event.target.value)} /></label>
+    <div className="field">
+      <label className="field"><span>Media locale</span>
+        <input className="input" placeholder="e.g. nl or en-GB" required={variant} disabled={value.locale === 'neutral'} value={value.locale === 'neutral' ? '' : value.locale} onChange={event => change('locale', event.target.value)} />
+      </label>
+      <label className="check small"><input type="checkbox" checked={value.locale === 'neutral'} onChange={event => change('locale', event.target.checked ? 'neutral' : '')} />Language-neutral</label>
+      {!variant && <span className="hint">Leave blank for profiles without a locale only.</span>}
+    </div>
     <label className="field"><span>Caption</span><input className="input" maxLength={1000} value={value.caption} onChange={event => change('caption', event.target.value)} /></label>
     <label className="field"><span>Source URL</span><input className="input" type="url" maxLength={1000} value={value.source_url} onChange={event => change('source_url', event.target.value)} /></label>
     <label className="field"><span>Product version</span><input className="input" maxLength={100} value={value.product_version} onChange={event => change('product_version', event.target.value)} /></label>
@@ -79,7 +89,7 @@ function DetailsEditor({ item, onSaved, onCancel }: { item: MediaView; onSaved: 
     finally { setBusy(false); }
   };
   return <form className="subcard" onSubmit={save}><fieldset disabled={busy}>
-    <DetailsFields value={draft} onChange={setDraft} />
+    <DetailsFields value={draft} onChange={setDraft} variant={!!item.variant_of} />
     {error && <Notice tone="error">{error}</Notice>}
     <div className="row gap-sm"><button className="btn primary sm" type="submit" disabled={!draft.alt_text.trim()}>{busy ? 'Saving…' : 'Save details'}</button><button className="btn ghost sm" type="button" onClick={onCancel}>Cancel</button></div>
   </fieldset></form>;
@@ -153,18 +163,20 @@ function AttachForm({ item, onSaved, onCancel }: { item: MediaView; onSaved: () 
   </form>;
 }
 
+const localeName = (locale: string | null) => locale === 'neutral' ? 'Language-neutral' : locale || 'Unspecified';
+
 function Attachments({ item, editable, onDetach }: { item: MediaView; editable: boolean; onDetach: (target: MediaAttachment) => void }) {
   if (!item.attachments.length) return <span className="muted">Unattached</span>;
   return <span className="media-attachments">{item.attachments.map(target => <span key={`${target.kind}:${target.id}`}>
     <Link to={{ view: target.kind, id: target.id }}>{target.kind === 'entity' ? 'Concept' : 'Statement'} {target.id}</Link>
-    {editable && <button className="link-btn" type="button" onClick={() => onDetach(target)}>detach</button>}
+    {editable && <button className="link-btn" type="button" onClick={() => onDetach(target)}>{item.other_locales.length ? 'detach all variants' : 'detach'}</button>}
   </span>)}</span>;
 }
 
 function MediaItem({ item, audiences, editable, admin, library, panelTarget, onChanged }: {
   item: MediaView; audiences: AudienceRef[]; editable: boolean; admin: boolean; library: boolean; panelTarget?: MediaAttachment; onChanged: () => void;
 }) {
-  const [open, setOpen] = useState<'details' | 'replace' | 'audiences' | 'attach' | null>(null);
+  const [open, setOpen] = useState<'details' | 'replace' | 'audiences' | 'attach' | 'variant' | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const act = async (work: () => Promise<unknown>) => {
@@ -184,6 +196,9 @@ function MediaItem({ item, audiences, editable, admin, library, panelTarget, onC
       <p className={`media-alt${item.alt_text ? '' : ' missing'}`}>{item.alt_text || 'No alt text'}</p>
       {item.caption && <p className="media-caption">{item.caption}</p>}
       <dl className="media-meta">
+        <dt>Locale</dt><dd>{localeName(item.locale)}</dd>
+        {item.other_locales.length > 0 && <><dt>Also in</dt><dd>{item.other_locales.map(localeName).join(', ')}</dd></>}
+        {item.variant_of && <><dt>Variant of</dt><dd><code>{item.variant_of}</code></dd></>}
         <dt>Audience</dt><dd><AudienceLabel item={item} audiences={audiences} /></dd>
         {item.source_url && <><dt>Source</dt><dd><a href={item.source_url} target="_blank" rel="noreferrer">{item.source_url}</a></dd></>}
         {item.product_version && <><dt>Version</dt><dd>{item.product_version}</dd></>}
@@ -195,14 +210,16 @@ function MediaItem({ item, audiences, editable, admin, library, panelTarget, onC
       {error && <Notice tone="error">{error}</Notice>}
       {editable && !open && <div className="media-actions row gap-sm wrap">
         <button className="btn ghost sm" type="button" disabled={busy} onClick={() => setOpen('details')}>Edit details</button>
+        <button className="btn ghost sm" type="button" disabled={busy} onClick={() => setOpen('variant')}>Add variant</button>
         <button className="btn ghost sm" type="button" disabled={busy} onClick={() => setOpen('replace')}>Replace file</button>
         <button className="btn ghost sm" type="button" disabled={busy} onClick={() => setOpen('audiences')}>Audience label</button>
         {item.content_changed_at && item.audiences !== null && <button className="btn sm" type="button" disabled={busy} onClick={() => void act(() => media.confirmLabel(item.id))}>Confirm label</button>}
         {library
-          ? <button className="btn ghost sm" type="button" disabled={busy} onClick={() => setOpen('attach')}>Attach to…</button>
-          : panelTarget && <button className="btn ghost sm" type="button" disabled={busy} onClick={() => void act(() => media.detach(item.id, panelTarget))}>Detach</button>}
+          ? <button className="btn ghost sm" type="button" disabled={busy} onClick={() => setOpen('attach')}>{item.other_locales.length ? 'Attach all variants to…' : 'Attach to…'}</button>
+          : panelTarget && <button className="btn ghost sm" type="button" disabled={busy} onClick={() => void act(() => media.detach(item.id, panelTarget))}>{item.other_locales.length ? 'Detach all variants' : 'Detach'}</button>}
         {admin && <button className="btn danger sm" type="button" disabled={busy} onClick={remove}>Delete</button>}
       </div>}
+      {open === 'variant' && <UploadForm variantOf={item.variant_of || item.id} onUploaded={changed} onCancel={() => setOpen(null)} />}
       {open === 'details' && <DetailsEditor item={item} onSaved={changed} onCancel={() => setOpen(null)} />}
       {open === 'replace' && <ReplaceForm item={item} onSaved={changed} onCancel={() => setOpen(null)} />}
       {open === 'audiences' && <AudienceEditor item={item} audiences={audiences} onSaved={changed} onCancel={() => setOpen(null)} />}
@@ -211,7 +228,7 @@ function MediaItem({ item, audiences, editable, admin, library, panelTarget, onC
   </article>;
 }
 
-function UploadForm({ target, onUploaded }: { target?: MediaAttachment; onUploaded: () => void }) {
+function UploadForm({ target, variantOf, onUploaded, onCancel }: { target?: MediaAttachment; variantOf?: string; onUploaded: () => void; onCancel?: () => void }) {
   const [draft, setDraft] = useState(detailsOf);
   useUnsavedChanges(JSON.stringify(draft) !== JSON.stringify(detailsOf()));
   const [file, setFile] = useState<File | null>(null);
@@ -224,16 +241,18 @@ function UploadForm({ target, onUploaded }: { target?: MediaAttachment; onUpload
     if (!file) return;
     setBusy(true); setError(null);
     try {
-      await media.upload(file, detailsBody(draft), target);
+      await media.upload(file, detailsBody(draft), target, variantOf);
       setDraft(detailsOf()); setFile(null); form.current?.reset(); onUploaded();
     } catch (cause) { setError(errorMessage(cause)); }
     finally { setBusy(false); }
   };
-  return <form ref={form} className="card media-upload" onSubmit={save}><fieldset disabled={busy}>
-    <h2>Upload media</h2>
-    <DetailsFields value={draft} onChange={setDraft} file={{ required: true, onChange: setFile }} />
+  return <form ref={form} className={variantOf ? 'subcard media-upload' : 'card media-upload'} onSubmit={save}><fieldset disabled={busy}>
+    <h2>{variantOf ? 'Add variant' : 'Upload media'}</h2>
+    {variantOf && <p className="hint">Shares attachments with {variantOf}. Set the audience separately after uploading.</p>}
+    <DetailsFields variant={!!variantOf} value={draft} onChange={setDraft} file={{ required: true, onChange: setFile }} />
     {error && <Notice tone="error">{error}</Notice>}
-    <button className="btn primary" type="submit" disabled={!file || !draft.alt_text.trim()}>{busy ? 'Uploading…' : 'Upload'}</button>
+    <div className="row gap-sm"><button className="btn primary" type="submit" disabled={!file || !draft.alt_text.trim()}>{busy ? 'Uploading…' : 'Upload'}</button>
+    {onCancel && <button type="button" className="btn ghost" onClick={onCancel}>Cancel</button>}</div>
   </fieldset></form>;
 }
 

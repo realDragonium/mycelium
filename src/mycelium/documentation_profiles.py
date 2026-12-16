@@ -13,7 +13,16 @@ from typing import Literal, cast, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from . import ai_prompts, audiences, auth, errors, guidelines, prompt_store, store
+from . import (
+    ai_prompts,
+    audiences,
+    auth,
+    errors,
+    guidelines,
+    locales,
+    prompt_store,
+    store,
+)
 from .audiences import Audience
 
 INSTRUCTIONS = ai_prompts.ACTIONS
@@ -91,6 +100,7 @@ class ProfileBody(Model):
     #: The audience id this profile writes for; None writes for the default
     #: internal audience.
     audience: str | None = None
+    locale: locales.Locale | None = None
     maintenance: Maintenance = "manual"
     planning: Planning = "off"
     plan_review: PlanReview = "person"
@@ -205,6 +215,7 @@ class ProfileSnapshot:
     delivery_destination: str = ""
     recovery: Recovery = "person"
     destinations: tuple[str, ...] = ()
+    locale: str | None = None
 
     def may_publish_to(self, destination: str) -> bool:
         return not self.destinations or destination in self.destinations
@@ -214,6 +225,9 @@ class ProfileSnapshot:
 class CatalogueSnapshot:
     profiles: tuple[ProfileSnapshot, ...]
     audiences: tuple[Audience, ...] = ()
+
+    def locale(self, set_name: str) -> str | None:
+        return next((p.locale for p in self.profiles if p.name == set_name), None)
 
     def audience(self, set_name: str) -> Audience | None:
         """The audience a profile writes for; None when the profile does not
@@ -311,6 +325,7 @@ def capture(conn: sqlite3.Connection | None = None) -> CatalogueSnapshot:
                 _text(slots.get(guidelines.DELIVERY_DESTINATION_SLOT)),
                 recovery(slots.get(guidelines.RECOVERY_SLOT)),
                 destinations(slots.get(guidelines.DESTINATIONS_SLOT)),
+                _text(slots.get(guidelines.LOCALE_SLOT)) or None,
             )
             for name, slots in sorted(grouped.items())
         ),
@@ -425,6 +440,7 @@ def _profile(
         guidance=live.get("guidance", ""),
         exposure=live.get("exposure", ""),
         audience=chosen,
+        locale=live.get(guidelines.LOCALE_SLOT) or None,
         maintenance=maintenance(live.get(guidelines.MAINTENANCE_SLOT)),
         planning=planning(live.get(guidelines.PLANNING_SLOT)),
         plan_review=plan_review(live.get(guidelines.PLAN_REVIEW_SLOT)),
@@ -472,6 +488,7 @@ class ProfileBrief(Model):
     revision: str
     #: The audience the profile writes for; None when it was retired.
     audience: AudienceBrief | None
+    locale: locales.Locale | None
     guidance: str
     exposure: str
     templates: tuple[Template, ...]
@@ -513,6 +530,7 @@ def brief(
         name=profile.name,
         revision=profile.revision,
         audience=audience_brief(audience),
+        locale=profile.locale,
         guidance=profile.guidance,
         exposure=profile.exposure,
         templates=tuple(
@@ -649,6 +667,7 @@ def save(name: str, request: SaveProfile, principal: auth.Principal) -> Profile:
         # Going back to manual rewrites the slot rather than retiring it, so
         # it needs no more than the writer who turned automation on.
         for slot, value, default in (
+            (guidelines.LOCALE_SLOT, request.locale or "", ""),
             (guidelines.MAINTENANCE_SLOT, request.maintenance, "manual"),
             (guidelines.PLANNING_SLOT, request.planning, "off"),
             (guidelines.PLAN_REVIEW_SLOT, request.plan_review, "person"),
@@ -759,13 +778,14 @@ def validate_key(type: str, name: str) -> tuple[str, str]:
         if not separator:
             raise ValueError(
                 "Guideline names must use profile/template, profile/guidance, "
-                "profile/exposure, profile/audience, profile/maintenance, "
+                "profile/exposure, profile/audience, profile/settings/locale, profile/maintenance, "
                 "profile/planning, profile/plan_review, profile/delivery, "
                 "profile/delivery_destination, profile/recovery or "
                 "profile/destinations."
             )
         _part(profile)
-        _part(slot)
+        if slot != guidelines.LOCALE_SLOT:
+            _part(slot)
     return type, name
 
 
@@ -796,6 +816,8 @@ def save_text(
         raise ValueError("Text is required.")
     if _is_admin_slot(type, name):
         _authorize(principal, "admin")
+    if type == guidelines.TYPE and name.partition("/")[2] == guidelines.LOCALE_SLOT:
+        text = locales.normalize(text)
     if _is_audience_slot(type, name):
         if audiences.resolve(text.strip(), audiences.live()) is None:
             raise ValueError(f"Audience {text.strip()!r} is not live.")

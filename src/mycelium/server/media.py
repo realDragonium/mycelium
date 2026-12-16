@@ -12,7 +12,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter
 
-from .. import auth, media, store
+from .. import auth, locales, media, store
 from ..media_store import TargetKind
 from ..runtime import caller, db
 from .registry import tool
@@ -56,6 +56,8 @@ def create_media_upload(
     source_url: str | None = None,
     product_version: str | None = None,
     captured_at: str | None = None,
+    locale: locales.MediaLocale | None = None,
+    variant_of: str | None = None,
 ) -> media.Upload:
     """Get a single-use link to upload a screenshot (PNG, JPEG, WebP, GIF)
     or short recording (MP4, WebM) of the product. POST the file's bytes to
@@ -67,12 +69,18 @@ def create_media_upload(
     `alt_text` says what the media shows, for readers who cannot see it and
     for the AI that writes documents from it. `source_url` is the page it was
     captured on, `product_version` the version or commit, `captured_at` the
-    ISO date. The upload is unlabelled, so only internal audiences see it
+    ISO date. Set locale to a language tag (nl-NL) or "neutral" for
+    language-independent media. Real writers can set variant_of to a media
+    id to share its attachments while retaining a separate audience label.
+    The upload is unlabelled, so only internal audiences see it
     until a curator labels it. Size limits are in `max_bytes`.
     """
     principal = auth.current_principal.get()
+    if variant_of is not None and not auth.principal_has_real_role(caller(), "writer"):
+        raise auth.RoleRequired("adding a variant requires the writer role")
     return media.create_upload(
         media.Details(
+            locale=locale,
             alt_text=alt_text,
             caption=caption,
             source_url=source_url,
@@ -80,6 +88,7 @@ def create_media_upload(
             captured_at=captured_at,
         ),
         actor=principal.id if principal is not None else None,
+        variant_of=variant_of,
         base_url=_base_url(),
     )
 
@@ -155,7 +164,7 @@ def edit_media(request: MediaEdit) -> dict[str, JsonValue]:
     live. Real writers and admins only; `delete` needs a real admin.
 
     `details` replaces alt_text, caption, source_url, product_version and
-    captured_at (alt text is required); `label` sets the audiences that may
+    captured_at (alt text is required) and optionally sets locale; `label` sets the audiences that may
     see it (null for internal audiences only); `confirm_label` keeps the
     label after the content changed; `attach` and `detach` link it to a
     statement or concept (`kind`, `target_id`); `replace_content` returns a
@@ -176,7 +185,9 @@ def _edit(request: MediaEdit) -> BaseModel:
     if isinstance(request, EditDetails):
         return update_details(
             request.media_id,
-            media.Details(**request.model_dump(exclude={"action", "media_id"})),
+            media.Details(
+                **request.model_dump(exclude={"action", "media_id"}, exclude_unset=True)
+            ),
             actor,
         )
     if isinstance(request, Relabel):

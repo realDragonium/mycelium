@@ -140,7 +140,8 @@ class MediaLookup(Protocol):
         statement_ids: Iterable[str],
         entity_ids: Iterable[str],
         audience: Audience | None,
-    ) -> list[media.Offer]: ...
+        locale: str | None = None,
+    ) -> list[media.Offer | media.MissingVariant]: ...
 
 
 def run_docgen(
@@ -214,6 +215,7 @@ def run_docgen(
             anchor_entity_id=anchor_entity_id,
             run_id=run_id,
             on_progress=on_progress,
+            load_locale=profiles.locale if profiles is not None else None,
             load_audience=profiles.audience if profiles is not None else None,
             scope_reader=scope_reader or _scope_reader,
             review_notes=review_notes,
@@ -323,6 +325,7 @@ class _RunContext:
     #: What the run's audience may see; None when the run is not scoped.
     visible_ids: frozenset[str] | None = None
     audience: Audience | None = None
+    locale: str | None = None
     successful_reads: int = 0
     gaps: list[str] = field(default_factory=list)
     nudged: bool = False
@@ -355,6 +358,7 @@ def _open(
     anchor_entity_id: str | None = None,
     run_id: str | None = None,
     on_progress: Callable[[RunSummary], None] | None = None,
+    load_locale: Callable[[str], str | None] | None = None,
     load_audience: Callable[[str], Audience | None] | None = None,
     scope_reader: ScopeReader | None = None,
     review_notes: Sequence[ReviewNote] = (),
@@ -434,6 +438,7 @@ def _open(
         trace.run.notes.append(
             f"guideline set '{ctx.guideline_set}' states no exposure rules"
         )
+    ctx.locale = load_locale(ctx.guideline_set) if load_locale else None
     ctx.exposure = exposure
     ctx.template = template
     if load_audience is not None:
@@ -464,6 +469,7 @@ def _open(
         exposure=exposure,
         template=template,
         audience=ctx.audience,
+        locale=ctx.locale,
     )
     ctx.tools = build_tools(ctx.substrate.tool_specs())
 
@@ -937,18 +943,29 @@ def _offer_media(
     if ctx.media_lookup is None:
         return ""
     try:
-        found = ctx.media_lookup.offers(statement_ids, entity_ids, ctx.audience)
+        found = ctx.media_lookup.offers(
+            statement_ids, entity_ids, ctx.audience, ctx.locale
+        )
     except Exception as exc:  # noqa: BLE001 — media is optional to a run
         ctx.trace.run.notes.append(f"media lookup failed: {exc}")
         return ""
-    fresh = [offer for offer in found if offer.id not in ctx.offered_media]
+    missing = "".join(
+        prompts.missing_variant_note(item)
+        for item in found
+        if isinstance(item, media.MissingVariant)
+    )
+    fresh = [
+        offer
+        for offer in found
+        if isinstance(offer, media.Offer) and offer.id not in ctx.offered_media
+    ]
     if not fresh:
-        return ""
+        return missing
     ctx.offered_media.update((offer.id, offer) for offer in fresh)
     ctx.trace.run.notes.append(
         "offered media " + ", ".join(offer.id for offer in fresh)
     )
-    return prompts.media_offer_note(fresh)
+    return prompts.media_offer_note(fresh) + missing
 
 
 def _handle_gap(tool_use: ai.ToolUse, ctx: _RunContext) -> None:
@@ -1129,6 +1146,7 @@ def _review(
         exposure=ctx.exposure,
         template=ctx.template,
         audience=ctx.audience,
+        locale=ctx.locale,
     )
     messages = [
         {

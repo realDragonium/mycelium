@@ -18,7 +18,13 @@ import logging
 import sqlite3
 from datetime import UTC, datetime, timedelta
 
-from .. import docs_store, document_freshness, media, media_formats
+from .. import (
+    docs_store,
+    document_freshness,
+    documentation_profiles,
+    media,
+    media_formats,
+)
 from . import destinations, render
 from .destinations import DestinationError
 
@@ -51,9 +57,9 @@ def publish(
             else expected_revision
         )
         row = docs_store.require_revision(conn, document_id, revision)
-        _check_profile_destination(str(row["guideline_set"]), destination)
+        profile = _publishing_profile(str(row["guideline_set"]), destination)
         _check_deliverable(str(row["body"]))
-        files = _media_files(conn, row)
+        files = _media_files(conn, row, profile.locale if profile else None)
         try:
             configured, binding = destinations.publishing_destination(row, destination)
             delivery = destinations.deliver_document(
@@ -77,9 +83,9 @@ def publish(
         return {**delivery.serialize(), "revision": revision}
 
 
-def _check_profile_destination(guideline_set: str, destination: str) -> None:
-    from .. import documentation_profiles
-
+def _publishing_profile(
+    guideline_set: str, destination: str
+) -> documentation_profiles.ProfileSnapshot | None:
     profile = next(
         (
             item
@@ -94,6 +100,7 @@ def _check_profile_destination(guideline_set: str, destination: str) -> None:
             + ", ".join(profile.destinations)
             + f", not to '{destination}'."
         )
+    return profile
 
 
 def _check_deliverable(body: str) -> None:
@@ -116,7 +123,7 @@ def _check_deliverable(body: str) -> None:
 
 
 def _media_files(
-    conn: sqlite3.Connection, row: sqlite3.Row
+    conn: sqlite3.Connection, row: sqlite3.Row, locale: str | None = None
 ) -> tuple[destinations.MediaFile, ...]:
     """The images the document places, refused when the audience it was
     written for may no longer see one."""
@@ -132,7 +139,9 @@ def _media_files(
             data=data,
         )
         for item, data in media.published_files(
-            str(row["body"]), snapshot.audience if snapshot is not None else None
+            str(row["body"]),
+            snapshot.audience if snapshot is not None else None,
+            locale,
         )
     )
 

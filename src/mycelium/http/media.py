@@ -20,7 +20,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
-from .. import media, media_formats
+from .. import locales, media, media_formats
 from ..media_store import TargetKind
 from ..request_timing import TimedRoute
 from ..server import media as media_tools
@@ -82,12 +82,15 @@ async def upload_media_http(
     source_url: str | None = Query(default=None),
     product_version: str | None = Query(default=None),
     captured_at: str | None = Query(default=None),
+    locale: locales.MediaLocale | None = None,
+    variant_of: str | None = Query(default=None),
     statement_id: str | None = Query(default=None),
     entity_id: str | None = Query(default=None),
 ) -> media.MediaView:
     _enforce_role(request, "writer", real_role=True)
     details = media.Details(
         alt_text=alt_text,
+        locale=locale,
         caption=caption,
         source_url=source_url or None,
         product_version=product_version or None,
@@ -102,7 +105,12 @@ async def upload_media_http(
     actor = _actor(request)
     return await run_in_threadpool(
         lambda: media.create(
-            data, details, origin="uploaded", actor=actor, attach=attach
+            data,
+            details,
+            origin="uploaded",
+            actor=actor,
+            attach=attach,
+            variant_of=variant_of,
         )
     )
 
