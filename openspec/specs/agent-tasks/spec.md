@@ -20,11 +20,29 @@ The system MUST allow `claim_agent_task`, `read_for_agent_task`, `submit_agent_t
 - **THEN** the call is refused with a role error and no task is leased
 
 ### Requirement: Leases
-The system SHALL lease up to `limit` (0 to 5, default 1) waiting tasks of a kind to the caller for 30 minutes, oldest first, and extend the caller's lease on every task of that kind it already holds on each call; `limit=0` only renews. A task whose lease runs out returns to the queue; `release_agent_task(task_id, reason)` returns one at once. Only the holder of an unexpired lease may read for, submit or release a task.
+Without a task ID the system SHALL lease up to `limit` (0 to 5, default 1) waiting tasks of a kind to the caller for 30 minutes, oldest first, and extend the caller's lease on every task of that kind it already holds on each call; `limit=0` only renews. A task whose lease runs out returns to the queue; `release_agent_task(task_id, reason)` returns one at once. Only the holder of an unexpired lease may read for, submit or release a task.
 
 #### Scenario: Lease expires
 - **WHEN** an agent claims a task and makes no call for 30 minutes
 - **THEN** the next claim by any writer may receive that task
+
+### Requirement: Claim a specific task
+When given a `task_id`, the system SHALL claim or renew only that task of the requested kind. It SHALL NOT generate new work, fall back to another task or change unrelated leases. The usual expiry and retry rules apply to the selected task. A documentation run SHALL identify the currently open task, including a writer returned for changes.
+
+#### Scenario: An agent chooses a newer request
+- **WHEN** an agent claims the second of two waiting tasks by ID
+- **THEN** the agent receives only the second task and the first stays waiting
+
+#### Scenario: The selected task is unavailable
+- **WHEN** an agent names an unknown, completed, wrong-kind or already leased task
+- **THEN** the task list is empty and only a matching lease held by the caller is renewed
+
+### Requirement: Cancel a waiting documentation request
+The requester with writer access or an admin MAY cancel a waiting external documentation run by ID. The system SHALL close its unfinished writer and review together, record the cancellation as nothing written, and skip automatic retries. It SHALL preserve saved documents and reject cancellation during an active lease.
+
+#### Scenario: An unwanted revision awaits review
+- **WHEN** an admin cancels the run before a reviewer claims it
+- **THEN** neither task can be claimed, the current revision is unchanged and no automatic retry starts
 
 ### Requirement: Task briefs
 The system SHALL give each claimed task a `brief` with `instructions` and `input` built by the same code that briefs the server's own model, the `result` description and `result_schema` a submission must match, `read_tools` for documentation, ingest and connect, and for documentation the `guideline_set`, `document_type` and `audience`. The brief MUST NOT contain knowledge the task's audience may not see.

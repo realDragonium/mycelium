@@ -417,6 +417,26 @@ def run_history(
     return {"runs": runs, "total": total, "size": size}
 
 
+@tool(role="writer", real_role=True)
+def cancel_documentation_run(run_id: str) -> dict[str, object]:
+    """Cancel a waiting external writing or review request without automatic retries.
+    Only the requester or an admin may cancel. Active leases and saved documents
+    are protected. Pass the run ID, not the agent task ID."""
+    from .. import auth, docs_store
+
+    principal = auth.current_principal.get()
+    conn = drafts_db()
+    docs_store.cancel_run(
+        conn,
+        run_id,
+        actor_id=principal.id if principal else None,
+        is_admin=principal is None or principal.is_admin,
+    )
+    return docs_store.serialize_run(
+        require(docs_store.get_run(conn, run_id), "cancelled run")
+    )
+
+
 @tool(role="reader")
 def get_documentation_run(run_id: str) -> dict[str, Any]:
     """Fetch one documentation run by id, including outcome, document_id,

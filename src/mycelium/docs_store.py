@@ -741,6 +741,51 @@ def record_progress(
     conn.commit()
 
 
+def cancel_run(
+    conn: sqlite3.Connection, run_id: str, *, actor_id: str | None, is_admin: bool
+) -> None:
+    reason = "Documentation request cancelled."
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = get_run(conn, run_id)
+        if row is None or (not is_admin and row["created_by"] != actor_id):
+            raise ValueError(f"documentation run not found: {run_id}")
+        if row["finished_at"] and row["error"] == reason and row["recovery"] == "none":
+            return
+        if (
+            row["finished_at"]
+            or row["result_revision"] is not None
+            or row["provider"] != AGENT
+        ):
+            raise ValueError(
+                "Only waiting external documentation runs can be cancelled."
+            )
+        now = _now()
+        tasks = conn.execute(
+            "SELECT kind, CASE WHEN status = 'claimed' AND expires_at <= ? "
+            "THEN 'waiting' ELSE status END AS status FROM agent_tasks "
+            "WHERE subject_id = ? AND finished_at IS NULL ORDER BY kind",
+            (now, run_id),
+        )
+        if [(task["kind"], task["status"]) for task in tasks] not in (
+            [("documentation", "waiting")],
+            [("document_review", "waiting"), ("documentation", "in_review")],
+        ):
+            raise ValueError("The writer or review must be waiting and unclaimed.")
+        conn.execute(
+            "UPDATE agent_tasks SET status = 'failed', error = ?, finished_at = ?, "
+            "updated_at = ?, claimed_by = NULL, expires_at = NULL "
+            "WHERE subject_id = ? AND finished_at IS NULL",
+            (reason, now, now, run_id),
+        )
+        conn.execute(
+            "UPDATE documentation_runs SET finished_at = ?, outcome = 'nothing_written', "
+            "error = ?, recovery = 'none', recovery_note = ?, "
+            "summary = json_set(summary, '$.activity', NULL) WHERE id = ?",
+            (now, reason, reason, run_id),
+        )
+
+
 def finish_run(
     conn: sqlite3.Connection,
     run_id: str,
@@ -1193,6 +1238,15 @@ def upsert_document(
     # unless one is opened explicitly; another writer must not interleave here.
     conn.execute("BEGIN IMMEDIATE")
     try:
+        if (
+            run_id is not None
+            and conn.execute(
+                "SELECT 1 FROM documentation_runs WHERE id = ? AND provider = ? "
+                "AND finished_at IS NOT NULL",
+                (run_id, AGENT),
+            ).fetchone()
+        ):
+            raise ValueError("This external documentation run is already closed.")
         existing = conn.execute(
             _DOCUMENTS
             + "WHERE d.guideline_set = ? AND d.document_type = ? AND d.slug = ?",

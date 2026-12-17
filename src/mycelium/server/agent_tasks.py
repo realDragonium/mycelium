@@ -87,6 +87,7 @@ def _handler(kind: Kind) -> Handler:
 def claim_agent_task(
     kind: Kind,
     limit: Annotated[int, Field(ge=0, le=agent_tasks.MAX_BATCH)] = 1,
+    task_id: Annotated[str, Field(min_length=1)] | None = None,
 ) -> TaskBatch:
     """Claim work this server would otherwise give its own model, for 30
     minutes, when an action's model setting is External agent.
@@ -104,25 +105,29 @@ def claim_agent_task(
     (find new names of concepts in statements) or `draft_review` (approve,
     correct, reject or ask about a submitted draft, in a session that did not
     write it).
-    Oldest tasks come first. Each carries a `brief`: `instructions` and
+    For a specific run, pass its agent_task.id as task_id and agent_task.kind
+    as kind. Only that task can be claimed or renewed. If it is not waiting
+    the tasks list is empty. Without task_id, oldest tasks come first.
+    Each carries a `brief`: `instructions` and
     `input` are what the server's model would be given, `read_tools` the
     reads it could make (call them with `read_for_agent_task`) and
     `result_schema` what `submit_agent_task` takes. `findings` say why your
     or a previous agent's last submission was refused.
 
-    Each call also extends your lease on every task of `kind` you hold
+    Without task_id, each call renews every task of `kind` you hold
     (`limit=0` only renews). A task whose lease runs out goes back to the
     queue; `release_agent_task` gives one back at once. Both count: past the
     server's limit the task fails and its work is closed as a failed run's.
     """
     claimant = _claimant()
     handler = _handler(kind)
-    if handler.queue is not None and limit:
+    if task_id is None and handler.queue is not None and limit:
         handler.queue(limit)
     claimed = agent_tasks.claim(
         drafts_db(),
         kind,
         claimant=claimant,
+        task_id=task_id,
         limit=limit,
         now=datetime.now(UTC),
         release_retries=agent_tasks.release_retries(),

@@ -24,9 +24,13 @@ the token can claim.
 1. **Claim one task.** `claim_agent_task(kind, limit=1)`. `kind` is
    `documentation`, `document_review`, `documentation_planning`,
    `plan_review`, `audience_labelling`, `audience_review`, `ingest`,
-   `connect`, `alias_discovery` or `draft_review`. An empty `tasks` list means nothing is waiting.
-   You hold the task for 30 minutes (`expires_at`); calling
-   `claim_agent_task(kind, limit=0)` renews it. Each task has:
+   `connect`, `alias_discovery` or `draft_review`. For an assigned task pass
+   `task_id` as well. For documentation, take the kind and ID from the
+   current run’s `agent_task`, refreshing after a review. An empty `tasks`
+   list means no matching task is waiting. Check `renewed` for a lease
+   you already hold. Never take and release unrelated tasks to reach one.
+   You hold the task for 30 minutes (`expires_at`). Renew just this task
+   with `claim_agent_task(kind, task_id=task_id, limit=0)`. Each task has:
    - `brief.instructions`: the system prompt the server's model would get.
      Follow it as your instructions for this task.
    - `brief.profile` (documentation, document_review,
