@@ -261,7 +261,9 @@ function DocumentationGenerator({ options, document, documents = [], onStarted }
   const wanted = anchor.trim().toLowerCase();
   const anchorEntity = matches.find(e => e.name.toLowerCase() === wanted || e.matched_name.toLowerCase() === wanted);
   const siblings = documents.filter(item => item.guideline_set === profile && item.document_type === type && item.anchor_entity_id === anchorEntity?.id);
-  const anchored = siblings.find(item => (item.locale || '').toLowerCase() === language.toLowerCase());
+  const anchored = siblings.length === 1 && !siblings[0].locale
+    ? siblings[0]
+    : siblings.find(item => (item.locale || '').toLowerCase() === language.toLowerCase());
   const allowed = options.can_generate && !!selected?.available && !audienceUnavailable && !needsTemplate &&
     (!translate || !!locale.trim()) && (!siblings.length || !!anchored);
   const submit = async (event: { preventDefault: () => void }) => {

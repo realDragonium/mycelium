@@ -252,9 +252,17 @@ def backfill_locales(conn: sqlite3.Connection) -> None:
         "SELECT 1 FROM generated_documents WHERE group_id IS NULL LIMIT 1"
     ).fetchone():
         return
-    conn.execute(
-        "UPDATE documentation_runs SET locale = json_extract(profile_snapshot, '$.locale') "
-        "WHERE locale IS NULL AND json_extract(profile_snapshot, '$.locale') IS NOT NULL"
+    recorded = conn.execute(
+        "SELECT id, json_extract(profile_snapshot, '$.locale') FROM documentation_runs "
+        "WHERE locale IS NULL AND profile_snapshot IS NOT NULL"
+    ).fetchall()
+    conn.executemany(
+        "UPDATE documentation_runs SET locale = ? WHERE id = ?",
+        (
+            (locale, run)
+            for run, raw in recorded
+            if (locale := locales.from_storage(raw))
+        ),
     )
     conn.execute(
         "UPDATE generated_document_revisions AS r SET locale = "
@@ -1376,6 +1384,21 @@ def _run_anchor(conn: sqlite3.Connection, run_id: str, started_with: str) -> str
     return started_with if row is None else row["anchor_entity_id"]
 
 
+def documents_for_anchor(
+    conn: sqlite3.Connection,
+    guideline_set: str,
+    document_type: str,
+    anchor_entity_id: str,
+) -> list[sqlite3.Row]:
+    return list(
+        conn.execute(
+            "SELECT * FROM generated_documents WHERE guideline_set = ? "
+            "AND document_type = ? AND anchor_entity_id = ?",
+            (guideline_set, document_type, anchor_entity_id),
+        )
+    )
+
+
 def find_by_anchor(
     conn: sqlite3.Connection,
     guideline_set: str,
@@ -1383,13 +1406,10 @@ def find_by_anchor(
     anchor_entity_id: str,
     locale: str | None = None,
 ) -> sqlite3.Row | None:
-    """The document a request with this identity should revise, if any."""
-    row: sqlite3.Row | None = conn.execute(
-        "SELECT * FROM generated_documents WHERE guideline_set = ? "
-        "AND document_type = ? AND anchor_entity_id = ? AND locale IS ?",
-        (guideline_set, document_type, anchor_entity_id, locale),
-    ).fetchone()
-    return row
+    rows = documents_for_anchor(conn, guideline_set, document_type, anchor_entity_id)
+    if len(rows) == 1 and rows[0]["locale"] is None:
+        return rows[0]
+    return next((row for row in rows if row["locale"] == locale), None)
 
 
 def linked_documents(

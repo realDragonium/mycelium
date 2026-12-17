@@ -334,6 +334,52 @@ def _plan(client, monkeypatch, *items: ProposedItem) -> dict:
     return client.get("/api/documentation/plans/public").json()
 
 
+def test_approving_an_anchored_create_translates_a_single_other_locale(
+    client, monkeypatch
+):
+    from mycelium import drafts_store, prompt_store
+
+    _profile()
+    prompt_store.save(
+        prompt_store.connection(),
+        type="guideline-set",
+        name="public/settings/locale",
+        text="nl-NL",
+    )
+    conn = runtime.db()
+    with store.transaction(conn):
+        exports = store.create_entity(conn, None)
+        store.create_name(conn, "invoice export", exports)
+        text = "invoice export is available"
+        statement = store.create_statement(conn, "capability", text)
+        store.derive_mentions(conn, statement, text, store.build_name_index(conn))
+    drafts = drafts_store.connection()
+    english = docs_store.upsert_document(
+        drafts,
+        slug="export-invoices",
+        title="Export invoices",
+        body="Download invoices.",
+        guideline_set="public",
+        document_type="how-to",
+        locale="en-GB",
+        anchor_entity_id=exports,
+    )
+    plan = _plan(
+        client, monkeypatch, _item(anchor_entity_id=exports, statement_ids=[statement])
+    )
+    [item] = plan["items"]
+    assert item["action"] == "create" and item["document_id"] is None
+    [approved] = client.post(
+        "/api/documentation/plan-items/approve", json={"item_ids": [item["id"]]}
+    ).json()
+    assert approved["error"] is None
+    doc_runs.runs.wait_all()
+    assert docs_store.get_document(drafts, english)["current_revision"] == 1
+    dutch = docs_store.find_by_anchor(drafts, "public", "how-to", exports, "nl-NL")
+    assert dutch["group_id"] == english
+    assert docs_store.get_document(drafts, dutch["id"])["source_revision"] == 1
+
+
 def test_a_plan_is_reviewed_into_runs_and_a_dismissal_sticks(client, monkeypatch):
 
     _profile()

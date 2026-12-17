@@ -367,7 +367,10 @@ def submit(task: Task, claimant: str, result: dict[str, JsonValue]) -> Submitted
     state = WritingState.model_validate(task.state)
     if state.pending is not None:
         raise ValueError("this task's document is being reviewed")
-    ctx = _resume(state)
+    try:
+        ctx = _resume(state)
+    except ValueError as exc:
+        return _give_up(task, state, str(exc))
     try:
         title, body, ids, gaps = parse_emit_input(dict(result))
         definitions = parse_emit_flows(dict(result))
@@ -714,7 +717,11 @@ def submit_review(
     state = WritingState.model_validate(writer.state)
     pending = state.pending
     assert pending is not None
-    ctx = _resume(state)
+    try:
+        ctx = _resume(state)
+    except ValueError as exc:
+        agent_tasks.finish(conn, task.id, "failed", error=str(exc))
+        return _give_up(writer, state, str(exc)).model_copy(update={"task_id": task.id})
     try:
         exposure, conformance = parse_review_input(
             dict(result), check_exposure=review.check_exposure
@@ -773,12 +780,12 @@ def submit_review(
     )
 
 
-def _give_up(task: Task, state: WritingState, reason: str) -> None:
+def _give_up(task: Task, state: WritingState, reason: str) -> Submitted:
     """Record the run as having written nothing for `reason`, keeping a
     document still held for review so a person can judge it."""
     request = state.request
     pending = state.pending
-    _close(
+    return _close(
         task,
         state,
         NothingWritten(

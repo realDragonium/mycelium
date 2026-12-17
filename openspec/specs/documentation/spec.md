@@ -264,6 +264,10 @@ A concept, profile and document type SHALL identify an article. A repeat request
 - **WHEN** an SSO how-to exists in English and Dutch and a writer requests the Dutch how-to for that concept and profile
 - **THEN** the run revises the Dutch document and preserves the English document
 
+#### Scenario: Revising an older article without a language
+- **WHEN** the only document for a concept, profile and template has no recorded locale and the profile now defaults to Dutch
+- **THEN** a repeat request without an explicit locale revises that document in Dutch and preserves its history
+
 #### Scenario: Anchor without profile and type
 - **WHEN** a request names an anchor but no `document_type`
 - **THEN** the request is refused
@@ -393,8 +397,13 @@ The system SHALL keep a proposed plan item only when its template belongs to the
 - **THEN** the item is dropped and counted under "no visible statements"
 
 #### Scenario: Create for a concept that already has a document
-- **WHEN** the planner proposes creating a `how-to` about the SSO concept and the profile already has an SSO `how-to`
+- **WHEN** the planner proposes creating a `how-to` about the SSO concept and the profile already has one SSO `how-to` in its default language
 - **THEN** the item is kept as an update of that document
+
+#### Scenario: Planning a missing translation
+- **WHEN** a Dutch profile proposes creating an SSO how-to and the only existing SSO how-to is English
+- **THEN** approval starts a Dutch translation while preserving the English document
+- **AND** if the English revision or the profile language has changed since planning, approval requires a new plan
 
 ### Requirement: Plan view
 The system SHALL return a profile's plan through `GET /api/documentation/plans/{guideline_set}` with its audience, latest plan summary, items with their run state, out-of-date documents, up to 25 concepts with at least `coverage_min_statements` (default 10) visible statements and no anchored document of the profile, the visible statement count, statements newly visible since the last plan, and `replan_hint` once that count reaches `replan_hint_statements` (default 25).
@@ -932,6 +941,12 @@ The system MUST write nothing and say why when the output directory exists and i
 ### Requirement: Site pages
 The system SHALL write each exported document to `<template>/<slug>.html` holding, in order: a breadcrumb from the home page down the concept's parents; the title; the concept's other names as "Also called"; the lead; a contents list of the section headings; a context block of the concept's direct relations, containment and kind first, at most 12; the sections; the cited statements folded as sources; and the date the revision was written. Placed media SHALL be copied to `media/`.
 
+Each page SHALL declare its document's locale, falling back to the profile locale and then English. Concept links in the body, breadcrumb and context SHALL prefer the current locale, then the current template.
+
+#### Scenario: A Dutch page in a multilingual site
+- **WHEN** a Dutch page links to a concept documented in English and Dutch and one documented only in English
+- **THEN** the page declares its Dutch locale and links to the Dutch version of the first concept and the English version of the second
+
 #### Scenario: A page about a concept
 - **WHEN** the document "Workspace export" is anchored on a concept that is part of Workspace and has the other name "data export"
 - **THEN** its page has the breadcrumb Home, Workspace, Workspace export, the line "Also called: data export", and a context block listing Workspace under "Part of"
@@ -1063,6 +1078,10 @@ Writers SHALL be able to translate a specific revision into another locale under
 - **WHEN** an agent lists an English article and its Dutch translation with requested locales `en-GB`, `nl-NL` and `fr`
 - **THEN** both documents have the same group ID and report only `fr` as missing
 - **AND** creating another `nl-NL` translation of the article is refused
+
+#### Scenario: Source loses visibility during writing or review
+- **WHEN** the source is no longer visible to the audience when an external writer or reviewer submits
+- **THEN** the submission returns a failed status with a reason and the run closes without saving a translation
 
 #### Scenario: Source advances after translation
 - **WHEN** a Dutch translation based on English revision 1 exists and English revision 2 is saved

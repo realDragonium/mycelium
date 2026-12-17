@@ -237,7 +237,7 @@ def test_retagging_a_file_can_put_a_localized_document_out_of_date(
     run = docs_store.create_run(drafts, prompt="Explain exports", created_by=None)
     drafts.execute(
         "UPDATE documentation_runs SET profile_snapshot = ? WHERE id = ?",
-        (json.dumps({"locale": "nl-BE"}), run),
+        (json.dumps({"locale": "NL-be"}), run),
     )
     drafts.commit()
     document = _save(drafts, "![Uitvoer](media:med_000000000001)", {}, run_id=run)

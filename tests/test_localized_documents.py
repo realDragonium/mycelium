@@ -80,6 +80,8 @@ def test_external_agents_keep_translations_current(client, monkeypatch):  # noqa
         assert brief["locale"] == locale and locale in brief["instructions"]
         if source_text:
             assert source_text in brief["input"]
+            if run["source_revision"] == 1:
+                assert "Download a workspace CSV." not in brief["input"]
             assert en not in json.dumps(brief)
             assert brief["source_revision"] == run["source_revision"]
         read = call(
@@ -136,6 +138,16 @@ def test_external_agents_keep_translations_current(client, monkeypatch):  # noqa
         "documents"
     ]
     assert only["missing_locales"] == ["nl-NL"]
+    assert (
+        complete(
+            call("request_documentation", prompt="Clarify", **identity),
+            "en-GB",
+            "Workspace export",
+            "Download a workspace CSV.",
+            en,
+        )
+        == english
+    )
     dutch = complete(
         call(
             "request_documentation",
@@ -170,16 +182,6 @@ def test_external_agents_keep_translations_current(client, monkeypatch):  # noqa
         },
     )
     assert duplicate.is_error and "already exists" in duplicate.text
-    assert (
-        complete(
-            call("request_documentation", prompt="Clarify", **identity),
-            "en-GB",
-            "Workspace export",
-            "Download a workspace CSV.",
-            en,
-        )
-        == english
-    )
     documents = call("list_documentation", requested_locales=["en-GB", "nl-NL"])[
         "documents"
     ]
@@ -247,13 +249,37 @@ def test_external_agents_keep_translations_current(client, monkeypatch):  # noqa
         in call("get_document_history", document_id=dutch, revision=1)["body"]
     )
 
-    restricted = call(
-        "request_documentation",
-        prompt="Translate",
-        locale="fr",
-        source_document_id=dutch,
-        source_revision=2,
+    def translate(locale):
+        return call(
+            "request_documentation",
+            prompt="Translate",
+            locale=locale,
+            source_document_id=dutch,
+            source_revision=2,
+        )
+
+    under_review = translate("de")
+    [pending] = call("claim_agent_task", kind="documentation")["tasks"]
+    call(
+        "read_for_agent_task",
+        task_id=pending["id"],
+        tool="get_statements",
+        arguments={"ids": [public]},
     )
+    submitted = call(
+        "submit_agent_task",
+        task_id=pending["id"],
+        result={
+            "title": "Export",
+            "body": "CSV herunterladen.",
+            "statement_ids": [public],
+        },
+    )
+    assert submitted["status"] == "in_review"
+    [review] = call("claim_agent_task", actor=reviewer, kind="document_review")["tasks"]
+    writing = translate("es")
+    [claimed] = call("claim_agent_task", kind="documentation")["tasks"]
+    restricted = translate("fr")
     relabelled = client.put(
         f"/api/statements/{public}/audiences",
         headers=admin,
@@ -261,8 +287,15 @@ def test_external_agents_keep_translations_current(client, monkeypatch):  # noqa
     )
     assert relabelled.status_code == 200
     assert not call("claim_agent_task", kind="documentation")["tasks"]
-    refused = call("get_documentation_run", run_id=restricted["id"])
-    assert refused["outcome"] == "nothing_written" and "audience" in refused["error"]
+    for task, actor in [(claimed, writer), (review, reviewer)]:
+        failed = call("submit_agent_task", actor=actor, task_id=task["id"], result={})
+        assert failed["task_id"] == task["id"] and failed["status"] == "failed"
+        assert "audience" in failed["message"]
+    for run in (restricted, writing, under_review):
+        refused = call("get_documentation_run", run_id=run["id"])
+        assert (
+            refused["outcome"] == "nothing_written" and "audience" in refused["error"]
+        )
 
 
 def test_unanchored_translations_keep_their_group_and_pinned_source():
@@ -327,7 +360,8 @@ def test_legacy_revisions_take_only_the_language_their_run_recorded():
         CREATE UNIQUE INDEX generated_documents_anchor ON generated_documents
             (guideline_set, document_type, anchor_entity_id) WHERE anchor_entity_id IS NOT NULL;
         INSERT INTO documentation_runs (id, prompt, created_at, profile_snapshot)
-            VALUES ('r', 'Write', 'now', '{"locale":"nl-NL"}');
+            VALUES ('r', 'Write', 'now', '{"locale":"nl-nl"}'),
+                   ('unknown', 'Write', 'now', '{"locale":"Dutch"}');
         INSERT INTO generated_documents
             (id, slug, title, body, created_at, updated_at, current_revision, last_run_id, anchor_entity_id)
             VALUES ('old', 'api', 'API', 'Nieuw', 'then', 'now', 2, 'r', 'concept');
@@ -336,6 +370,8 @@ def test_legacy_revisions_take_only_the_language_their_run_recorded():
             VALUES ('old', 1, 'api', 'API', '', '', 'First', '[]', '{}', 'then');
     """)
     docs_store.migrate(db)
+    assert docs_store.get_run(db, "unknown")["locale"] is None
+    assert docs_store.get_run(db, "r")["locale"] == "nl-NL"
     sibling = docs_store.upsert_document(
         db,
         slug="api",

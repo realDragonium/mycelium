@@ -94,10 +94,11 @@ required for the following workflow. Use a real writer or admin connection.
 
 A source change is a signal to check the translation. It is separate from
 `stale`, which tracks changes in the underlying knowledge, media and flows.
-No translation work starts automatically. Existing revisions use the language
-saved with their run when available. For an older document with no recorded
-locale, supply `locale` on its next revision to identify the language.
-Once set, a document keeps its locale across profile changes.
+Existing revisions use the normalized language tag saved with their run.
+Missing or invalid tags leave the language unspecified. If the only document
+for a concept, profile and template has no language, the next anchored revision
+can set it using the requested locale or profile default. Once set, a document
+keeps its locale across profile changes.
 
 ## Revision freshness
 

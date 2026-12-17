@@ -30,7 +30,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from dataclasses import asdict, dataclass
 from typing import Literal
 
-from . import audiences, media, media_store, store, when_expression
+from . import audiences, locales, media, media_store, store, when_expression
 from .docgen import flows as flow_drawing
 from .docgen.schema import STORED_FLOWS, StoredFlow
 
@@ -421,7 +421,7 @@ def cited_snapshots(
                 tuple(media.referenced(str(row["body"]))),
                 str(row["created_at"]),
                 tuple(STORED_FLOWS.validate_json(row["flows"])) if row["flows"] else (),
-                row["locale"],
+                locales.from_storage(row["locale"]),
             )
     return snapshots
 

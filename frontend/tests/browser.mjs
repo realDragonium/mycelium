@@ -185,6 +185,29 @@ async function generateAndRecover() {
   assert.equal(await page.locator('.docw-list button').count(), 1);
 }
 
+async function reviseLegacyDocument() {
+  const { entities } = await post('/search-entities', { query: 'Workspace export', k: 8, literal: true });
+  const concept = entities.find(entity => entity.name === 'Workspace export');
+  const profile = 'help', template = 'how-to';
+  await page.route('**/api/documentation/options', async route => {
+    const response = await route.fetch();
+    const options = await response.json();
+    await route.fulfill({ response, json: { ...options, guideline_sets: { [profile]: [template] }, profile_locales: { [profile]: 'nl-NL' } } });
+  }, { times: 1 });
+  await page.route('**/api/documentation/documents', route => route.fulfill({ json: { documents: [{
+    id: 'legacy', title: 'Legacy guide', current_revision: 1, locale: null,
+    guideline_set: profile, document_type: template, anchor_entity_id: concept.id,
+  }] } }), { times: 1 });
+  await go('health');
+  await go('documentation?tab=generate');
+  await page.getByRole('combobox', { name: 'Writing profile' }).selectOption(profile);
+  await page.getByLabel('Document template').selectOption(template);
+  await page.getByLabel('About concept').fill(concept.name);
+  await page.getByRole('link', { name: /Legacy guide/ }).waitFor();
+  await page.getByLabel('What should be documented?').fill('Update this guide.');
+  assert.ok(await button('Generate next revision').isEnabled());
+}
+
 async function editTwoOperations() {
   const { draft_id } = await post('/open-draft', { title: 'Two changes' });
   for (const name of ['First', 'Second']) await post('/upsert-entity', { draft_id, name, description: name });
@@ -608,6 +631,7 @@ try {
   await ingestAndReview();
   await focusedReads();
   await generateAndRecover();
+  await reviseLegacyDocument();
   await editTwoOperations();
   await retryDataRefresh();
   await safeEditing();

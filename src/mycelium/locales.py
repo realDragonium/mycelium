@@ -17,6 +17,15 @@ def normalize(value: str) -> str:
     return "-".join(filter(None, (language.lower(), script.title(), region.upper())))
 
 
+def from_storage(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        return normalize(value)
+    except ValueError:
+        return None
+
+
 Locale = Annotated[str, AfterValidator(normalize)]
 MediaLocale = Literal["neutral"] | Locale
 

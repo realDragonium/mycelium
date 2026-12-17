@@ -1217,9 +1217,17 @@ def test_an_anchor_must_name_an_entity_and_becomes_the_request_identity(_stores)
         document_id = docs_store.get_run(drafts_conn, first["id"])["document_id"]
         assert first["anchor_entity_id"] == entity
 
+        assert docs_store.get_document(drafts_conn, document_id)["locale"] is None
+        prompt_store.save(
+            prompts_conn,
+            type="guideline-set",
+            name="kb-authoring/settings/locale",
+            text="nl-nl",
+        )
         again = server.request_documentation("p", anchor_entity_id=entity, **identity)
         doc_runs.runs.wait_all()
         assert again["target_document_id"] == document_id
+        assert docs_store.get_document(drafts_conn, document_id)["locale"] == "nl-NL"
         revision = docs_store.get_document(drafts_conn, document_id)["current_revision"]
         request = dict(
             document_id=document_id,
