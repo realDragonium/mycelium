@@ -29,6 +29,7 @@ from .authoring import (
 )
 from .curation import claim_curation_work, release_curation_work
 from .documentation import (
+    cancel_documentation_run,
     deliver_document,
     get_document_revision,
     get_documentation_plan,
@@ -183,6 +184,7 @@ __all__ = [
     "submit_agent_task",
     "release_agent_task",
     "get_agent_task",
+    "cancel_documentation_run",
     "request_documentation",
     "request_documentation_plan",
     "get_documentation_plan",

@@ -40,6 +40,7 @@ from .. import (
     documentation_profiles,
     media,
     product_settings,
+    store,
 )
 from ..agent_tasks import Finding, ReadResult, Submitted, Task
 from ..agentloop import RunTrace
@@ -674,19 +675,22 @@ def _queue_review(
             "writer_task": task.id,
         }
     )
-    agent_tasks.create(
-        conn,
-        "document_review",
-        subject_id=state.request.run_id,
-        brief=brief,
-        state=_dump(
-            ReviewState(
-                writer_task=task.id,
-                check_exposure=check_exposure,
-                cited_statements=loop._statement_texts(statements),
-            )
-        ),
-    )
+    with store.transaction(conn):
+        conn.execute("BEGIN IMMEDIATE")
+        agent_tasks.held(conn, task.id, claimant)
+        agent_tasks.create(
+            conn,
+            "document_review",
+            subject_id=state.request.run_id,
+            brief=brief,
+            state=_dump(
+                ReviewState(
+                    writer_task=task.id,
+                    check_exposure=check_exposure,
+                    cited_statements=loop._statement_texts(statements),
+                )
+            ),
+        )
     state.pending = pending
     agent_tasks.save(
         conn, task.id, state=_dump(state), findings=[], submitted_by=claimant

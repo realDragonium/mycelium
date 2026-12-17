@@ -407,7 +407,17 @@ def give_back(
     `retries` further give-backs it fails instead."""
     with conn:
         conn.execute("BEGIN IMMEDIATE")
-        _released(conn, task.id, task.releases, reason, timestamps.now(), retries)
+        current_task = get(conn, task.id)
+        if (
+            current_task is None
+            or current_task.status != "claimed"
+            or current_task.claimed_by != task.claimed_by
+            or current_task.releases != task.releases
+        ):
+            raise NotHeld(f"agent task '{task.id}' is no longer claimed by you")
+        _released(
+            conn, task.id, current_task.releases, reason, timestamps.now(), retries
+        )
     released = get(conn, task.id)
     assert released is not None
     return released

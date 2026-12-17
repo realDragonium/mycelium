@@ -90,6 +90,12 @@ holds it). When assigned this work, use `mycelium-agent-tasks` with
 `claim_agent_task(kind=agent_task.kind, task_id=agent_task.id)`. Refresh
 the run after writing or review to get the next task ID. Otherwise
 report the pending task.
+
+If asked to stop a waiting external request, call
+`cancel_documentation_run(run_id)` as its requester or an admin. This closes
+writing and review without automatic retries and leaves saved documents intact.
+A claimed task must first finish or lose its lease.
+
 `summary` reports what the run is doing while it runs, then its turns,
 tokens, the statements it retrieved and cited, and the gaps it filed.
 

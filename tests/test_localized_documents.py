@@ -267,6 +267,11 @@ def test_external_agents_keep_translations_current(client, monkeypatch):  # noqa
             source_revision=2,
         )
 
+    unwanted = translate("it")
+    cancelled = call("cancel_documentation_run", run_id=unwanted["id"])
+    assert cancelled["status"] == "nothing_written"
+    assert call("get_generated_document", document_id=dutch) == refreshed
+
     under_review = translate("de")
     [pending] = call("claim_agent_task", kind="documentation")["tasks"]
     call(

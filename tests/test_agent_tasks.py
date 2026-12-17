@@ -756,6 +756,100 @@ def test_a_writer_sent_back_receives_its_last_document_and_flows_to_revise(
     assert [kept["name"] for kept in done["draft_flows"]] == ["request-to-download"]
 
 
+def test_cancellation_stops_recovery_and_respects_the_requester(client, monkeypatch):  # noqa: F811
+    from mycelium import document_maintenance
+
+    admin, writer = _bearer("admin"), _bearer("writer")
+    _external_documentation(client, admin, monkeypatch)
+    prompt_store.save(
+        prompt_store.connection(),
+        type="guideline-set",
+        name="kb-authoring/recovery",
+        text="ai",
+    )
+    run = _request(client, writer)
+    other = _request(client, writer)
+    denied = client.post(
+        "/cancel-documentation-run",
+        headers=_bearer("writer"),
+        json={"run_id": run["id"]},
+    )
+    assert denied.status_code == 400
+    cancelled = _call(client, writer, "cancel_documentation_run", run_id=run["id"])
+    assert cancelled["status"] == "nothing_written"
+    assert cancelled["recovery"] == "none"
+    assert cancelled["agent_task"]["releases"] == 0
+    assert "cancelled" in cancelled["error"]
+    assert (
+        _call(client, writer, "cancel_documentation_run", run_id=run["id"]) == cancelled
+    )
+    assert document_maintenance.sweep() == []
+    [remaining] = _call(
+        client, writer, "claim_agent_task", kind="documentation", limit=5
+    )["tasks"]
+    assert remaining["subject_id"] == other["id"]
+    blocked = client.post(
+        "/cancel-documentation-run", headers=admin, json={"run_id": other["id"]}
+    )
+    assert blocked.status_code == 400
+    assert (
+        _call(client, writer, "get_documentation_run", run_id=other["id"])[
+            "agent_task"
+        ]["status"]
+        == "claimed"
+    )
+
+
+def test_expired_writer_cannot_save_or_requeue_after_cancellation(client, monkeypatch):  # noqa: F811
+    from mycelium import runtime
+
+    admin = _bearer("admin")
+    _external_documentation(client, admin, monkeypatch)
+    run = _request(client, admin)
+    conn = runtime.drafts_db()
+    [expired] = _claim(
+        conn, "writer", 1, datetime.now(UTC) - 2 * agent_tasks.LEASE
+    ).tasks
+    _call(client, admin, "cancel_documentation_run", run_id=run["id"])
+    with pytest.raises(agent_tasks.NotHeld):
+        agent_tasks.give_back(conn, expired, "late release", retries=1)
+    with pytest.raises(ValueError, match="already closed"):
+        docs_store.upsert_document(
+            conn, slug="export", title="Export", body="CSV", run_id=run["id"]
+        )
+    assert run["id"] not in agent_tasks.open_subjects(conn)
+
+
+def test_admin_cancels_waiting_review_and_writer_together(client, monkeypatch):  # noqa: F811
+    admin, writer = _bearer("admin"), _bearer("writer")
+    public, _, _ = _corpus(client, admin)
+    _external_documentation(client, admin, monkeypatch, review="agent")
+    run = _request(client, writer)
+    [task] = _call(client, writer, "claim_agent_task", kind="documentation")["tasks"]
+    _call(
+        client,
+        writer,
+        "read_for_agent_task",
+        task_id=task["id"],
+        tool="get_statements",
+        arguments={"ids": [public]},
+    )
+    submitted = _call(
+        client,
+        writer,
+        "submit_agent_task",
+        task_id=task["id"],
+        result=_document(public),
+    )
+    assert submitted["status"] == "in_review"
+    stopped = _call(client, admin, "cancel_documentation_run", run_id=run["id"])
+    assert stopped["document_id"] is None
+    assert stopped["agent_task"]["status"] == "failed"
+    from mycelium import runtime
+
+    assert run["id"] not in agent_tasks.open_subjects(runtime.drafts_db())
+
+
 def test_a_run_whose_task_is_given_back_past_the_limit_fails(
     client,  # noqa: F811
     monkeypatch,

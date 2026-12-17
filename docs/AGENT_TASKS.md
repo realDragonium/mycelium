@@ -90,7 +90,7 @@ the server whatever the setting.
    different kind returns an empty `tasks` list, with no fallback. A claim
    you already hold appears in `renewed`. Read the run again after each
    submission as review and writing have distinct IDs.
-   In either mode, `limit=0` only renews. A task whose lease runs
+   Renew one lease with `claim_agent_task(kind, task_id=task_id, limit=0)`. A task whose lease runs
    out goes back to the queue, and the task shows why it was released
    (`release_reason`) and how often (`releases`). Each task carries a `brief`:
    - `instructions` and `input`: the system prompt and first message a
@@ -122,6 +122,12 @@ the server whatever the setting.
    run or plan records why).
 4. **Or release.** `release_agent_task(task_id, reason)` gives a task back
    at once. The next claimant sees the reason.
+
+To stop a waiting external documentation request, the requester or an
+admin can call `cancel_documentation_run(run_id)`. It closes the writer
+and any waiting review together, records `nothing_written` with the reason
+and prevents automatic retries. Active leases and saved documents are
+unaffected. Use the run ID, which stays the same through review.
 
 A lease that runs out and a give-back both count toward the task's limit,
 **Retries of an agent task whose claim ran out or was given back**

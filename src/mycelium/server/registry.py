@@ -246,6 +246,7 @@ MCP_TOOLS = frozenset(
         "get_agent_task",
         # Documentation
         "request_documentation",
+        "cancel_documentation_run",
         "get_documentation_run",
         "get_generated_document",
         "revise_document",

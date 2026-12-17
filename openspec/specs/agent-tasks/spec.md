@@ -37,6 +37,13 @@ When given a `task_id`, the system SHALL claim or renew only that task of the re
 - **WHEN** an agent names an unknown, completed, wrong-kind or already leased task
 - **THEN** the task list is empty and only a matching lease held by the caller is renewed
 
+### Requirement: Cancel a waiting documentation request
+The requester with writer access or an admin MAY cancel a waiting external documentation run by ID. The system SHALL close its unfinished writer and review together, record the cancellation as nothing written, and skip automatic retries. It SHALL preserve saved documents and reject cancellation during an active lease.
+
+#### Scenario: An unwanted revision awaits review
+- **WHEN** an admin cancels the run before a reviewer claims it
+- **THEN** neither task can be claimed, the current revision is unchanged and no automatic retry starts
+
 ### Requirement: Task briefs
 The system SHALL give each claimed task a `brief` with `instructions` and `input` built by the same code that briefs the server's own model, the `result` description and `result_schema` a submission must match, `read_tools` for documentation, ingest and connect, and for documentation the `guideline_set`, `document_type` and `audience`. The brief MUST NOT contain knowledge the task's audience may not see.
 
