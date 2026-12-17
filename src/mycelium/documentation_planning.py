@@ -1221,20 +1221,20 @@ def _start_run(
         sources = docs_store.documents_for_anchor(
             drafts, row["guideline_set"], row["document_type"], row["anchor_entity_id"]
         )
-        if (
-            not locale
-            or len(sources) != 1
-            or translation_key(sources[0]["id"], sources[0]["current_revision"], locale)
-            != row["key"]
-        ):
-            raise ValueError(
-                "The translation source or profile locale changed. Plan again."
-            )
-        return server.request_documentation(
-            prompt=_brief(row, limit, {}),
-            locale=locale,
-            source_document_id=sources[0]["id"],
-            source_revision=sources[0]["current_revision"],
+        for source in sources:
+            if (
+                locale
+                and translation_key(source["id"], source["current_revision"], locale)
+                == row["key"]
+            ):
+                return server.request_documentation(
+                    prompt=_brief(row, limit, {}),
+                    locale=locale,
+                    source_document_id=source["id"],
+                    source_revision=source["current_revision"],
+                )
+        raise ValueError(
+            "The translation source or profile locale changed. Plan again."
         )
     if row["action"] == "create" and not stale:
         return server.request_documentation(

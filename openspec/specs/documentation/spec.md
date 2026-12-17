@@ -405,6 +405,11 @@ The system SHALL keep a proposed plan item only when its template belongs to the
 - **THEN** approval starts a Dutch translation while preserving the English document
 - **AND** if the English revision or the profile language has changed since planning, approval requires a new plan
 
+#### Scenario: Another translation arrives before approval
+- **WHEN** a Dutch translation is planned from an English article and a German translation is added
+- **THEN** approval still translates the planned English revision into Dutch
+- **AND** if the Dutch translation already exists, approval reports the duplicate without starting a run
+
 ### Requirement: Plan view
 The system SHALL return a profile's plan through `GET /api/documentation/plans/{guideline_set}` with its audience, latest plan summary, items with their run state, out-of-date documents, up to 25 concepts with at least `coverage_min_statements` (default 10) visible statements and no anchored document of the profile, the visible statement count, statements newly visible since the last plan, and `replan_hint` once that count reaches `replan_hint_statements` (default 25).
 

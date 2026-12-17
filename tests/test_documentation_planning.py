@@ -334,8 +334,9 @@ def _plan(client, monkeypatch, *items: ProposedItem) -> dict:
     return client.get("/api/documentation/plans/public").json()
 
 
-def test_approving_an_anchored_create_translates_a_single_other_locale(
-    client, monkeypatch
+@pytest.mark.parametrize("added_locale", [None, "de-DE", "nl-NL"])
+def test_approving_an_anchored_create_translates_the_planned_source(
+    client, monkeypatch, added_locale
 ):
     from mycelium import drafts_store, prompt_store
 
@@ -369,15 +370,33 @@ def test_approving_an_anchored_create_translates_a_single_other_locale(
     )
     [item] = plan["items"]
     assert item["action"] == "create" and item["document_id"] is None
+    if added_locale:
+        docs_store.upsert_document(
+            drafts,
+            slug="translated",
+            title="Translated",
+            body="Translated.",
+            guideline_set="public",
+            document_type="how-to",
+            locale=added_locale,
+            source_document_id=english,
+            source_revision=1,
+        )
     [approved] = client.post(
         "/api/documentation/plan-items/approve", json={"item_ids": [item["id"]]}
     ).json()
+    if added_locale == "nl-NL":
+        assert "already exists" in approved["error"]
+        assert not docs_store.list_runs(drafts)
+        return
     assert approved["error"] is None
     doc_runs.runs.wait_all()
     assert docs_store.get_document(drafts, english)["current_revision"] == 1
     dutch = docs_store.find_by_anchor(drafts, "public", "how-to", exports, "nl-NL")
     assert dutch["group_id"] == english
-    assert docs_store.get_document(drafts, dutch["id"])["source_revision"] == 1
+    translation = docs_store.get_document(drafts, dutch["id"])
+    assert translation["source_document_id"] == english
+    assert translation["source_revision"] == 1
 
 
 def test_a_plan_is_reviewed_into_runs_and_a_dismissal_sticks(client, monkeypatch):
