@@ -61,13 +61,21 @@ def run(data_dir: str) -> None:
 
     def write_document(prompt: str, **_kwargs: object) -> docgen.DocumentWritten:
         nonlocal attempts
-        assert prompt == "Write an invoice export guide."
+        assert prompt in ("Write an invoice export guide.", "Translate this guide.")
         attempts += 1
         if attempts == 1:
             raise RuntimeError("The writer was unavailable")
         [source] = store.substrate_connection().execute(
             "SELECT id, text FROM statements"
         )
+        if prompt == "Translate this guide.":
+            assert _kwargs["locale"] == "nl-NL"
+            return written_document(
+                title="Facturen exporteren",
+                body="# Facturen exporteren\n\nDe export bevat facturen.",
+                statement_ids=[source["id"]],
+                cited_statements={source["id"]: source["text"]},
+            )
         return written_document(
             title="Invoice export guide",
             body="# Invoice export guide\n\nExports include invoices.",

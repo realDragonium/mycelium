@@ -31,7 +31,7 @@ from mcp_types import (
     PROTOCOL_VERSION_META_KEY,
 )
 
-from mycelium import auth, auth_store, runtime, store
+from mycelium import auth, auth_store, docs_store, runtime, store
 
 # Both revisions negotiate content type through Accept; the transport wants to
 # know a client can take either a JSON body or an SSE stream.
@@ -70,15 +70,15 @@ def client(tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def bearer(client):
-    """One admin and one reader bearer token, minted against the live app.
+    """Bearer tokens for each role, minted against the test app.
 
-    Both writes commit in a single transaction so the request thread — which
+    All writes commit in a single transaction so the request thread — which
     resolves bearers on its own connection — can see them.
     """
     conn = runtime.auth_db()
     tokens = {}
     with store.transaction(conn):
-        for role in ("admin", "reader"):
+        for role in ("admin", "writer", "drafter", "reader"):
             uid = auth.create_user(
                 conn,
                 name=role.title(),
@@ -311,3 +311,55 @@ def test_a_tool_call_is_timed_under_its_method_and_tool(client, bearer):
         if r.label == "MCP tools/call list_entities"
     )
     assert {"first_byte", "thread_run"} <= route.phases.keys()
+
+
+def test_writer_reports_deployment_and_reader_finds_it_over_mcp(client, bearer):
+    document_id = docs_store.upsert_document(
+        runtime.drafts_db(), slug="help", title="Help", body="Read this"
+    )
+
+    def call(role, name, **arguments):
+        response = _modern(
+            client,
+            "tools/call",
+            token=bearer[role],
+            params={"name": name, "arguments": arguments},
+        )
+        return _parse(response)["result"]
+
+    report = {
+        "document_id": document_id,
+        "url": "https://help.example/guide",
+        "revision": 1,
+        "expected_publication_version": 0,
+    }
+    tool = "record_document_publication"
+    for role in ("reader", "drafter"):
+        assert call(role, tool, **report)["isError"]
+    assert call("writer", tool, **(report | {"revision": True}))["isError"]
+    saved = call("writer", tool, **report)["structuredContent"]
+    assert saved["publication_version"] == 1
+    assert saved["publication"] == {
+        "url": report["url"],
+        "revision": 1,
+        "audience": None,
+    }
+    detail = call("reader", "get_generated_document", document_id=document_id)
+    listing = call("reader", "list_documentation", kind="documents")
+    summary = next(
+        doc
+        for doc in listing["structuredContent"]["documents"]
+        if doc["id"] == document_id
+    )
+    for row in (detail["structuredContent"], summary):
+        assert row["publication"] == saved["publication"]
+        assert row["publication_version"] == 1
+    withdrawn = call(
+        "admin",
+        tool,
+        document_id=document_id,
+        url=None,
+        revision=None,
+        expected_publication_version=1,
+    )
+    assert withdrawn["structuredContent"]["publication"] is None

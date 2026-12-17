@@ -318,15 +318,21 @@ def _documentation(data_dir: Path) -> None:
     from mycelium import docs_store
 
     with closing(docs_store.connect(data_dir / "mycelium-drafts.db")) as conn:
-        run = docs_store.create_run(conn, prompt="Explain sign-in", created_by="ada")
+        run = docs_store.create_run(
+            conn, prompt="Explain sign-in", created_by="ada", locale="en-GB"
+        )
         document = docs_store.upsert_document(
             conn,
             slug="sign-in",
+            locale="en-GB",
             title="Sign-in",
             body="How to sign in.",
             run_id=run,
             anchor_entity_id="ent_sign_in",
             cited_statements={"stm_sign_in": "A user signs in."},
+        )
+        docs_store.record_publication(
+            conn, document, "https://help.example/sign-in", 1, 0
         )
         docs_store.record_delivery(
             conn,
@@ -349,6 +355,15 @@ def _documentation(data_dir: Path) -> None:
         )
         docs_store.finish_run(
             conn, run, outcome="document_written", document_id=document
+        )
+        docs_store.upsert_document(
+            conn,
+            slug="aanmelden",
+            title="Aanmelden",
+            body="Zo meld je je aan.",
+            locale="nl-NL",
+            source_document_id=document,
+            source_revision=1,
         )
         _documentation_plans(conn, run)
         _document_maintenance(conn, document, run)

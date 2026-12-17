@@ -92,6 +92,11 @@ the server whatever the setting.
      connect);
    - `result` and `result_schema`: what to submit;
    - for documentation, the `guideline_set`, `document_type` and `audience`;
+   - for writing and review, the document's `locale` and, when translating,
+     `source_document_id` and `source_revision`. Use the document locale for
+     prose, alt text and media. The profile's locale is a default. The
+     [translation source](DOCUMENTATION_MODELS.md#localized-articles) in the
+     brief supplies wording only. Verify each claim via the task's reads.
    - for documentation, document review, documentation planning and plan
      review, `profile`: the whole writing profile the task is for (name,
      audience with its description, guidance, disclosure rules, the chosen

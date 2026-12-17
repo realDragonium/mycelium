@@ -402,7 +402,7 @@ def cited_snapshots(
         placeholders = ", ".join("?" for _document_id in chunk)
         rows = conn.execute(
             "SELECT r.document_id, r.cited_statements, r.body, r.created_at, r.flows, "
-            "json_extract(run.profile_snapshot, '$.locale') AS locale, "
+            "coalesce(r.locale, json_extract(run.profile_snapshot, '$.locale')) AS locale, "
             "json_extract(run.profile_snapshot, '$.audience.id') AS audience, "
             "json_extract(run.profile_snapshot, '$.audience.scope') AS scope "
             "FROM generated_documents AS d JOIN generated_document_revisions AS r "

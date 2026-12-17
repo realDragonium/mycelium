@@ -22,6 +22,7 @@ from .. import (
     document_maintenance,
     documentation_plan_view,
     documentation_planning,
+    locales,
     media,
     runtime,
     server,
@@ -38,6 +39,9 @@ router = APIRouter(route_class=TimedRoute)
 
 class DocumentationRequestBody(BaseModel):
     request_id: str | None = None
+    locale: locales.Locale | None = None
+    source_document_id: str | None = None
+    source_revision: int | None = PydField(default=None, ge=1, strict=True)
     prompt: str
     guideline_set: str | None = None
     document_type: str | None = None
@@ -97,6 +101,9 @@ def retry_documentation_run_http(
 
 class DocumentRevisionBody(BaseModel):
     request_id: str | None = None
+    locale: locales.Locale | None = None
+    source_document_id: str | None = None
+    source_revision: int | None = PydField(default=None, ge=1, strict=True)
     prompt: str = ""
     expected_revision: int = PydField(ge=1, strict=True)
     provider: Literal["claude", "openai", "agent"] | None = None
@@ -143,6 +150,7 @@ def _link_targets(document: dict[str, object]) -> dict[str, LinkTarget]:
         str(document["guideline_set"]),
         str(document["document_type"]),
         [link.entity_id for link in links if link.entity_id != own],
+        locale=None if row is None else row["locale"],
     )
     return {
         link.name: LinkTarget(

@@ -59,7 +59,9 @@ def publish(
         row = docs_store.require_revision(conn, document_id, revision)
         profile = _publishing_profile(str(row["guideline_set"]), destination)
         _check_deliverable(str(row["body"]))
-        files = _media_files(conn, row, profile.locale if profile else None)
+        files = _media_files(
+            conn, row, row["locale"] or (profile.locale if profile else None)
+        )
         try:
             configured, binding = destinations.publishing_destination(row, destination)
             delivery = destinations.deliver_document(

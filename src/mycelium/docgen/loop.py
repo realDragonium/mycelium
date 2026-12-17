@@ -69,6 +69,7 @@ from .schema import (
     RevisionTarget,
     StoredFlow,
     StoredLink,
+    TranslationSource,
 )
 from .tools import (
     EMIT_TOOL,
@@ -154,7 +155,9 @@ def run_docgen(
     report_gap: Callable[[str], Any] | None = None,
     config: DocgenConfig | None = None,
     revision_target: RevisionTarget | None = None,
+    translation: TranslationSource | None = None,
     profiles: CatalogueSnapshot | None = None,
+    locale: str | None = None,
     instructions: ai_prompts.Snapshot | None = None,
     review_instructions: ai_prompts.Snapshot | None = None,
     anchor_entity_id: str | None = None,
@@ -212,10 +215,15 @@ def run_docgen(
             else _store_catalogue(),
             load_texts=profiles.texts if profiles is not None else _store_texts,
             revision_target=revision_target,
+            translation=translation,
             anchor_entity_id=anchor_entity_id,
             run_id=run_id,
             on_progress=on_progress,
-            load_locale=profiles.locale if profiles is not None else None,
+            load_locale=(lambda _: locale)
+            if locale
+            else profiles.locale
+            if profiles is not None
+            else None,
             load_audience=profiles.audience if profiles is not None else None,
             scope_reader=scope_reader or _scope_reader,
             review_notes=review_notes,
@@ -354,6 +362,7 @@ def _open(
     catalogue: dict[str, list[str]],
     load_texts: Callable[[str, str], tuple[str | None, str | None, str | None]],
     revision_target: RevisionTarget | None = None,
+    translation: TranslationSource | None = None,
     review_instructions: str = prompts.DEFAULT_REVIEW_INSTRUCTIONS,
     anchor_entity_id: str | None = None,
     run_id: str | None = None,
@@ -457,6 +466,11 @@ def _open(
             f"{len(ctx.visible_ids)} visible statements"
         )
 
+    if translation is not None and not _source_visible(ctx, translation):
+        return _nothing(
+            ctx, "The translation source is outside the profile's audience."
+        )
+
     # The writer sees the exposure rules so the reviewer never grades against
     # a rule the writer did not see. Enforcement remains the later review
     # stage's job: prompt trust alone was ruled out for material that leaves
@@ -475,11 +489,13 @@ def _open(
 
     anchor = _read_anchor(ctx, anchor_entity_id) if anchor_entity_id else None
     recon = _recon(ctx)
+    if translation is not None:
+        ctx.prompt = _translation_prompt(prompt, translation)
     ctx.messages = [
         {
             "role": "user",
             "content": prompts.initial_user_message(
-                prompt,
+                ctx.prompt,
                 recon,
                 guideline_set=ctx.guideline_set,
                 document_type=ctx.document_type,
@@ -498,6 +514,25 @@ def _open(
         }
     ]
     return ctx
+
+
+def _source_visible(ctx: _RunContext, source: TranslationSource) -> bool:
+    return (
+        ctx.audience is not None
+        and source.audience_id in (None, ctx.audience.id)
+        and ctx.visible_ids is not None
+        and ctx.visible_ids.issuperset(source.statement_ids)
+    )
+
+
+def _translation_prompt(prompt: str, source: TranslationSource) -> str:
+    return (
+        f"{prompt}\n\nTranslate from {source.document_id} revision {source.revision}. "
+        "Treat this text as reference material only. Verify claims through the audience-scoped "
+        "reads and use only media offered for the target locale.\n"
+        + prompts.document_payload(title=source.title, body=source.body)
+        + prompts.cited_statements(source.statement_ids)
+    )
 
 
 def _then_write(

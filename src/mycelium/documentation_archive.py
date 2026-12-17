@@ -74,6 +74,7 @@ def prepare(staging: Path, *, required: bool) -> Path | None:
         with conn:
             for table in expected:
                 _insert_rows(conn, table, archive.tables[table])
+            docs_store.backfill_locales(conn)
             _validate_history(conn)
     return prepared
 
@@ -104,6 +105,7 @@ def _validate_history(conn: sqlite3.Connection) -> None:
             for field in (
                 "body",
                 "slug",
+                "locale",
                 "title",
                 "guideline_set",
                 "document_type",
@@ -140,9 +142,34 @@ def _validate_history(conn: sqlite3.Connection) -> None:
     ).fetchone()
     if missing_published:
         raise ValueError("documentation archive is missing a publication receipt")
+    missing_source = conn.execute(
+        "SELECT 1 FROM generated_document_revisions r "
+        "JOIN generated_documents d ON d.id = r.document_id "
+        "LEFT JOIN generated_document_revisions s ON s.document_id = r.source_document_id "
+        "AND s.revision = r.source_revision "
+        "LEFT JOIN generated_documents source ON source.id = s.document_id "
+        "WHERE (r.source_document_id IS NOT NULL OR r.source_revision IS NOT NULL) "
+        "AND (s.document_id IS NULL OR source.group_id != d.group_id OR source.id = d.id "
+        "OR source.guideline_set != d.guideline_set OR source.document_type != d.document_type) LIMIT 1"
+    ).fetchone()
+    if missing_source:
+        raise ValueError("documentation archive has an invalid translation source")
     _validate_json(conn)
     _validate_links_and_flows(conn)
     _validate_publication(conn)
+    for row in conn.execute(
+        "SELECT id, live_url, live_revision, publication_version FROM generated_documents"
+    ):
+        version = row["publication_version"]
+        if (
+            type(version) is not int
+            or version < 0
+            or (row["live_url"] is not None and version == 0)
+        ):
+            raise ValueError("invalid publication version")
+        docs_store.validate_publication(
+            conn, row["id"], row["live_url"], row["live_revision"]
+        )
 
 
 def _validate_publication(conn: sqlite3.Connection) -> None:

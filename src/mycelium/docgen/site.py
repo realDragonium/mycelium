@@ -1319,7 +1319,7 @@ def _build(
             )
         )
         try:
-            pages.append(_admit(row, revision, scope, locale))
+            pages.append(_admit(row, revision, scope, row["locale"] or locale))
         except _NotExported as exc:
             left_out.append(LeftOut(str(row["title"]), str(exc)))
 

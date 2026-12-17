@@ -245,6 +245,24 @@ def test_an_anchored_create_for_an_existing_document_becomes_its_update():
     assert item.statement_ids == ("s1", "s2", "s3")
 
 
+def test_a_plan_must_name_which_locale_to_update():
+    result = documentation_planning.accept(
+        Proposal(
+            items=[
+                _item(anchor_entity_id="ent_sso", statement_ids=["s1"]),
+                _item(action="update", document_id="doc_nl", statement_ids=["s1"]),
+            ]
+        ),
+        overview=_overview(),
+        document_types=["how-to"],
+        documents=[_document(locale="en-GB"), _document(id="doc_nl", locale="nl-NL")],
+        dismissed=set(),
+        max_items=10,
+    )
+    assert [item.document_id for item in result.items] == ["doc_nl"]
+    assert result.dropped == {"multiple locales require an explicit document update": 1}
+
+
 def test_unknown_duplicate_and_dismissed_proposals_are_dropped():
     dismissed = documentation_planning.create_key("reference", None, "Invoice fields")
     result = _accept(

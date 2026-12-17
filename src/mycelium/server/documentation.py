@@ -15,7 +15,9 @@ import json as _json
 import sqlite3
 from typing import Any, Literal
 
-from .. import documentation_plan_view, product_settings, store
+from pydantic import StrictInt
+
+from .. import documentation_plan_view, locales, product_settings, store
 from ..docs_store import RunFilter
 from ..documentation_plan_view import PlanSummary, PlanView
 from ..require import require
@@ -76,7 +78,10 @@ def request_documentation(
     provider: Literal["claude", "openai", "agent"] | None = None,
     anchor_entity_id: str | None = None,
     request_id: str | None = None,
-) -> dict[str, Any]:
+    locale: locales.Locale | None = None,
+    source_document_id: str | None = None,
+    source_revision: int | None = None,
+) -> dict[str, object]:
     """Request a background documentation run: generate one document from
     `prompt` and store it as a generated document.
 
@@ -99,12 +104,15 @@ def request_documentation(
     `provider` selects claude, openai or agent (an external agent claims the
     run with claim_agent_task); omitted uses saved documentation settings
     (default claude). The configured model is captured for writing and review.
-    Use list_documentation_models for available choices.
+    Check list_documentation(kind="options") for model choices and agent_review.
+    For no provider calls, use provider="agent" with agent_review="agent".
     `anchor_entity_id` names the entity the document is about. With
     `guideline_set` and `document_type` (both required alongside it) it is the
-    document's identity: a repeat request revises the document holding that
-    identity instead of creating a second one. Without an anchor the request
-    creates a document; to change an existing one, call revise_document.
+    identity within a locale. A repeat revises that locale only.
+    Locale defaults to the profile language. To add a translation pass locale
+    (e.g. nl-NL), source_document_id and source_revision. The translation
+    inherits the source profile, template and concept. Omit the anchor.
+    Use revise_document for a locale that already exists.
     Returns {run row: id, prompt, guideline_set, document_type, provider, model, status,
     created_at, created_by, started_at, finished_at, outcome, document_id,
     error}."""
@@ -121,6 +129,9 @@ def request_documentation(
         document_type,
         provider,
         anchor_entity_id,
+        locale=locale,
+        source_document_id=source_document_id,
+        source_revision=source_revision,
     )
     if prior := docs_store.prior_run(drafts_db(), request):
         return docs_store.serialize_run(
@@ -154,6 +165,9 @@ def request_documentation(
         conn=drafts_db(),
         provider=provider,
         anchor_entity_id=anchor_entity_id,
+        locale=locale,
+        source_document_id=source_document_id,
+        source_revision=source_revision,
     )
     row = require(
         docs_store.get_run(drafts_db(), run_id), "documentation run just created"
@@ -169,12 +183,18 @@ def revise_document(
     provider: Literal["claude", "openai", "agent"] | None = None,
     update_sources: bool = False,
     request_id: str | None = None,
+    locale: locales.Locale | None = None,
+    source_document_id: str | None = None,
+    source_revision: int | None = None,
 ) -> dict[str, object]:
     """Iterate on exactly the selected internal document version.
 
     `update_sources` brings an out-of-date document (see `stale` on
     get_generated_document) up to date: the run is briefed with the cited
     statements that changed, after any `prompt`, which may then be blank.
+    To refresh a translation, pass source_document_id and source_revision
+    from another locale in the group. Otherwise the previous source is kept.
+    Locale can be set for a document with no recorded language.
     Reuse request_id for the same revision request after a lost response.
     Returns the serialized run row."""
     from .. import auth, doc_runs, docs_store, document_freshness
@@ -190,6 +210,9 @@ def revise_document(
         prompt,
         provider,
         update_sources,
+        locale=locale,
+        source_document_id=source_document_id,
+        source_revision=source_revision,
     )
     if prior := docs_store.prior_run(drafts_db(), request):
         return docs_store.serialize_run(
@@ -226,6 +249,9 @@ def revise_document(
         conn=drafts_db(),
         provider=provider,
         target_document_id=document_id,
+        locale=locale,
+        source_document_id=source_document_id,
+        source_revision=source_revision,
         expected_revision=expected_revision,
     )
     return docs_store.serialize_run(
@@ -283,6 +309,9 @@ def retry_documentation_run(
         anchor_entity_id=row["anchor_entity_id"],
         review_notes=notes,
         retry_of=run_id,
+        locale=row["locale"],
+        source_document_id=row["source_document_id"],
+        source_revision=row["source_revision"],
         attempt=int(row["attempt"]) + 1 if automatic else 0,
     )
     return docs_store.serialize_run(
@@ -349,6 +378,7 @@ def list_documentation_models() -> dict[str, object]:
     return {
         "default_provider": "agent" if selected.external_agent else selected.provider,
         "models": model_choices(selected),
+        "agent_review": selected.agent_review,
     }
 
 
@@ -418,7 +448,7 @@ def get_documentation_run(run_id: str) -> dict[str, Any]:
 
 
 @tool(role="reader")
-def list_generated_documents() -> dict[str, Any]:
+def list_generated_documents() -> dict[str, object]:
     """List generated documents, newest first, omitting each document body.
 
     Each carries `stale`: {status, changes}. `status` is "out_of_date" once a
@@ -435,17 +465,26 @@ def list_generated_documents() -> dict[str, Any]:
 
     Returns {"documents": [document summaries]}; get_generated_document returns
     the body."""
+    return document_library(None)
+
+
+def document_library(requested_locales: list[str] | None) -> dict[str, object]:
     from .. import docs_store
 
     rows = docs_store.list_documents(drafts_db(), limit=None)
     stale = _freshness([str(row["id"]) for row in rows])
-    audiences = _document_audiences(rows)
+    requested = set(map(locales.normalize, requested_locales or []))
+    missing: dict[str, set[str]] = {}
+    for row in rows:
+        if row["group_id"] not in missing:
+            missing[row["group_id"]] = requested.copy()
+        missing[row["group_id"]].discard(row["locale"])
     return {
         "documents": [
             {
                 **docs_store.serialize_document_summary(row),
+                "missing_locales": sorted(missing[row["group_id"]]),
                 "stale": stale[row["id"]],
-                "audience": audiences[row["id"]],
             }
             for row in rows
         ]
@@ -455,6 +494,16 @@ def list_generated_documents() -> dict[str, Any]:
 @tool(role="reader")
 def get_generated_document(document_id: str) -> dict[str, Any]:
     """Fetch one generated document by id, including its body.
+
+    group_id is shared by all locales. For a translation, source_document_id
+    and source_revision identify its exact basis. translation_outdated means
+    that source now has a different source_current_revision. Use
+    get_document_history for the source text and revision diffs.
+
+    `publication` is null or the reported live URL, revision and its audience.
+    Compare with `current_revision` for newer edits. Use `publication_version`
+    when recording a deployment. `published_revision` tracks GitHub delivery only.
+    Share links only with the deployed revision's audience.
 
     A document with a pull request first asks GitHub what became of it, at
     most once a minute; `pull_request.refreshed_at` says when the state shown
@@ -476,34 +525,7 @@ def get_generated_document(document_id: str) -> dict[str, Any]:
         **docs_store.serialize_document(row),
         **({} if revision is None else docs_store.links_and_flows(revision)),
         "stale": _freshness([document_id])[document_id],
-        "audience": _document_audiences([row])[document_id],
     }
-
-
-def _document_audiences(
-    rows: list[sqlite3.Row],
-) -> dict[str, dict[str, str] | None]:
-    """The audience the run behind each document's current revision wrote
-    for, from that run's profile snapshot. None for a document written
-    before runs recorded one."""
-    run_ids = sorted({str(row["last_run_id"]) for row in rows if row["last_run_id"]})
-    written: dict[str, dict[str, str]] = {}
-    for offset in range(0, len(run_ids), 500):
-        chunk = run_ids[offset : offset + 500]
-        for run in drafts_db().execute(
-            "SELECT id, json_extract(profile_snapshot, '$.audience') AS audience "
-            f"FROM documentation_runs WHERE id IN ({', '.join('?' for _ in chunk)})",
-            chunk,
-        ):
-            if run["audience"] is None:
-                continue
-            audience = _json.loads(run["audience"])
-            written[str(run["id"])] = {
-                "id": str(audience["id"]),
-                "name": str(audience["name"]),
-                "scope": str(audience["scope"]),
-            }
-    return {str(row["id"]): written.get(str(row["last_run_id"])) for row in rows}
 
 
 def _freshness(document_ids: list[str]) -> dict[str, dict[str, object]]:
@@ -556,6 +578,29 @@ def get_documentation_plan(guideline_set: str) -> PlanView:
     `recovery` policies with `recovery_note` when automatic planning failed.
     The statements are those the profile's audience may see."""
     return documentation_plan_view.view(guideline_set)
+
+
+@tool(role="writer", real_role=True)
+def record_document_publication(
+    document_id: str,
+    url: str | None,
+    revision: StrictInt | None,
+    expected_publication_version: StrictInt,
+) -> dict[str, object]:
+    """Record a confirmed external deployment. This never deploys or visits a URL.
+
+    Use the exact deployed revision (including a rollback) and its HTTP(S)
+    URL without credentials. A review, PR or merge alone is never confirmation.
+    Pass null for both url and revision only after a confirmed withdrawal.
+    Supply publication_version from list_documentation or get_generated_document
+    as expected_publication_version. Retry with identical arguments. On conflict
+    recheck the deployment before replacing another report. Writers and admins only.
+    """
+    from .. import docs_store
+
+    return docs_store.record_publication(
+        drafts_db(), document_id, url, revision, expected_publication_version
+    )
 
 
 @tool(role="writer", real_role=True)

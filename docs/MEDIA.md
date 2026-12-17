@@ -105,7 +105,9 @@ fresh restore from one starts without media. See
 
 ## Localized media
 
-Set **Document locale** on a writing profile in **Settings → Documentation**.
+Set **Document locale** on a writing profile in **Settings → Documentation**
+as the default for new documents. A [localized article](DOCUMENTATION_MODELS.md#localized-articles)
+uses its own locale across revisions.
 Use a language such as `nl`, optionally with a script or region such as
 `zh-Hant` or `nl-BE`. The writer and reviewer receive the locale for the
 document, including its alt text.
@@ -116,7 +118,7 @@ alt text, caption and audience label. Attach or detach any version to change
 the attachments for all versions. Deleting a file leaves the other versions
 and their attachments intact.
 
-For a profile set to `nl-BE`, the writer gets the first available version
+For a document set to `nl-BE`, the writer gets the first available version
 with alt text that the audience may see, in this order.
 
 1. `nl-BE`
@@ -125,14 +127,14 @@ with alt text that the audience may see, in this order.
 
 If none matches, the writer can request the picture with `image-wanted`.
 The writer gets no file ID for a different language. Files without a locale
-include existing uploads and stay available to profiles without a locale.
-These profiles use the original file, or a neutral variant if the original
+include existing uploads and stay available to documents without a locale.
+These documents use the original file, or a neutral variant if the original
 is unavailable to them.
 
 Documents keep the specific file ID selected during writing. Adding another
 variant leaves existing revisions unchanged. Revise a document to switch
-files. GitHub publishing rejects a file that conflicts with the current
-profile locale. Static exports omit the affected page and report why.
+files. GitHub publishing rejects a file that conflicts with the document
+locale. Static exports omit the affected page and report why.
 
 For HTTP uploads and `create_media_upload`, set `locale` to a language tag
 or `neutral`. A real writer can set `variant_of` to any member’s ID to add

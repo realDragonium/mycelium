@@ -17,7 +17,7 @@ a soft reference with deliberately no FK, so a document survives disposable
 run history. The guideline set, document type, and slug together are the stable
 identity later runs update. A title-derived slug alone is too broad: unrelated
 kinds of page routinely choose the same ordinary title. A request can also name
-an anchor entity; the guideline set, document type and anchor then identify the
+an anchor entity; the guideline set, document type, locale and anchor identify the
 document before any run writes, so a repeat request revises it rather than
 depending on the title the next run happens to choose. A run whose document
 row is absent reads as `document_written`, not `document_superseded`, because
@@ -43,8 +43,11 @@ import uuid as _uuid
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Literal, NamedTuple
+from urllib.parse import urlsplit
 
-from . import agent_tasks, doc_plans, errors, timestamps
+from pydantic import HttpUrl, TypeAdapter
+
+from . import agent_tasks, doc_plans, errors, locales, timestamps
 
 DOCUMENTATION_RUNS_SCHEMA = """
 CREATE TABLE IF NOT EXISTS documentation_runs (
@@ -116,14 +119,14 @@ CREATE TABLE IF NOT EXISTS generated_documents (
     anchor_entity_id TEXT,
     pull_request_number INTEGER,
     pull_request_state TEXT CHECK (pull_request_state IN ('open', 'merged', 'closed')),
-    pull_request_refreshed_at TEXT
+    pull_request_refreshed_at TEXT,
+    live_url TEXT,
+    live_revision INTEGER,
+    publication_version INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS generated_documents_updated ON generated_documents (updated_at);
 CREATE UNIQUE INDEX IF NOT EXISTS generated_documents_identity
     ON generated_documents (guideline_set, document_type, slug);
-CREATE UNIQUE INDEX IF NOT EXISTS generated_documents_anchor
-    ON generated_documents (guideline_set, document_type, anchor_entity_id)
-    WHERE anchor_entity_id IS NOT NULL;
 """
 
 DOCUMENT_REVISIONS_SCHEMA = """
@@ -191,8 +194,20 @@ def migrate(conn: sqlite3.Connection) -> None:
         "CREATE INDEX IF NOT EXISTS documentation_retries ON documentation_runs(retry_of) WHERE retry_of IS NOT NULL"
     )
     conn.executescript(GENERATED_DOCUMENTS_SCHEMA)
+    columns = {r[1] for r in conn.execute("PRAGMA table_info(generated_documents)")}
+    for name, definition in (
+        ("live_url", "TEXT"),
+        ("live_revision", "INTEGER"),
+        ("publication_version", "INTEGER NOT NULL DEFAULT 0"),
+    ):
+        if name not in columns:
+            conn.execute(
+                f"ALTER TABLE generated_documents ADD COLUMN {name} {definition}"
+            )
     conn.executescript(DOCUMENT_REVISIONS_SCHEMA)
+    _migrate_locales(conn)
     _backfill_revisions(conn)
+    backfill_locales(conn)
     backfill_delivery_receipts(conn)
     doc_plans.migrate(conn)
     agent_tasks.migrate(conn)
@@ -200,6 +215,57 @@ def migrate(conn: sqlite3.Connection) -> None:
 
     document_maintenance.migrate(conn)
     conn.commit()
+
+
+def _migrate_locales(conn: sqlite3.Connection) -> None:
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        for table in (
+            "documentation_runs",
+            "generated_documents",
+            "generated_document_revisions",
+        ):
+            columns = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+            if "locale" in columns:
+                continue
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN locale TEXT")
+            if table == "generated_documents":
+                conn.execute("ALTER TABLE generated_documents ADD COLUMN group_id TEXT")
+                conn.execute("DROP INDEX IF EXISTS generated_documents_anchor")
+            else:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN source_document_id TEXT")
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN source_revision INTEGER")
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS generated_documents_anchor "
+            "ON generated_documents (guideline_set, document_type, anchor_entity_id, ifnull(locale, '')) "
+            "WHERE anchor_entity_id IS NOT NULL"
+        )
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS generated_documents_group_locale "
+            "ON generated_documents (group_id, ifnull(locale, ''))"
+        )
+
+
+def backfill_locales(conn: sqlite3.Connection) -> None:
+    """Old archives and databases only know the language saved by each run."""
+    if not conn.execute(
+        "SELECT 1 FROM generated_documents WHERE group_id IS NULL LIMIT 1"
+    ).fetchone():
+        return
+    conn.execute(
+        "UPDATE documentation_runs SET locale = json_extract(profile_snapshot, '$.locale') "
+        "WHERE locale IS NULL AND json_extract(profile_snapshot, '$.locale') IS NOT NULL"
+    )
+    conn.execute(
+        "UPDATE generated_document_revisions AS r SET locale = "
+        "(SELECT locale FROM documentation_runs WHERE id = r.run_id) "
+        "WHERE EXISTS (SELECT 1 FROM generated_documents d WHERE d.id = r.document_id AND d.group_id IS NULL)"
+    )
+    conn.execute(
+        "UPDATE generated_documents AS d SET group_id = id, locale = "
+        "(SELECT locale FROM generated_document_revisions WHERE document_id = d.id AND revision = d.current_revision) "
+        "WHERE group_id IS NULL"
+    )
 
 
 class RevisionConflict(errors.Conflict):
@@ -265,10 +331,16 @@ def require_revision(
     return row
 
 
+_REVISIONS = (
+    "SELECT r.*, d.group_id FROM generated_document_revisions r "
+    "JOIN generated_documents d ON d.id = r.document_id "
+)
+
+
 def list_revisions(conn: sqlite3.Connection, document_id: str) -> list[sqlite3.Row]:
     return list(
         conn.execute(
-            "SELECT * FROM generated_document_revisions WHERE document_id = ? ORDER BY revision DESC",
+            _REVISIONS + "WHERE r.document_id = ? ORDER BY revision DESC",
             (document_id,),
         )
     )
@@ -278,7 +350,7 @@ def get_revision(
     conn: sqlite3.Connection, document_id: str, revision: int
 ) -> sqlite3.Row | None:
     row: sqlite3.Row | None = conn.execute(
-        "SELECT * FROM generated_document_revisions WHERE document_id = ? AND revision = ?",
+        _REVISIONS + "WHERE r.document_id = ? AND revision = ?",
         (document_id, revision),
     ).fetchone()
     return row
@@ -291,6 +363,8 @@ def serialize_revision(
         "document_id": row["document_id"],
         "revision": row["revision"],
         "parent_revision": row["parent_revision"],
+        "group_id": row["group_id"],
+        **_language(row),
         "slug": row["slug"],
         "title": row["title"],
         "guideline_set": row["guideline_set"],
@@ -330,9 +404,49 @@ def _delivery_status(row: sqlite3.Row) -> str:
     return "published"
 
 
+def _language(row: sqlite3.Row) -> dict[str, object]:
+    return {
+        "locale": row["locale"],
+        "source_document_id": row["source_document_id"],
+        "source_revision": row["source_revision"],
+    }
+
+
+def _audience(snapshot: str | None) -> dict[str, str] | None:
+    if snapshot is None:
+        return None
+    audience: object = json.loads(snapshot)
+    fields = ("id", "name", "scope")
+    if not isinstance(audience, dict) or not all(
+        isinstance(audience.get(key), str) for key in fields
+    ):
+        return None
+    return {key: audience[key] for key in fields}
+
+
+def _publication_metadata(row: sqlite3.Row) -> dict[str, object]:
+    return {
+        "publication_version": row["publication_version"],
+        "publication": None
+        if row["live_url"] is None
+        else {
+            "url": row["live_url"],
+            "revision": row["live_revision"],
+            "audience": _audience(row["live_audience"]),
+        },
+    }
+
+
 def _revision_metadata(row: sqlite3.Row) -> dict[str, object]:
     number = row["pull_request_number"]
     return {
+        **_language(row),
+        "group_id": row["group_id"],
+        "source_current_revision": row["source_current_revision"],
+        "translation_outdated": row["source_revision"]
+        != row["source_current_revision"],
+        **_publication_metadata(row),
+        "audience": _audience(row["current_audience"]),
         "current_revision": row["current_revision"],
         "published_revision": row["published_revision"],
         "delivery_status": _delivery_status(row),
@@ -412,12 +526,20 @@ class RunRequest(NamedTuple):
 
 
 def run_request(
-    owner: str | None, request_id: str | None, *inputs: object
+    owner: str | None,
+    request_id: str | None,
+    *inputs: object,
+    locale: str | None = None,
+    source_document_id: str | None = None,
+    source_revision: int | None = None,
 ) -> RunRequest | None:
     if request_id is None:
         return None
     if not request_id.strip() or len(request_id) > 128:
         raise ValueError("request_id must be nonempty and at most 128 characters")
+    # Preserve the digest of requests made before locales were supported.
+    if (locale, source_document_id, source_revision) != (None, None, None):
+        inputs += (locale, source_document_id, source_revision)
     return RunRequest(
         json.dumps([owner, request_id]),
         hashlib.sha256(json.dumps(inputs).encode()).hexdigest(),
@@ -460,6 +582,9 @@ def create_run(
     reasoning_effort: str | None = None,
     target_document_id: str | None = None,
     target_revision: int | None = None,
+    locale: str | None = None,
+    source_document_id: str | None = None,
+    source_revision: int | None = None,
     anchor_entity_id: str | None = None,
     review_notes: Sequence[Mapping[str, object]] = (),
     retry_of: str | None = None,
@@ -477,8 +602,8 @@ def create_run(
             require_revision(conn, target_document_id, target_revision)
         conn.execute(
             "INSERT INTO documentation_runs "
-            "(id, prompt, guideline_set, document_type, created_at, created_by, provider, model, reasoning_effort, target_document_id, target_revision, anchor_entity_id, review_notes, retry_of, attempt, request_key, request_hash) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "(id, prompt, guideline_set, document_type, created_at, created_by, provider, model, reasoning_effort, target_document_id, target_revision, anchor_entity_id, review_notes, retry_of, attempt, request_key, request_hash, locale, source_document_id, source_revision) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 run_id,
                 prompt,
@@ -497,6 +622,9 @@ def create_run(
                 attempt,
                 request.key if request else None,
                 request.digest if request else None,
+                locale,
+                source_document_id,
+                source_revision,
             ),
         )
         if retry_of:
@@ -790,6 +918,7 @@ def serialize_run(row: sqlite3.Row) -> dict[str, object]:
     """
     return {
         "id": row["id"],
+        **_language(row),
         "prompt": row["prompt"],
         "provider": row["provider"],
         "model": row["model"],
@@ -943,6 +1072,60 @@ def _refuse_other_drawing(
     )
 
 
+def translation_source(
+    conn: sqlite3.Connection,
+    source_document_id: str | None,
+    source_revision: int | None,
+    target_id: str | None,
+) -> sqlite3.Row | None:
+    if source_document_id is None and source_revision is None:
+        return None
+    source: sqlite3.Row | None = conn.execute(
+        "SELECT r.*, d.group_id, d.anchor_entity_id, "
+        "json_extract(run.profile_snapshot, '$.audience.id') AS audience_id "
+        "FROM generated_document_revisions r JOIN generated_documents d ON d.id = r.document_id "
+        "LEFT JOIN documentation_runs run ON run.id = r.run_id "
+        "WHERE r.document_id = ? AND r.revision = ?",
+        (source_document_id, source_revision),
+    ).fetchone()
+    if source is None:
+        raise ValueError(
+            "Give a source_document_id and an existing source_revision together."
+        )
+    if target_id is not None:
+        target = get_document(conn, target_id)
+        if (
+            target is None
+            or source_document_id == target_id
+            or target["group_id"] != source["group_id"]
+        ):
+            raise ValueError(
+                "The translation source must be another locale of this document."
+            )
+    return source
+
+
+def _revision_language(
+    existing: sqlite3.Row,
+    updates: str | None,
+    locale: str | None,
+    source_document_id: str | None,
+    source_revision: int | None,
+) -> tuple[str | None, str | None, int | None]:
+    if locale != existing["locale"] and (
+        updates is None or (locale is not None and existing["locale"] is not None)
+    ):
+        raise ValueError(
+            "A document cannot change locale. Request a translation instead."
+        )
+    if source_document_id is None:
+        source_document_id, source_revision = (
+            existing["source_document_id"],
+            existing["source_revision"],
+        )
+    return locale or existing["locale"], source_document_id, source_revision
+
+
 def upsert_document(
     conn: sqlite3.Connection,
     *,
@@ -958,6 +1141,9 @@ def upsert_document(
     replacing: str | None = None,
     expected_revision: int | None = None,
     anchor_entity_id: str | None = None,
+    locale: str | None = None,
+    source_document_id: str | None = None,
+    source_revision: int | None = None,
     cited_statements: Mapping[str, str] | None = None,
     concept_links: Sequence[Mapping[str, object]] = (),
     flows: Sequence[Mapping[str, object]] = (),
@@ -977,7 +1163,7 @@ def upsert_document(
     `replacing` says which body; the write is refused if the stored body has
     moved on since the caller read it.
 
-    An anchor creates a new document under its own identity. Its title may
+    An anchor or translation creates a document under its own identity. Its title may
     still produce a slug another document holds; a numbered slug keeps the two
     apart, since an anchored document is known not to be that one. A run's
     write takes the anchor the run holds now rather than the one it started
@@ -992,19 +1178,16 @@ def upsert_document(
         raise ValueError("slug is required")
     if not title:
         raise ValueError("title is required")
-    if guideline_set is None:
-        guideline_set = ""
-    if document_type is None:
-        document_type = ""
+    guideline_set = guideline_set or ""
+    document_type = document_type or ""
 
     # sqlite3's legacy isolation level leaves the read outside a transaction
     # unless one is opened explicitly; another writer must not interleave here.
     conn.execute("BEGIN IMMEDIATE")
     try:
         existing = conn.execute(
-            "SELECT id, body, statement_ids, review, last_run_id, current_revision "
-            "FROM generated_documents "
-            "WHERE guideline_set = ? AND document_type = ? AND slug = ?",
+            _DOCUMENTS
+            + "WHERE d.guideline_set = ? AND d.document_type = ? AND d.slug = ?",
             (guideline_set, document_type, slug),
         ).fetchone()
         if expected_revision is not None:
@@ -1013,17 +1196,28 @@ def upsert_document(
                     "expected_revision requires an explicit document target"
                 )
             require_revision(conn, updates, expected_revision)
-        if anchor_entity_id is not None:
-            if updates is not None:
-                raise ValueError("an anchor identifies a new document only")
-            if run_id is not None:
-                anchor_entity_id = _run_anchor(conn, run_id, anchor_entity_id)
-            if anchor_entity_id is not None:
-                _refuse_second_anchor(
+        locale = locales.normalize(locale) if locale is not None else None
+        source = translation_source(conn, source_document_id, source_revision, updates)
+        group_id = None
+        if updates is None and (anchor_entity_id is not None or source is not None):
+            if source is not None:
+                anchor_entity_id = source["anchor_entity_id"]
+                translation_pair(conn, source, guideline_set, document_type, locale)
+                group_id = source["group_id"]
+            else:
+                if run_id is not None and anchor_entity_id is not None:
+                    anchor_entity_id = _run_anchor(conn, run_id, anchor_entity_id)
+                require_free_anchor(
                     conn, guideline_set, document_type, anchor_entity_id
                 )
             slug = _free_slug(conn, guideline_set, document_type, slug)
             existing = None
+        elif anchor_entity_id is not None:
+            raise ValueError("an anchor identifies a new document only")
+        elif existing is not None:
+            locale, source_document_id, source_revision = _revision_language(
+                existing, updates, locale, source_document_id, source_revision
+            )
         refusal = _write_refusal(
             existing,
             identity=(guideline_set, document_type, slug),
@@ -1046,8 +1240,8 @@ def upsert_document(
                 "INSERT INTO generated_documents "
                 "(id, slug, title, guideline_set, document_type, body, "
                 "statement_ids, review, "
-                "created_at, updated_at, last_run_id, anchor_entity_id) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "created_at, updated_at, last_run_id, anchor_entity_id, group_id, locale) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     document_id,
                     slug,
@@ -1063,6 +1257,8 @@ def upsert_document(
                     now,
                     run_id,
                     anchor_entity_id,
+                    group_id or document_id,
+                    locale,
                 ),
             )
         else:
@@ -1085,16 +1281,16 @@ def upsert_document(
             )
         revision = 1 if existing is None else int(existing["current_revision"]) + 1
         conn.execute(
-            "UPDATE generated_documents SET current_revision = ? WHERE id = ?",
-            (revision, document_id),
+            "UPDATE generated_documents SET current_revision = ?, locale = ? WHERE id = ?",
+            (revision, locale, document_id),
         )
         conn.execute(
             "INSERT INTO generated_document_revisions "
             "(document_id, revision, parent_revision, slug, title, guideline_set, document_type, body, "
             "statement_ids, review, created_at, run_id, cited_statements, "
-            "concept_links, flows) "
+            "concept_links, flows, locale, source_document_id, source_revision) "
             "SELECT id, current_revision, ?, slug, title, guideline_set, document_type, body, "
-            "statement_ids, review, updated_at, last_run_id, ?, ?, ? "
+            "statement_ids, review, updated_at, last_run_id, ?, ?, ?, locale, ?, ? "
             "FROM generated_documents WHERE id = ?",
             (
                 revision - 1 if revision > 1 else None,
@@ -1103,6 +1299,8 @@ def upsert_document(
                 else json.dumps(dict(cited_statements)),
                 links_json,
                 flows_json,
+                source_document_id,
+                source_revision,
                 document_id,
             ),
         )
@@ -1118,19 +1316,43 @@ def upsert_document(
     return document_id
 
 
-def _refuse_second_anchor(
+def translation_pair(
     conn: sqlite3.Connection,
-    guideline_set: str,
-    document_type: str,
-    anchor_entity_id: str,
+    source: sqlite3.Row,
+    guideline_set: str | None,
+    document_type: str | None,
+    locale: str | None,
+) -> tuple[str, str]:
+    if guideline_set not in (None, source["guideline_set"]) or document_type not in (
+        None,
+        source["document_type"],
+    ):
+        raise ValueError("A translation must use the source profile and template.")
+    if locale is None:
+        raise ValueError("A translation requires a locale.")
+    if conn.execute(
+        "SELECT 1 FROM generated_documents WHERE group_id = ? AND locale = ?",
+        (source["group_id"], locale),
+    ).fetchone():
+        raise ValueError("This locale already exists. Revise that document instead.")
+    return source["guideline_set"], source["document_type"]
+
+
+def require_free_anchor(
+    conn: sqlite3.Connection, guideline_set: str, document_type: str, anchor: str | None
 ) -> None:
-    anchored = find_by_anchor(conn, guideline_set, document_type, anchor_entity_id)
-    if anchored is not None:
-        raise ValueError(
-            f"document write refused: document {anchored['id']!r} already holds "
-            f"anchor {anchor_entity_id!r} for ({guideline_set!r}, "
-            f"{document_type!r}); revise that document instead"
-        )
+    """A second locale must explicitly name its group, even after an anchor merge."""
+    if anchor is not None:
+        held = conn.execute(
+            "SELECT id FROM generated_documents WHERE guideline_set = ? AND document_type = ? AND anchor_entity_id = ?",
+            (guideline_set, document_type, anchor),
+        ).fetchone()
+        if held:
+            raise ValueError(
+                f"document write refused: document {held['id']!r} already holds "
+                f"anchor {anchor!r} for ({guideline_set!r}, {document_type!r}); "
+                "revise that document instead or name its source revision for a translation"
+            )
 
 
 def _free_slug(
@@ -1159,12 +1381,13 @@ def find_by_anchor(
     guideline_set: str,
     document_type: str,
     anchor_entity_id: str,
+    locale: str | None = None,
 ) -> sqlite3.Row | None:
     """The document a request with this identity should revise, if any."""
     row: sqlite3.Row | None = conn.execute(
         "SELECT * FROM generated_documents WHERE guideline_set = ? "
-        "AND document_type = ? AND anchor_entity_id = ?",
-        (guideline_set, document_type, anchor_entity_id),
+        "AND document_type = ? AND anchor_entity_id = ? AND locale IS ?",
+        (guideline_set, document_type, anchor_entity_id, locale),
     ).fetchone()
     return row
 
@@ -1174,10 +1397,11 @@ def linked_documents(
     guideline_set: str,
     document_type: str,
     entity_ids: Sequence[str],
+    locale: str | None = None,
 ) -> dict[str, str]:
     """The document a concept link opens, by concept: the one anchored on that
-    concept in this profile, of this template when there is one and otherwise
-    of the template that comes first by name. A concept without one is absent."""
+    concept in this profile, preferring the same locale and then template.
+    A concept without one is absent."""
     wanted = list(dict.fromkeys(entity_ids))
     if not wanted:
         return {}
@@ -1185,8 +1409,8 @@ def linked_documents(
         "SELECT id, anchor_entity_id FROM generated_documents "
         "WHERE guideline_set = ? "
         f"AND anchor_entity_id IN ({', '.join('?' for _ in wanted)}) "
-        "ORDER BY document_type != ?, document_type, id",
-        (guideline_set, *wanted, document_type),
+        "ORDER BY locale IS NOT ?, document_type != ?, document_type, id",
+        (guideline_set, *wanted, locale, document_type),
     )
     found: dict[str, str] = {}
     for row in rows:
@@ -1252,11 +1476,94 @@ def clear_anchors(conn: sqlite3.Connection, entity_id: str) -> int:
     return unanchored
 
 
+# A profile can change audience between the deployed revision and the head.
+_DOCUMENTS = """
+    SELECT d.*, current_rev.source_document_id, current_rev.source_revision,
+           source.current_revision AS source_current_revision,
+           json_extract(head.profile_snapshot, '$.audience') AS current_audience,
+           json_extract(live.profile_snapshot, '$.audience') AS live_audience
+    FROM generated_documents d
+    LEFT JOIN generated_document_revisions current_rev
+      ON current_rev.document_id = d.id AND current_rev.revision = d.current_revision
+    LEFT JOIN generated_documents source ON source.id = current_rev.source_document_id
+    LEFT JOIN documentation_runs head ON head.id = d.last_run_id
+    LEFT JOIN generated_document_revisions r
+      ON r.document_id = d.id AND r.revision = d.live_revision
+    LEFT JOIN documentation_runs live ON live.id = r.run_id
+"""
+
+
 def get_document(conn: sqlite3.Connection, document_id: str) -> sqlite3.Row | None:
     row: sqlite3.Row | None = conn.execute(
-        "SELECT * FROM generated_documents WHERE id = ?", (document_id,)
+        _DOCUMENTS + "WHERE d.id = ?", (document_id,)
     ).fetchone()
     return row
+
+
+_HTTP_URL = TypeAdapter(HttpUrl)
+
+
+def validate_publication(
+    conn: sqlite3.Connection, document_id: str, url: str | None, revision: int | None
+) -> None:
+    if url is None and revision is None:
+        return
+    if url is None or revision is None:
+        raise ValueError("Provide both url and revision, or null for both to withdraw")
+    try:
+        parsed = _HTTP_URL.validate_python(url, strict=True)
+        if (
+            "@" in urlsplit(url).netloc
+            or not parsed.host
+            or "" in parsed.host.removesuffix(".").split(".")
+        ):
+            raise ValueError
+    except ValueError:
+        raise ValueError(
+            "Provide an absolute HTTP or HTTPS URL without credentials"
+        ) from None
+    if type(revision) is not int or not 1 <= revision < 2**63:
+        raise ValueError("revision must be a positive integer")
+    if get_revision(conn, document_id, revision) is None:
+        raise ValueError("generated document revision not found")
+
+
+def record_publication(
+    conn: sqlite3.Connection,
+    document_id: str,
+    url: str | None,
+    revision: int | None,
+    expected_publication_version: int,
+) -> dict[str, object]:
+    """Accept an exact retry, but never let a delayed retry undo another report."""
+    if (
+        type(expected_publication_version) is not int
+        or expected_publication_version < 0
+    ):
+        raise ValueError("expected_publication_version must be a non-negative integer")
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = get_document(conn, document_id)
+        if row is None:
+            raise ValueError("generated document not found")
+        validate_publication(conn, document_id, url, revision)
+        if (row["live_url"], row["live_revision"]) != (url, revision):
+            if row["publication_version"] != expected_publication_version:
+                raise errors.Conflict(
+                    "Publication changed. Check what is live before reporting again."
+                )
+            conn.execute(
+                "UPDATE generated_documents SET live_url = ?, live_revision = ?, "
+                "publication_version = publication_version + 1 WHERE id = ?",
+                (url, revision, document_id),
+            )
+            row = get_document(conn, document_id)
+            assert row is not None
+        return {
+            "document_id": document_id,
+            "current_revision": row["current_revision"],
+            **_publication_metadata(row),
+        }
 
 
 def record_delivery(
@@ -1357,8 +1664,7 @@ def list_documents(
     parameters: tuple[int, ...] = () if limit is None else (limit,)
     return list(
         conn.execute(
-            "SELECT * FROM generated_documents "
-            "ORDER BY updated_at DESC, id DESC" + limit_clause,
+            _DOCUMENTS + "ORDER BY d.updated_at DESC, d.id DESC" + limit_clause,
             parameters,
         ).fetchall()
     )

@@ -278,6 +278,7 @@ class ExistingDocument:
     cited: frozenset[str] = frozenset()
     #: The opening of its body, telling the planner what it is about.
     summary: str | None = None
+    locale: str | None = None
 
 
 def _opening(body: str) -> str | None:
@@ -312,6 +313,7 @@ def profile_documents(
             freshness=freshness[str(row["id"])],
             cited=frozenset(json.loads(row["statement_ids"])),
             summary=_opening(str(row["body"] or "")),
+            locale=row["locale"],
         )
         for row in rows
     ]
@@ -461,21 +463,22 @@ class _Library:
 
     types: frozenset[str]
     by_id: dict[str, ExistingDocument]
-    by_anchor: dict[tuple[str, str], ExistingDocument]
+    by_anchor: dict[tuple[str, str], list[ExistingDocument]]
     titles: frozenset[str]
 
     @classmethod
     def of(
         cls, document_types: Iterable[str], documents: list[ExistingDocument]
     ) -> _Library:
+        by_anchor: dict[tuple[str, str], list[ExistingDocument]] = {}
+        for document in documents:
+            if document.anchor_entity_id is not None:
+                key = (document.document_type, document.anchor_entity_id)
+                by_anchor.setdefault(key, []).append(document)
         return cls(
             frozenset(document_types),
             {document.id: document for document in documents},
-            {
-                (document.document_type, document.anchor_entity_id): document
-                for document in documents
-                if document.anchor_entity_id is not None
-            },
+            by_anchor,
             frozenset(_normalized(document.title) for document in documents),
         )
 
@@ -499,12 +502,10 @@ def _place(
         return None, proposed.document_type, None
     if anchor not in overview.concepts:
         return "concept outside the overview"
-    # Requesting an anchored document that exists revises it: say so.
-    return (
-        library.by_anchor.get((proposed.document_type, anchor)),
-        proposed.document_type,
-        anchor,
-    )
+    matches = library.by_anchor.get((proposed.document_type, anchor), [])
+    if len(matches) > 1:
+        return "multiple locales require an explicit document update"
+    return matches[0] if matches else None, proposed.document_type, anchor
 
 
 def _sources(
@@ -666,6 +667,7 @@ def prompt_for(
                     "document_id": document.id,
                     "title": document.title,
                     "document_type": document.document_type,
+                    **({"locale": document.locale} if document.locale else {}),
                     "anchor_entity_id": document.anchor_entity_id
                     if document.anchor_entity_id in overview.concepts
                     else None,

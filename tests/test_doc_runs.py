@@ -669,8 +669,8 @@ def test_generation_receives_the_requested_profile_and_instructions(
         guideline_set=None,
         document_type=None,
         config=None,
-        existing_documents=(),
-        load_current_document=None,
+        locale=None,
+        translation=None,
         revision_target=None,
         profiles=None,
         instructions=None,
@@ -681,6 +681,7 @@ def test_generation_receives_the_requested_profile_and_instructions(
         review_notes=(),
         refused_draft=None,
     ):
+        assert locale == "nl-NL" and translation is None
         assert config.provider == "claude"
         assert instructions.action == "docgen"
         assert review_instructions.action == "document_review"
@@ -694,7 +695,11 @@ def test_generation_receives_the_requested_profile_and_instructions(
     monkeypatch.setattr(docgen, "run_docgen", fake_run_docgen)
 
     run_id = _start(
-        conn, tmp_path, guideline_set="kb-authoring", document_type="how-to"
+        conn,
+        tmp_path,
+        guideline_set="kb-authoring",
+        document_type="how-to",
+        locale="nl-NL",
     )
     doc_runs.runs.wait_all()
 

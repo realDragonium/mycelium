@@ -1,17 +1,14 @@
 ---
 name: mycelium-documentation
-description: Have a Mycelium server write, revise and maintain documents from its knowledge base. The server writes; this skill helps choose the writing profile, document type and concept anchor, starts runs with request_documentation or revise_document, follows them with get_documentation_run, retries refused runs with the review's notes, brings out-of-date documents current, and works the documentation plan (which documents a profile's audience needs). Use when someone asks for a knowledge-base article, how-to, reference or troubleshooting page from product knowledge, or to update, retry or plan such documents. Needs a real writer or admin connection to start runs.
+description: Write, translate, revise and maintain Mycelium documents from the knowledge base. The server or external agents write and review them. This skill helps choose the writing profile, document type and concept anchor, starts runs with request_documentation or revise_document, follows them with get_documentation_run, retries refused runs with the review's notes, brings out-of-date documents current, and works the documentation plan (which documents a profile's audience needs). Use when someone asks for a knowledge-base article, how-to, reference or troubleshooting page from product knowledge, or to update, retry, plan or record the confirmed deployment of such documents. Needs a real writer or admin connection to start runs.
 ---
 
 # Documents from a Mycelium server
 
-The server writes the documents. A documentation run reads the knowledge
-base through its profile's audience boundary, writes from the profile's
-guidance and template, has a separate review conversation check the result,
-and stores it as a generated document with revision history
-(`docs/DOCUMENTATION_MODELS.md`). This skill asks for runs, follows them and
-reports what they produced. **Never write the document yourself**, from the
-code or from memory: a missing fact is a knowledge gap to fill first.
+Start runs and follow their results. When the instance uses external agents,
+work the writing and review tasks with `mycelium-agent-tasks`. Write only
+from audience-scoped task reads and use a separate session for review.
+Fill missing facts in the knowledge base first.
 
 ## Before you start
 
@@ -23,10 +20,11 @@ code or from memory: a missing fact is a knowledge gap to fill first.
   (`-H "Authorization: Bearer $MYCELIUM_TOKEN"`). When you have no token, the
   same action is a button in **Documents** (`#/documentation`); tell the
   operator which.
-- Every run costs model spend on the server and counts against its
-  active-run limit. A run over that limit is `queued` with a
-  `queue_position` and starts by itself when one finishes; do not start it
-  again.
+- Check `list_documentation(kind="options")`. With `default_provider="agent"`
+  and `agent_review="agent"`, writing and review need no server model or
+  key. Setting only `provider="agent"` can still incur paid review calls.
+  Server model runs count against the active limit. A queued run starts by
+  itself when a slot opens.
 
 ## Choose profile, type and anchor
 
@@ -46,8 +44,7 @@ code or from memory: a missing fact is a knowledge gap to fill first.
 - **Anchor** (`anchor_entity_id`) names the one concept the document is
   about, found with `search_entities` / `list_entities`. With a profile and
   a type, it gives the document a stable identity: a later request for the
-  same concept, profile and type revises that document instead of creating
-  another. Anchor every document that is about one concept; leave it out for
+  same concept, profile, type and locale revises that document. Anchor every document that is about one concept; leave it out for
   a document that spans several.
 
 Without an anchor, `request_documentation` always creates a new document. To
@@ -63,14 +60,34 @@ change an existing one, revise it.
    anchor_entity_id=…)` with only the parts you chose. It returns the run.
 4. Follow the run (below).
 
+## Translate and maintain locales
+
+1. Call `list_documentation(requested_locales=["en-GB","nl-NL"])` with the
+   requested languages. Match articles by `group_id` and check `missing_locales`.
+   For the first document, pass `locale` or use the profile default.
+2. For a missing locale, choose the intended source in that group. Read
+   `get_generated_document(document_id)`. Call
+   `request_documentation(prompt="Translate the article", locale="nl-NL",
+   source_document_id=source_id, source_revision=current_revision)`.
+   Omit the anchor, profile and template. Any locale can be the source.
+3. For `translation_outdated=true`, inspect the pinned source version with
+   `get_document_history(document_id=source_id, revision=source_revision)`.
+   Read each subsequent revision through `source_current_revision` with
+   `diff=true` to compare bodies. Check the full versions for title or flow changes.
+4. Refresh with `revise_document(document_id=translation_id,
+   expected_revision=translation_revision, prompt="Update the translation",
+   source_document_id=source_id, source_revision=reviewed_source_revision)`.
+   Omit the source pair for an independent edit. `update_sources=true` addresses
+   knowledge changes separately. Follow each run through review.
+
 ## Follow a run
 
 Poll `get_documentation_run(run_id)` until `status` is neither `queued` nor
 `running`. Runs take several minutes; poll every minute or so, not faster.
 `waiting_for_agent` means documentation is set to External agent: the run
 waits until an outside agent claims and writes it (`agent_task` shows who
-holds it), which the `mycelium-agent-tasks` skill covers. Do not poll for
-it; tell the operator.
+holds it). Use `mycelium-agent-tasks` when assigned this work. Otherwise
+report the pending task.
 `summary` reports what the run is doing while it runs, then its turns,
 tokens, the statements it retrieved and cited, and the gaps it filed.
 
@@ -124,7 +141,7 @@ changes. `stale.flow_changes` lists the steps of a placed flow that changed
 
 **Concept links and flows.** A document's `concept_links` and `flows` are
 what its body's `[[Name]]` links matched and what each placed flow draws.
-The server's writer adds them; you do not write them.
+Write them only within the assigned writing task.
 
 **Edited on GitHub.** Publishing is one-way: a revision always starts from
 Mycelium's text, and a publish overwrites the file on GitHub, including
@@ -194,6 +211,21 @@ not start, runs that wrote nothing and automatic publications, each up to
 its own retries limit, then gives up with a reason. Given-up work is not
 started again automatically, and automatic plans do not propose a given-up
 or dismissed item again. Report what gave up.
+
+## Record a confirmed deployment
+
+Only after confirming the page went live externally, use a real writer or
+admin connection to call `record_document_publication(document_id, url, revision, expected_publication_version)`.
+Use the document ID and exact revision from the deployment, even for a
+rollback or URL change. Read `publication_version` from
+`list_documentation(kind="documents")` for the expected version. Supply a
+stable HTTP(S) URL without secrets. For a confirmed withdrawal, pass null
+for both `url` and `revision`.
+
+Retry with identical arguments. On conflict, check the actual deployment
+again before replacing someone else's report. Writing, review, opening a PR
+and merging it never establish that the page went live. The tool only saves
+the report and needs no model key.
 
 ## Not here
 

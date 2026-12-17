@@ -15,6 +15,7 @@ interface DocumentationOptions {
   models: DocumentationModelOption[];
   can_generate: boolean;
   guideline_sets: Record<string, string[]>;
+  profile_locales: Record<string, string | null>;
   profile_audiences: Record<string, AudienceRef | null>;
   max_prompt_chars: number;
 }
@@ -24,7 +25,12 @@ interface AgentTask {
   findings: { check: string; where: string | null; problem: string }[];
   release_reason: string | null; updated_at: string; error: string | null;
 }
-interface DocumentationRun {
+interface DocumentLanguage {
+  locale: string | null;
+  source_document_id: string | null;
+  source_revision: number | null;
+}
+interface DocumentationRun extends DocumentLanguage {
   id: string; prompt: string; provider: string; model: string | null; reasoning_effort: string | null;
   status: string; queue_position: number | null; created_at: string; document_id: string | null; result_revision: number | null;
   target_document_id: string | null; target_revision: number | null;
@@ -47,7 +53,9 @@ interface StatementChange {
   statement_id: string; change: 'edited' | 'deleted' | 'merged' | 'no_longer_visible'; old_text: string; new_text: string | null; merged_into: string | null;
 }
 interface Staleness { status: 'unknown' | 'current' | 'out_of_date'; changes: StatementChange[] }
-interface DocumentationSummary {
+interface DocumentationSummary extends DocumentLanguage {
+  source_current_revision: number | null;
+  translation_outdated: boolean;
   id: string; slug: string; title: string; guideline_set: string; document_type: string;
   audience: AudienceRef | null;
   current_revision: number; published_revision: number | null; delivery_status: string;
@@ -59,7 +67,7 @@ interface DocumentationSummary {
 interface DocumentationDocument extends DocumentationSummary {
   body: string; body_html: string; statement_ids: string[]; review: unknown; last_run_id: string | null;
 }
-interface DocumentationRevisionSummary {
+interface DocumentationRevisionSummary extends DocumentLanguage {
   revision: number; slug: string; title: string; guideline_set: string; document_type: string;
   created_at: string; run_id: string | null;
 }
@@ -235,6 +243,10 @@ function DocumentationGenerator({ options, document, documents = [], onStarted }
   const [profile, setProfile] = React.useState('');
   const [type, setType] = React.useState('');
   const [anchor, setAnchor] = React.useState('');
+  const [locale, setLocale] = React.useState('');
+  const [action, setAction] = React.useState('revise');
+  const translate = action === 'translate';
+  const language = locale.trim() || options.profile_locales[profile] || '';
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const submitting = React.useRef(false);
@@ -244,30 +256,45 @@ function DocumentationGenerator({ options, document, documents = [], onStarted }
   const audienceUnavailable = !!profileName && profileAudience === null;
   const templates = profile ? options.guideline_sets[profile] : Object.values(options.guideline_sets).flat();
   const needsTemplate = provider === 'agent' && !document && !type && templates.length !== 1;
-  const allowed = options.can_generate && !!selected?.available && !audienceUnavailable && !needsTemplate;
+
   const matches = useEntityMatches(anchor);
   const wanted = anchor.trim().toLowerCase();
   const anchorEntity = matches.find(e => e.name.toLowerCase() === wanted || e.matched_name.toLowerCase() === wanted);
-  const anchored = anchorEntity ? documents.find(item => item.guideline_set === profile && item.document_type === type && item.anchor_entity_id === anchorEntity.id) : undefined;
+  const siblings = documents.filter(item => item.guideline_set === profile && item.document_type === type && item.anchor_entity_id === anchorEntity?.id);
+  const anchored = siblings.find(item => (item.locale || '').toLowerCase() === language.toLowerCase());
+  const allowed = options.can_generate && !!selected?.available && !audienceUnavailable && !needsTemplate &&
+    (!translate || !!locale.trim()) && (!siblings.length || !!anchored);
   const submit = async (event: { preventDefault: () => void }) => {
     event.preventDefault();
     if (submitting.current || !allowed || !prompt.trim()) return;
     if (anchor.trim() && !anchorEntity) { setError('Choose a concept from the list, or clear the field.'); return; }
     submitting.current = true; setBusy(true); setError(null);
     try {
-      const run = await startDocument(document ? `documents/${encodeURIComponent(document.id)}/revisions` : 'runs', document
-        ? { prompt: prompt.trim(), provider, expected_revision: document.current_revision }
-        : { prompt: prompt.trim(), provider, guideline_set: profile || null, document_type: type || null, anchor_entity_id: anchorEntity?.id || null });
+      const request = { prompt: prompt.trim(), provider };
+      const run = !document
+        ? await startDocument('runs', { ...request, locale: locale.trim() || null, guideline_set: profile || null, document_type: type || null, anchor_entity_id: anchorEntity?.id || null })
+        : translate
+          ? await startDocument('runs', { ...request, locale: locale.trim(), source_document_id: document.id, source_revision: document.current_revision })
+          : await startDocument(`documents/${encodeURIComponent(document.id)}/revisions`, {
+            ...request, expected_revision: document.current_revision,
+            ...(action === 'refresh' && { source_document_id: document.source_document_id, source_revision: document.source_current_revision }),
+          });
       setPrompt('');
       onStarted(run);
     } catch (error) { setError(errorMessage(error)); }
     finally { submitting.current = false; setBusy(false); }
   };
   return <form onSubmit={submit} className="docw-panel">
-    <h2>{document ? `Create revision of “${document.title}”` : 'Generate a document'}</h2>
+    <h2>{document ? `Revise or translate “${document.title}”` : 'Generate a document'}</h2>
     <p>{document ? `This uses internal revision ${document.current_revision}. The previous version stays in history.` : 'Describe the concept, audience, and scope. The result is saved internally for review before you publish it.'}</p>
     <fieldset disabled={busy || !options.can_generate}>
       <DocumentationModel options={options} value={provider} onChange={value => { providerChosen.current = true; setProvider(value); }} />
+      {document && <label>Action<select value={action} onChange={event => setAction(event.target.value)}>
+        <option value="revise">Revise this document</option>
+        {document.translation_outdated && <option value="refresh">Update translation from source revision {document.source_current_revision}</option>}
+        <option value="translate">Translate into another language</option>
+      </select></label>}
+      {(!document || translate) && <label>Document locale<input value={locale} onChange={event => setLocale(event.target.value)} required={translate} placeholder={translate ? 'e.g. nl-NL' : options.profile_locales[profile] || 'Profile default'} /></label>}
       {!document && <div className="docw-fields">
         <label>Writing profile<select value={profile} onChange={event => { setProfile(event.target.value); setType(''); }}><option value="">Choose automatically</option>{Object.keys(options.guideline_sets).map(name => <option key={name}>{name}</option>)}</select></label>
         <label>Document template<select value={type} disabled={!profile} onChange={event => { setType(event.target.value); if (!event.target.value) setAnchor(''); }}><option value="">Choose automatically</option>{(options.guideline_sets[profile] || []).map(name => <option key={name}>{name}</option>)}</select></label>
@@ -281,12 +308,13 @@ function DocumentationGenerator({ options, document, documents = [], onStarted }
       {audienceUnavailable && <p role="alert">This profile's audience was retired. {document ? 'Change its audience in Settings before revising.' : 'Choose another profile or change its audience in Settings.'}</p>}
       {!document && <p className="docw-meta" role="status">{anchored
         ? <>This revises <a href={'#/documentation?document=' + encodeURIComponent(anchored.id)}>“{anchored.title}”</a> (revision {anchored.current_revision}), the {type} about “{anchorEntity?.name}”. Its earlier revisions stay in history.</>
+        : siblings.length ? <>Open <a href={'#/documentation?document=' + encodeURIComponent(siblings[0].id)}>“{siblings[0].title}”</a> to translate it into another language.</>
         : anchorEntity ? `This creates a new ${type} about “${anchorEntity.name}”. Requesting it again later revises that document.`
-        : type ? 'This creates a new document. Naming a concept gives it a stable identity: a later request for the same concept, profile and template revises it.'
+        : type ? 'This creates a new document. Naming a concept gives it a stable identity: a later request for the same concept, profile, template and locale revises it.'
         : 'This creates a new document.'}</p>}
-      <label>{document ? 'What should change?' : 'What should be documented?'}<textarea required maxLength={options.max_prompt_chars} value={prompt} onChange={event => setPrompt(event.target.value)} placeholder={document ? 'Explain what to improve, add, or remove.' : 'For example: Explain invitation reminders for administrators, including setup and examples.'} /></label>
+      <label>{translate ? 'Translation instructions' : document ? 'What should change?' : 'What should be documented?'}<textarea required maxLength={options.max_prompt_chars} value={prompt} onChange={event => setPrompt(event.target.value)} placeholder={translate ? 'Translate the article and its image descriptions.' : document ? 'Explain what to improve, add, or remove.' : 'For example: Explain invitation reminders for administrators, including setup and examples.'} /></label>
       {options.can_generate && <WritingCost provider={provider} />}
-      <button type="submit" disabled={!allowed || !prompt.trim()}>{busy ? 'Starting…' : document || anchored ? 'Generate next revision' : 'Generate document'}</button>
+      <button type="submit" disabled={!allowed || !prompt.trim()}>{busy ? 'Starting…' : translate ? 'Generate translation' : document || anchored ? 'Generate next revision' : 'Generate document'}</button>
     </fieldset>
     {!options.can_generate && <p>Writer or admin access is required to generate and publish documents.</p>}
     {!selected?.available && <p>{selected?.reason || 'The selected provider needs server credentials before it can run.'}</p>}
@@ -418,11 +446,13 @@ function DocumentationDocument({ id, revision, status, options, onStarted, refre
   return <>
     <section className="docw-panel">
       <div className="docw-actions"><button onClick={() => docNavigate({ tab: 'library', status })}>← Back to documents</button><button onClick={onUpdated}>Refresh</button></div>
-      <h2>{selected.title}{!historical && current.stale.status === 'out_of_date' && <span className="docw-stale-badge">Out of date</span>}</h2><p className="docw-meta">{selected.guideline_set} · {selected.document_type}{current.audience && <> · <AudienceIdentity audience={current.audience} /></>} · revision {revision || current.current_revision}{current.anchor_entity_id && <> · about <Link to={{ view: 'entity', id: current.anchor_entity_id }}>{<ConceptName id={current.anchor_entity_id} />}</Link></>}</p>
+      <h2>{selected.title}{!historical && current.stale.status === 'out_of_date' && <span className="docw-stale-badge">Out of date</span>}</h2><p className="docw-meta">{selected.guideline_set} · {selected.document_type}{selected.locale && ' · ' + selected.locale}{current.audience && <> · <AudienceIdentity audience={current.audience} /></>} · revision {revision || current.current_revision}{current.anchor_entity_id && <> · about <Link to={{ view: 'entity', id: current.anchor_entity_id }}>{<ConceptName id={current.anchor_entity_id} />}</Link></>}</p>
+      {selected.source_document_id && <p>Translated from <a href={`#/documentation?document=${encodeURIComponent(selected.source_document_id)}&revision=${selected.source_revision}`}>source revision {selected.source_revision}</a>.
+        {!historical && current.translation_outdated && <> The source is now at revision {current.source_current_revision}.</>}</p>}
       <label>Revision history<select value={revision || current.current_revision} onChange={event => docNavigate({ document: id, status, revision: event.target.value })}>{history.map(item => <option key={item.revision} value={item.revision}>Revision {item.revision}{item.revision === current.current_revision ? ' (current)' : ''} · {docDate(item.created_at)}</option>)}</select></label>
       {historical && <p>You are reading an earlier revision. <button onClick={() => docNavigate({ document: id, status })}>Open current revision to revise or publish</button></p>}
       <div className="docw-actions"><button onClick={() => setSource(value => !value)}>{source ? 'Read document' : 'View Markdown'}</button><button onClick={download}>Download Markdown</button></div>
-      {source ? <pre className="docw-source">{selected.body}</pre> : <article className="docw-prose" dangerouslySetInnerHTML={{ __html: selected.body_html }} />}
+      {source ? <pre className="docw-source">{selected.body}</pre> : <article lang={selected.locale || undefined} className="docw-prose" dangerouslySetInnerHTML={{ __html: selected.body_html }} />}
       <Sources summary="Sources and review" ids={selected.statement_ids || []}><p>{selected.statement_ids?.length || 0} source statements</p><pre className="docw-source">{JSON.stringify(selected.review, null, 2)}</pre></Sources>
       {(selectedRunId || (!historical && current.last_run_id)) && <p><button onClick={() => docNavigate({ run: selectedRunId || current.last_run_id })}>View generation run</button></p>}
     </section>
@@ -456,7 +486,7 @@ function DocumentationRun({ id, onCompleted, options, onStarted }: {
   if (!run) return <p role="status">Loading run…</p>;
   return <section className="docw-panel" aria-label="Generation run"><h2>{docStatus(run)}</h2><p className="docw-meta">{run.provider === 'agent'
     ? <>External agent{run.model !== null && <> · {run.model} · Effort: {run.reasoning_effort ?? 'Model default'}</>}</>
-    : <>{run.provider} · {run.model} · Effort: {run.reasoning_effort ?? 'Model default'}</>} · {docDate(run.created_at)}</p><p>{run.prompt}</p>
+    : <>{run.provider} · {run.model} · Effort: {run.reasoning_effort ?? 'Model default'}</>}{run.locale && ' · ' + run.locale} · {docDate(run.created_at)}</p><p>{run.prompt}</p>
     {run.target_document_id && <p>Revises <a href={'#/documentation?document=' + encodeURIComponent(run.target_document_id)}>an existing document</a>, starting from its revision {run.target_revision}.</p>}
     {run.retry_of && <p>{run.attempt ? `Automatic retry ${run.attempt}` : 'Retry'} of <a href={'#/documentation?run=' + encodeURIComponent(run.retry_of)}>an earlier run</a>.</p>}
     {run.replacement_id && <p>Retried. <a href={'#/documentation?run=' + encodeURIComponent(run.replacement_id)}>Open replacement run</a></p>}
@@ -736,7 +766,7 @@ function GenerationHistory({ route, onCompleted }: { route: DocumentationRoute; 
       {!result.runs.length ? <p>No matching runs.</p> : <div className="docw-list">{result.runs.map(run =>
         <button key={run.id} onClick={() => docNavigate({ run: run.id, page, status, q })}>
           <strong>{run.prompt}</strong>
-          <span>{docStatus(run)} · {run.provider} · {docDate(run.created_at)}</span>
+          <span>{docStatus(run)} · {run.provider}{run.locale && ' · ' + run.locale} · {docDate(run.created_at)}</span>
           {run.agent_task && docActive(run) && <span>{agentRunStatus(run.agent_task)}</span>}
           {run.delivery === 'failed' && <span>Publication failed</span>}
           {run.summary && <span>{docActive(run) && run.summary.activity ? run.summary.activity + ' · ' : ''}{docRunLine(run.summary)}</span>}
@@ -770,9 +800,9 @@ function DocumentationWorkspace({ updates, refreshQueue }: { updates: number; re
   const role = useMe()?.role;
   const writer = role === 'admin' || role === 'writer';
   const filtered = (documents || []).filter(document =>
-    (libraryFilter === 'all' || (libraryFilter === 'outdated' ? document.stale.status === 'out_of_date'
+    (libraryFilter === 'all' || (libraryFilter === 'outdated' ? document.translation_outdated || document.stale.status === 'out_of_date'
       : document.current_revision !== document.published_revision)) &&
-    [document.title, document.guideline_set, document.document_type].join(' ').toLowerCase().includes(search.toLowerCase()));
+    [document.title, document.guideline_set, document.document_type, document.locale].join(' ').toLowerCase().includes(search.toLowerCase()));
   return <main className="page docw"><PageHeader eyebrow="Explore" title="Documents" blurb="Generate documents from the knowledge base, refine them, and publish them to GitHub as pull requests."
       actions={<Link to={{ view: 'settings', section: 'documentation' }} className="btn ghost sm">Profiles &amp; publishing settings</Link>} />
     <nav className="tabs" aria-label="Documentation sections">{[['library', 'Documents'], ['updates', updates ? `Updates (${updates})` : 'Updates'], ['plan', 'Plan'], ...(writer ? [['generate', 'Generate']] : []), ['runs', 'Generation history']].map(([tab, label]) => <button key={tab} className={route.tab === tab ? 'on' : ''} aria-current={route.tab === tab ? 'page' : undefined} onClick={() => docNavigate({ tab })}>{label}</button>)}</nav>
@@ -786,12 +816,12 @@ function DocumentationWorkspace({ updates, refreshQueue }: { updates: number; re
     {route.tab === 'library' && (route.document ? <DocumentationDocument status={libraryFilter} key={route.document} id={route.document} revision={route.revision} options={options} refresh={refresh} onUpdated={update} onStarted={started} /> : documents && <section className="docw-panel">
         <div className="docw-actions"><h2>Saved documents</h2>{writer && <button onClick={() => docNavigate({ tab: 'generate' })}>Generate document</button>}<button onClick={library.reload}>Refresh</button></div>
         <p>Documents and their revisions are stored in Mycelium and included in instance backups.</p>
-        <label>Find a document<input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Title, profile, or template" /></label>
+        <label>Find a document<input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Title, profile, template, or locale" /></label>
         <label>Document status<select value={libraryFilter} onChange={event => docNavigate({ status: event.target.value })}>
           <option value="all">All documents</option><option value="outdated">Out of date</option>
           <option value="unpublished">Unpublished changes</option>
         </select></label>
-        {!documents.length ? <p>No documents yet.{writer && ' Start with Generate, or configure a writing profile first.'}</p> : !filtered.length ? <p>No documents match this search.</p> : <div className="docw-list">{filtered.map(document => <button key={document.id} onClick={() => docNavigate({ document: document.id, status: libraryFilter })}><strong>{document.title}</strong><span>{document.guideline_set} · {document.document_type}{document.audience && <> · <AudienceIdentity audience={document.audience} /></>} · revision {document.current_revision}</span><span>{docDeliveryStatus(document.delivery_status)} · updated {docDate(document.updated_at)}</span>{document.stale.status === 'out_of_date' && <span className="docw-stale-badge">Out of date</span>}</button>)}</div>}
+        {!documents.length ? <p>No documents yet.{writer && ' Start with Generate, or configure a writing profile first.'}</p> : !filtered.length ? <p>No documents match this search.</p> : <div className="docw-list">{filtered.map(document => <button key={document.id} onClick={() => docNavigate({ document: document.id, status: libraryFilter })}><strong>{document.title}</strong><span>{document.guideline_set} · {document.document_type}{document.locale && ' · ' + document.locale}{document.audience && <> · <AudienceIdentity audience={document.audience} /></>} · revision {document.current_revision}</span><span>{docDeliveryStatus(document.delivery_status)} · updated {docDate(document.updated_at)}</span>{document.translation_outdated && <span className="docw-stale-badge">Translation source changed</span>}{document.stale.status === 'out_of_date' && <span className="docw-stale-badge">Out of date</span>}</button>)}</div>}
       </section>)}
     {route.tab === 'runs' && (route.run ? <>
       <button className="btn sm" onClick={() => docNavigate({ tab: 'runs', page: route.page, q: route.q, status: route.status })}>← Generation history</button>

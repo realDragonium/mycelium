@@ -1,4 +1,4 @@
-"""Language tags shared by writing profiles and localized media."""
+"""Language tags shared by documents, writing profiles and localized media."""
 
 import re
 from typing import Annotated, Literal

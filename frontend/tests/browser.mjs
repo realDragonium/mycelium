@@ -123,6 +123,7 @@ async function focusedReads() {
 
 async function generateAndRecover() {
   await go('documentation?tab=generate');
+  await page.getByLabel('Document locale').fill('en-GB');
   await page.getByLabel('What should be documented?').fill('Write an invoice export guide.');
   await button('Generate document').click();
   await page.getByText(/The writer was unavailable/).first().waitFor();
@@ -168,6 +169,20 @@ async function generateAndRecover() {
   await page.locator('.docw-list').getByText('Invoice export guide').click();
   await button('← Back to documents').click();
   assert.equal(await page.getByLabel('Document status').inputValue(), 'unpublished');
+  await page.locator('.docw-list').getByText('Invoice export guide').click();
+  await page.locator('article[lang="en-GB"]').waitFor();
+  await page.getByRole('combobox', { name: 'Action', exact: true }).selectOption('translate');
+  await page.getByLabel('Document locale').fill('nl-NL');
+  await page.getByLabel('Translation instructions').fill('Translate this guide.');
+  await button('Generate translation').click();
+  await button('Read saved revision 1').click();
+  await page.locator('article[lang="nl-NL"]').getByText('De export bevat facturen.').waitFor();
+  await page.getByRole('link', { name: 'source revision 1' }).click();
+  await page.locator('article[lang="en-GB"]').waitFor();
+  await button('← Back to documents').click();
+  await page.getByLabel('Find a document').fill('nl-NL');
+  await page.locator('.docw-list').getByText('Facturen exporteren').waitFor();
+  assert.equal(await page.locator('.docw-list button').count(), 1);
 }
 
 async function editTwoOperations() {

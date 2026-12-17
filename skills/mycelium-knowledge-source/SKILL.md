@@ -80,6 +80,18 @@ explains what each link type means.
 Semantic search misses literal tokens. When the question contains an
 identifier, an error code or a quoted UI label, also run `grep_statements`.
 
+## Share a documentation link
+
+Find the document in `list_documentation(kind="documents")` or read it with
+`get_generated_document(document_id)`. Share `publication.url` only when
+`publication.audience` fits the recipient. Keep internal or unknown audiences
+out of external replies. If `publication` is null, say there is no recorded
+live link. Never guess one from a slug, PR or `published_revision`.
+
+When `current_revision` is newer than `publication.revision`, check the live
+text with `get_document_history(document_id, revision=publication.revision)`
+before saying what the page covers.
+
 ## Cite what you used
 
 When you answer from Mycelium, say which statements carry the answer: their

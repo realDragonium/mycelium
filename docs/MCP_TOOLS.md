@@ -1,7 +1,7 @@
 # MCP tool manifest
 
 Every MCP client receives every advertised tool schema before it asks its first
-question. Mycelium therefore advertises 87 of its 119 registered tools over MCP. Every
+question. Mycelium therefore advertises 88 of its 120 registered tools over MCP. Every
 registered tool keeps its HTTP route (`POST /<kebab-name>`, or `GET` when a read
 tool takes no arguments) and stays available to the in-process loops (Ask, Ingest,
 Documentation) and internal draft review. Removing a tool from MCP removes only
@@ -16,14 +16,14 @@ because their writes are queued on a draft, but they do not see the tools that
 land live and so need a real writer: `list_drafts`, `review_draft`,
 `reopen_draft`, `request_draft_review`,
 `answer_draft_review`, the
-documentation tools that start runs, retry, plan, decide or deliver,
+documentation tools that start runs, retry, plan, decide, deliver or record a publication,
 `save_writing_profile`, `edit_prompt_text`, `edit_names`, `edit_media`,
 `curate_audiences`, `update_knowledge_gap`, the admin tools below, or the tools
-that claim and do agent tasks. A writer sees 79 and does not see the admin-only
+that claim and do agent tasks. A writer sees 80 and does not see the admin-only
 `delete_statement`, `merge_statements`, `merge_entities`,
 `retire_writing_profile`, `restore_writing_profile`, `manage_audiences`,
 `manage_draft_review_backlog` or `unblock_automation`. An admin sees all
-87. While Ask is set to External agent, `ask` is listed to no one, so each
+88. While Ask is set to External agent, `ask` is listed to no one, so each
 count is one lower.
 
 A grouped tool can hold an action a stricter role takes: `edit_names` merges
@@ -139,19 +139,20 @@ records stay off MCP: they run in-process.
 | `claim_curation_work` | Hands an agent working in the product's code a batch of knowledge-health work (isolated or unnamed statements, rephrase requests, open gaps, the draft reviewer's questions for a person, duplicate statement or concept pairs, concepts without a description or without statements) on a 30-minute lease, with each item's concepts, nearest statements and the link vocabulary. `system` narrows statement work to one app or platform. Only that agent can tell from the code whether two statements relate. See [Curation work for outside agents](KNOWLEDGE_HEALTH.md#curation-work-for-outside-agents). |
 | `release_curation_work` | Records what came of claimed items (`proposed` with the draft, `no_link` with a reason, or `skipped`) in the memory the connect pass shares, so they are not offered again until they change; a skipped item is offered again until it was skipped, or its claim ran out, more often than its limit. Closes a gap as `resolved` by an applied draft or `not_applicable` with a reason, and answers a reviewer's question as `answered` with evidence, which starts the draft's fresh review. |
 | `report_knowledge_gap` | Lets an agent report knowledge it could not find, optionally naming the statement, draft or generated document it is about. A report about a draft is resolved when that draft is applied. |
-| `request_documentation` | Starts a documentation run. `anchor_entity_id`, with a guideline set and document type, names the entity the document is about, so a repeat request revises that document; without one, the run creates a document. |
+| `request_documentation` | Starts a documentation run. A repeat anchor, profile, template and locale revises that document. To add a [translation](DOCUMENTATION_MODELS.md#localized-articles), pass `locale`, `source_document_id` and `source_revision` without an anchor. |
 | `get_documentation_run` | Polls a run that `request_documentation` or `revise_document` returns. A run the review refused lists the failed findings in `summary.review_findings`; a retry briefed with them lists them in `review_notes`. `retryable` says whether the run can be started again as it was (it wrote nothing). |
-| `get_generated_document` | Reads the written document and the revision that `revise_document` needs, the state of its pull request (open, merged or closed), refreshed from GitHub at most once a minute, and `stale`: whether a statement it cites was edited, deleted or merged away since, or is no longer visible to the document's audience, with old and new text, or a flow it places changed its steps (`flow_changes`). It also returns the `concept_links` and `flows` stored with the body. |
+| `get_generated_document` | Reads the written document, its [reported live link and revision](DOCUMENTATION_MODELS.md#external-publication-reports), the revision that `revise_document` needs, the state of its pull request (open, merged or closed), refreshed from GitHub at most once a minute, and `stale`: whether a statement it cites was edited, deleted or merged away since, or is no longer visible to the document's audience, with old and new text, or a flow it places changed its steps (`flow_changes`). It also returns the `concept_links` and `flows` stored with the body. |
 | `claim_agent_task` | Leases work an action set to External agent would otherwise give a server model (writing, reviewing or planning documentation, reviewing a plan's items, labelling audiences or reviewing waiting external grants, ingest, the connect pass, alias discovery, draft review) for 30 minutes, with a brief holding the model's instructions, input and result schema; a documentation task's brief also carries the whole writing profile it is for (`profile`). Writers and admins only. See [Agent tasks](AGENT_TASKS.md). |
 | `read_for_agent_task` | Runs one of a task's read tools for it and records the read; a documentation task's reads run inside the audience boundary it writes for. Documentation tasks also have `preview_flow(start, stop?)`, which shows the steps a flow would draw from a statement; it is a read of documentation runs only and not an MCP tool of its own. |
 | `submit_agent_task` | Hands in a claimed task's result, which passes the checks a server model's output would; a refusal returns findings and the retries left. |
 | `release_agent_task` | Gives a claimed task back to the queue with a reason, which the next claimant sees. Give-backs and leases that ran out count toward the task's limit; past it the task fails with the reason. |
 | `get_agent_task` | Follows work the caller queued for an outside agent, such as an `ingest` that returned `waiting_for_agent`: status, findings and the draft it made. |
-| `revise_document` | Revises a generated document. `update_sources` briefs the run with the cited statements that changed. |
+| `revise_document` | Revises a generated document. Pass `source_document_id` and `source_revision` to refresh a translation. Ordinary edits preserve its source. `update_sources` briefs the run with the cited statements that changed. |
 | `request_documentation_plan` | Starts the same plan as **Documents → Plan** for a writing profile, on the server's model or as a `documentation_planning` agent task. An agent keeping documentation current needs to ask which documents are missing, not only write the ones it already knows. Writers and admins only. See [Documentation planning](DOCUMENTATION_PLANNING.md). |
 | `get_documentation_plan` | Reads a writing profile's plan as **Documents → Plan** shows it: the items with their state, the AI reviewer's decisions and reasons, the runs approved items started and why one could not start, out-of-date documents, coverage gaps and the uncovered and dismissed statements. An agent keeping documentation current needs to see what was proposed and decided before it plans again or follows the runs. |
 | `deliver_document` | Opens or updates the document's GitHub pull request, as **Create / update GitHub PR** does. Refused unless the document's writing profile lets agents deliver (`agents`, or `auto`, where the server also publishes each reviewed revision itself; off by default), so publishing outside the instance stays a person's decision until a writer hands it to agents for that profile, and refused for a destination the profile does not publish to. Merging stays with the destination repository. Writers and admins only. |
-| `list_documentation` | Lists what the Documents workspace shows: documents, runs, destinations, the options a run may use, and the maintenance feed. |
+| `record_document_publication` | A writer or admin records the exact revision and HTTP(S) URL after confirming deployment, including a move or rollback. Pass null for both to withdraw. Send the document's `publication_version` as `expected_publication_version`. No deployment, URL fetch or model call. |
+| `list_documentation` | Lists documents, runs, destinations, options and maintenance. Pass `requested_locales` to see `missing_locales` per `group_id`. Check `translation_outdated` for changes to the source. Document summaries and `get_generated_document` include `publication` (null or the reported URL, revision and audience) and `publication_version`. Compare `publication.revision` with `current_revision` for newer edits. `published_revision` tracks GitHub delivery only. |
 | `get_document_history` | Reads a document's revisions, one revision, or its diff against the one before. |
 | `retry_documentation` | Starts a run or a plan item's run that wrote nothing again, optionally briefed with the review's findings. Real writers and admins only. |
 | `decide_documentation_plan` | Approves or dismisses plan items, dismisses or restores an uncovered statement, and dismisses an out-of-date document, as Documents → Plan does. Real writers and admins only. |
