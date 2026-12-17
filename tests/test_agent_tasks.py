@@ -45,7 +45,15 @@ def _queue(conn) -> str:
     return agent_tasks.create(conn, "documentation", subject_id=None, state={})
 
 
-def _claim(conn, claimant: str, limit: int, now, retries: int = 2):
+def _claim(
+    conn,
+    claimant: str,
+    limit: int,
+    now,
+    retries: int = 2,
+    *,
+    task_id: str | None = None,
+):
     return agent_tasks.claim(
         conn,
         "documentation",
@@ -53,6 +61,7 @@ def _claim(conn, claimant: str, limit: int, now, retries: int = 2):
         limit=limit,
         now=now,
         release_retries=retries,
+        task_id=task_id,
     )
 
 
@@ -70,6 +79,42 @@ def test_a_lease_renews_on_claim_and_expires_back_to_the_queue(drafts):
     assert [t.id for t in claimed.tasks] == [first, second]
     assert claimed.tasks[0].releases == 1
     assert claimed.tasks[0].release_reason == "the claim by a ran out"
+
+
+def test_claim_by_id_leaves_other_work_and_leases_alone(drafts):
+    first, older, wanted = _queue(drafts), _queue(drafts), _queue(drafts)
+    original = _claim(drafts, "a", 1, NOW)
+    later = NOW + timedelta(minutes=5)
+    chosen = _claim(drafts, "a", 5, later, task_id=wanted)
+    assert [task.id for task in chosen.tasks] == [wanted]
+    assert chosen.renewed == []
+    assert agent_tasks.get(drafts, first).expires_at == original.expires_at
+    assert not _claim(drafts, "b", 1, later, task_id=wanted).tasks
+    assert not _claim(drafts, "b", 1, later, task_id="unknown").tasks
+    assert _claim(drafts, "a", 0, later, task_id=wanted).renewed == [wanted]
+    assert [t.id for t in _claim(drafts, "b", 1, later).tasks] == [older]
+
+
+def test_claim_by_id_only_counts_expiry_for_the_requested_kind_and_id(drafts):
+    first, second = _queue(drafts), _queue(drafts)
+    _claim(drafts, "a", 2, NOW)
+    expired = NOW + agent_tasks.LEASE
+    wrong_kind = agent_tasks.claim(
+        drafts,
+        "document_review",
+        claimant="b",
+        limit=1,
+        now=expired,
+        release_retries=0,
+        task_id=second,
+    )
+    assert not wrong_kind.tasks and not wrong_kind.given_up
+    claimed = _claim(drafts, "b", 1, expired, task_id=second)
+    assert [(t.id, t.releases) for t in claimed.tasks] == [(second, 1)]
+    assert agent_tasks.get(drafts, first).releases == 0
+    failed = _claim(drafts, "b", 1, expired, retries=0, task_id=first)
+    assert [t.id for t in failed.given_up] == [first]
+    assert not _claim(drafts, "a", 1, expired, task_id=first).tasks
 
 
 def test_a_task_fails_once_its_claims_ran_out_past_the_limit(drafts):
@@ -387,7 +432,15 @@ def test_an_agent_reviews_a_document_and_its_refusal_returns_findings(
     assert outcome["status"] == "accepted"
     assert outcome["findings"][0]["check"] == "conformance"
 
-    [again] = _call(client, writer, "claim_agent_task", kind="documentation")["tasks"]
+    returned = _call(client, writer, "get_documentation_run", run_id=run["id"])
+    assert returned["agent_task"]["id"] == task["id"]
+    [again] = _call(
+        client,
+        writer,
+        "claim_agent_task",
+        kind="documentation",
+        task_id=returned["agent_task"]["id"],
+    )["tasks"]
     assert again["id"] == task["id"]
     assert again["findings"][0]["problem"] == "No numbered steps."
     current = _call(client, writer, "get_documentation_run", run_id=run["id"])
@@ -800,6 +853,12 @@ def test_an_agent_labels_statements_only_with_audiences_that_exist(client):  # n
     public, hidden, _entity = _corpus(client, admin)
     _select_agent(client, admin, "audience_labelling")
     writer = _bearer("writer")
+
+    missing = _call(
+        client, writer, "claim_agent_task", kind="audience_labelling", task_id="unknown"
+    )
+    assert missing["tasks"] == []
+    assert not agent_tasks.open_tasks(runtime.drafts_db(), "audience_labelling")
 
     [task] = _call(client, writer, "claim_agent_task", kind="audience_labelling")[
         "tasks"

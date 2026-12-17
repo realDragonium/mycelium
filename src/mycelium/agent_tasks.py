@@ -188,7 +188,7 @@ def current(stored: View, *, now: str | None = None) -> View:
     )
 
 
-#: The newest task serving run `r`, as a `View`'s JSON, for run listings.
+#: Prefer the open writer over a completed review that returned it for changes.
 VIEW_SQL = (
     "(SELECT json_object('id', t.id, 'kind', t.kind, 'status', t.status, "
     "'claimed_by', t.claimed_by, 'expires_at', t.expires_at, "
@@ -196,7 +196,7 @@ VIEW_SQL = (
     "'findings', json(t.findings), "
     "'release_reason', t.release_reason, 'updated_at', t.updated_at, "
     "'error', t.error, 'result', json(t.result)) FROM agent_tasks AS t WHERE t.subject_id = {subject} "
-    "ORDER BY t.created_at DESC, t.rowid DESC LIMIT 1)"
+    "ORDER BY t.finished_at IS NULL DESC, t.created_at DESC, t.rowid DESC LIMIT 1)"
 )
 
 
@@ -293,20 +293,26 @@ def claim(
     limit: int,
     now: datetime,
     release_retries: int,
+    task_id: str | None = None,
 ) -> Claimed:
     """Lease up to `limit` waiting tasks of `kind` to `claimant`, oldest
     first, and extend the lease on those of that kind it already holds.
-    First every expired claim is counted: the task waits again, or fails
+    With a task ID, only that task of this kind participates. An expired
+    claim is counted first: the task waits again, or fails
     once its claims ran out or were given back more than `release_retries`
     further times."""
     stamp = timestamps.of(now)
     expires = timestamps.of(now + LEASE)
+    target = " AND id = ?" if task_id is not None else ""
+    target_args = (task_id,) if task_id is not None else ()
+    expiry_scope = " AND kind = ? AND id = ?" if task_id is not None else ""
+    expiry_args = (kind, task_id) if task_id is not None else ()
     with conn:
         conn.execute("BEGIN IMMEDIATE")
         expired = conn.execute(
             "SELECT id, claimed_by, releases FROM agent_tasks "
-            "WHERE status = 'claimed' AND expires_at <= ?",
-            (stamp,),
+            "WHERE status = 'claimed' AND expires_at <= ?" + expiry_scope,
+            (stamp, *expiry_args),
         ).fetchall()
         failed: list[str] = []
         for row in expired:
@@ -324,21 +330,24 @@ def claim(
             str(row[0])
             for row in conn.execute(
                 "SELECT id FROM agent_tasks WHERE status = 'claimed' "
-                "AND kind = ? AND claimed_by = ? ORDER BY created_at, rowid",
-                (kind, claimant),
+                "AND kind = ? AND claimed_by = ?"
+                + target
+                + " ORDER BY created_at, rowid",
+                (kind, claimant, *target_args),
             )
         ]
         conn.execute(
             "UPDATE agent_tasks SET expires_at = ? "
-            "WHERE status = 'claimed' AND kind = ? AND claimed_by = ?",
-            (expires, kind, claimant),
+            "WHERE status = 'claimed' AND kind = ? AND claimed_by = ?" + target,
+            (expires, kind, claimant, *target_args),
         )
         ids = [
             str(row[0])
             for row in conn.execute(
-                "SELECT id FROM agent_tasks WHERE status = 'waiting' AND kind = ? "
-                "ORDER BY created_at, rowid LIMIT ?",
-                (kind, limit),
+                "SELECT id FROM agent_tasks WHERE status = 'waiting' AND kind = ?"
+                + target
+                + " ORDER BY created_at, rowid LIMIT ?",
+                (kind, *target_args, limit),
             )
         ]
         conn.executemany(

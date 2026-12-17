@@ -86,7 +86,9 @@ Poll `get_documentation_run(run_id)` until `status` is neither `queued` nor
 `running`. Runs take several minutes; poll every minute or so, not faster.
 `waiting_for_agent` means documentation is set to External agent: the run
 waits until an outside agent claims and writes it (`agent_task` shows who
-holds it). Use `mycelium-agent-tasks` when assigned this work. Otherwise
+holds it). When assigned this work, use `mycelium-agent-tasks` with
+`claim_agent_task(kind=agent_task.kind, task_id=agent_task.id)`. Refresh
+the run after writing or review to get the next task ID. Otherwise
 report the pending task.
 `summary` reports what the run is doing while it runs, then its turns,
 tokens, the statements it retrieved and cited, and the gaps it filed.

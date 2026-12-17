@@ -71,7 +71,10 @@ required for the following workflow. Use a real writer or admin connection.
    Use your instance's profile and template names. Add `anchor_entity_id`
    for an article about one concept. Omitting `locale` uses the profile default.
 2. For **each** run, complete the [writing and review tasks](AGENT_TASKS.md)
-   in separate sessions. Claim `documentation`, read through
+   in separate sessions. Use the run’s current `agent_task.kind` and
+   `agent_task.id` as `kind` and `task_id` in `claim_agent_task`. Read
+   `get_documentation_run` again for the next task after submission.
+   Claim `documentation`, read through
    `read_for_agent_task`, submit the grounded article, then claim and submit
    `document_review`. Check `get_documentation_run(run_id)` for the resulting
    `document_id` and `result_revision`.

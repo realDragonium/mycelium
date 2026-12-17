@@ -82,8 +82,15 @@ the server whatever the setting.
 ## Workflow
 
 1. **Claim.** `claim_agent_task(kind, limit=1)` (at most 5) leases waiting
-   tasks for 30 minutes, oldest first. Each call also renews every task of
-   that kind the caller holds; `limit=0` only renews. A task whose lease runs
+   tasks for 30 minutes, oldest first. It also renews every task of that
+   kind the caller holds. To work on one specific request, pass `task_id`.
+   For example, read `agent_task` from `get_documentation_run(run_id)` and
+   call `claim_agent_task(kind=agent_task.kind, task_id=agent_task.id)`.
+   Only the named task can be claimed or renewed. An unavailable ID or a
+   different kind returns an empty `tasks` list, with no fallback. A claim
+   you already hold appears in `renewed`. Read the run again after each
+   submission as review and writing have distinct IDs.
+   In either mode, `limit=0` only renews. A task whose lease runs
    out goes back to the queue, and the task shows why it was released
    (`release_reason`) and how often (`releases`). Each task carries a `brief`:
    - `instructions` and `input`: the system prompt and first message a

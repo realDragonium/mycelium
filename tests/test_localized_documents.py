@@ -75,7 +75,10 @@ def test_external_agents_keep_translations_current(client, monkeypatch):  # noqa
 
     def complete(run, locale, title, text, image, source_text=None):
         assert run["status"] == "waiting_for_agent" and run["locale"] == locale
-        [task] = call("claim_agent_task", kind="documentation")["tasks"]
+        [task] = call(
+            "claim_agent_task", kind="documentation", task_id=run["agent_task"]["id"]
+        )["tasks"]
+        assert task["subject_id"] == run["id"]
         brief = task["brief"]
         assert brief["locale"] == locale and locale in brief["instructions"]
         if source_text:
@@ -99,9 +102,15 @@ def test_external_agents_keep_translations_current(client, monkeypatch):  # noqa
         }
         submitted = call("submit_agent_task", task_id=task["id"], result=result)
         assert submitted["status"] == "in_review", submitted
-        [review] = call("claim_agent_task", actor=reviewer, kind="document_review")[
-            "tasks"
-        ]
+        current = call("get_documentation_run", run_id=run["id"])["agent_task"]
+        assert current["kind"] == "document_review"
+        [review] = call(
+            "claim_agent_task",
+            actor=reviewer,
+            kind=current["kind"],
+            task_id=current["id"],
+        )["tasks"]
+        assert review["id"] == current["id"]
         assert (
             review["brief"]["locale"] == locale
             and locale in review["brief"]["instructions"]
@@ -277,9 +286,14 @@ def test_external_agents_keep_translations_current(client, monkeypatch):  # noqa
     )
     assert submitted["status"] == "in_review"
     [review] = call("claim_agent_task", actor=reviewer, kind="document_review")["tasks"]
-    writing = translate("es")
-    [claimed] = call("claim_agent_task", kind="documentation")["tasks"]
     restricted = translate("fr")
+    writing = translate("es")
+    [claimed] = call(
+        "claim_agent_task", kind="documentation", task_id=writing["agent_task"]["id"]
+    )["tasks"]
+    assert claimed["subject_id"] == writing["id"]
+    skipped = call("get_documentation_run", run_id=restricted["id"])["agent_task"]
+    assert skipped["status"] == "waiting" and skipped["releases"] == 0
     relabelled = client.put(
         f"/api/statements/{public}/audiences",
         headers=admin,
