@@ -30,7 +30,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from dataclasses import asdict, dataclass
 from typing import Literal
 
-from . import audiences, media, media_store, store, when_expression
+from . import audiences, locales, media, media_store, store, when_expression
 from .docgen import flows as flow_drawing
 from .docgen.schema import STORED_FLOWS, StoredFlow
 
@@ -402,7 +402,7 @@ def cited_snapshots(
         placeholders = ", ".join("?" for _document_id in chunk)
         rows = conn.execute(
             "SELECT r.document_id, r.cited_statements, r.body, r.created_at, r.flows, "
-            "json_extract(run.profile_snapshot, '$.locale') AS locale, "
+            "coalesce(r.locale, json_extract(run.profile_snapshot, '$.locale')) AS locale, "
             "json_extract(run.profile_snapshot, '$.audience.id') AS audience, "
             "json_extract(run.profile_snapshot, '$.audience.scope') AS scope "
             "FROM generated_documents AS d JOIN generated_document_revisions AS r "
@@ -421,7 +421,7 @@ def cited_snapshots(
                 tuple(media.referenced(str(row["body"]))),
                 str(row["created_at"]),
                 tuple(STORED_FLOWS.validate_json(row["flows"])) if row["flows"] else (),
-                row["locale"],
+                locales.from_storage(row["locale"]),
             )
     return snapshots
 

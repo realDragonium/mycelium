@@ -28,6 +28,9 @@ def test_document_history_and_publication_roundtrip_without_draft_operations(tmp
         document = docs_store.upsert_document(
             conn, slug="invitations", title="Invitations", body="First", run_id=run
         )
+        docs_store.record_publication(
+            conn, document, "https://help.example/invitations", 1, 0
+        )
         docs_store.record_delivery(
             conn,
             document,
@@ -85,7 +88,16 @@ def test_document_history_and_publication_roundtrip_without_draft_operations(tmp
 
 
 @pytest.mark.parametrize(
-    "fault", ["missing", "bad-column", "missing-head", "bad-target", "wrong-title"]
+    "fault",
+    [
+        "missing",
+        "bad-column",
+        "missing-head",
+        "bad-target",
+        "wrong-title",
+        "bad-url",
+        "missing-live-revision",
+    ],
 )
 def test_invalid_document_section_refuses_before_force_restore(tmp_path, fault):
     source, target, staging = (
@@ -114,6 +126,14 @@ def test_invalid_document_section_refuses_before_force_restore(tmp_path, fault):
         elif fault == "bad-target":
             payload["tables"]["generated_documents"][0]["delivery_target"] = (
                 "invalid JSON"
+            )
+        elif fault in ("bad-url", "missing-live-revision"):
+            payload["tables"]["generated_documents"][0].update(
+                live_url="javascript:bad"
+                if fault == "bad-url"
+                else "https://help.example/",
+                live_revision=1 if fault == "bad-url" else 2,
+                publication_version=1,
             )
         elif fault == "wrong-title":
             payload["tables"]["generated_documents"][0]["title"] = "Changed head only"

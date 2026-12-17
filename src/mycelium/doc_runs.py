@@ -36,6 +36,7 @@ from . import (
     ai_prompts,
     docgen,
     docs_store,
+    locales,
     model_settings,
     product_settings,
     prompt_store,
@@ -54,6 +55,7 @@ from .docgen.schema import (
     ReviewCheck,
     ReviewRecord,
     RevisionTarget,
+    TranslationSource,
     revision_flows,
 )
 from .docgen.trace import ReviewNote, RunSummary
@@ -83,6 +85,9 @@ def start_run(
     target_document_id: str | None = None,
     expected_revision: int | None = None,
     anchor_entity_id: str | None = None,
+    locale: str | None = None,
+    source_document_id: str | None = None,
+    source_revision: int | None = None,
     review_notes: Sequence[ReviewNote] = (),
     restart_run_id: str | None = None,
     retry_of: str | None = None,
@@ -123,26 +128,28 @@ def start_run(
     profiles = (
         documentation_profiles.capture() if prompt_store.is_configured() else None
     )
-    target = _target(
+    source = docs_store.translation_source(
+        conn, source_document_id, source_revision, target_document_id
+    )
+    guideline_set, document_type, locale, target = _resolve_document(
         conn,
-        target_document_id,
-        expected_revision,
-        anchor_entity_id=anchor_entity_id,
+        profiles,
+        agent=agent,
         guideline_set=guideline_set,
         document_type=document_type,
+        anchor_entity_id=anchor_entity_id,
+        locale=locale,
+        source=source,
+        target_document_id=target_document_id,
+        expected_revision=expected_revision,
     )
-    if target is not None:
-        guideline_set = target.document.guideline_set
-        document_type = target.document.document_type
     refused_draft = _refused_draft(conn, retry_of) if review_notes else None
-    # A revision of an anchored document is still about its concept.
-    writer_anchor = anchor_entity_id or (
-        _document_anchor(conn, target.document.id) if target is not None else None
-    )
-    if agent:
-        guideline_set, document_type = _agent_pair(
-            profiles, guideline_set, document_type
-        )
+    writer_anchor = anchor_entity_id
+    if target is not None:
+        writer_anchor = _document_anchor(conn, target.document.id)
+    elif source is not None:
+        writer_anchor = source["anchor_entity_id"]
+    translation = _translation(source) if source is not None else None
 
     with _spawn_lock:
         if restart_run_id is None:
@@ -151,6 +158,9 @@ def start_run(
             run_id = docs_store.create_run(
                 conn,
                 request=request,
+                locale=locale,
+                source_document_id=source_document_id,
+                source_revision=source_revision,
                 prompt=prompt,
                 guideline_set=guideline_set,
                 document_type=document_type,
@@ -188,6 +198,8 @@ def start_run(
                 conn,
                 run_id,
                 prompt,
+                locale,
+                translation,
                 guideline_set,
                 document_type,
                 config,
@@ -213,6 +225,8 @@ def start_run(
                     external.Request(
                         run_id=run_id,
                         prompt=prompt,
+                        locale=locale,
+                        translation=translation,
                         guideline_set=guideline_set,
                         document_type=document_type,
                         anchor_entity_id=anchor_entity_id,
@@ -269,6 +283,9 @@ def resume_after_restart(conn: sqlite3.Connection) -> tuple[int, int]:
             )
             start_run(
                 restart_run_id=run_id,
+                locale=row["locale"],
+                source_document_id=row["source_document_id"],
+                source_revision=row["source_revision"],
                 conn=conn,
                 prompt=str(row["prompt"]),
                 guideline_set=row["guideline_set"],
@@ -291,6 +308,69 @@ def resume_after_restart(conn: sqlite3.Connection) -> tuple[int, int]:
             failed += 1
             logger.warning("documentation run %s was not restarted: %s", run_id, exc)
     return readmitted, failed
+
+
+def _resolve_document(
+    conn: sqlite3.Connection,
+    profiles: CatalogueSnapshot | None,
+    *,
+    agent: bool,
+    guideline_set: str | None,
+    document_type: str | None,
+    anchor_entity_id: str | None,
+    locale: str | None,
+    source: sqlite3.Row | None,
+    target_document_id: str | None,
+    expected_revision: int | None,
+) -> tuple[str | None, str | None, str | None, RevisionTarget | None]:
+    if locale is not None:
+        locale = locales.normalize(locale)
+    if source is not None and target_document_id is None:
+        if anchor_entity_id is not None:
+            raise ValueError("A translation inherits its concept. Omit the anchor.")
+        guideline_set, document_type = docs_store.translation_pair(
+            conn, source, guideline_set, document_type, locale
+        )
+    default_locale = (
+        profiles.locale(guideline_set) if profiles and guideline_set else None
+    )
+    target = _target(
+        conn,
+        target_document_id,
+        expected_revision,
+        anchor_entity_id=anchor_entity_id,
+        guideline_set=guideline_set,
+        document_type=document_type,
+        locale=locale or default_locale,
+    )
+    if target is not None:
+        guideline_set = target.document.guideline_set
+        document_type = target.document.document_type
+        if locale and target.document.locale and locale != target.document.locale:
+            raise ValueError(
+                "Revisions keep their locale. Request a translation instead."
+            )
+        locale = locale or target.document.locale
+    if agent:
+        guideline_set, document_type = _agent_pair(
+            profiles, guideline_set, document_type
+        )
+    if not locale and profiles and guideline_set:
+        locale = profiles.locale(guideline_set)
+    return guideline_set, document_type, locale, target
+
+
+def _translation(source: sqlite3.Row) -> TranslationSource:
+    from . import media
+
+    return TranslationSource(
+        document_id=source["document_id"],
+        revision=source["revision"],
+        title=source["title"],
+        body=media.IMAGE.sub(r"[Image: \1]", source["body"]),
+        statement_ids=tuple(json.loads(source["statement_ids"])),
+        audience_id=source["audience_id"],
+    )
 
 
 def _refused_draft(conn: sqlite3.Connection, run_id: str | None) -> RefusedDraft | None:
@@ -367,6 +447,8 @@ def _launch(
     conn: sqlite3.Connection,
     run_id: str,
     prompt: str,
+    locale: str | None,
+    translation: TranslationSource | None,
     guideline_set: str | None,
     document_type: str | None,
     config: DocgenConfig,
@@ -404,6 +486,8 @@ def _launch(
                         document_type=document_type,
                         config=config,
                         revision_target=target,
+                        locale=locale,
+                        translation=translation,
                         profiles=profiles,
                         instructions=instructions,
                         review_instructions=review_instructions,
@@ -466,13 +550,14 @@ def _target(
     anchor_entity_id: str | None,
     guideline_set: str | None,
     document_type: str | None,
+    locale: str | None,
 ) -> RevisionTarget | None:
     """The document a run revises, or None when it creates one."""
     if anchor_entity_id is not None:
         if document_id is not None:
             raise ValueError("A revision already names its document; omit the anchor.")
         anchored = _anchored_document(
-            conn, anchor_entity_id, guideline_set, document_type
+            conn, anchor_entity_id, guideline_set, document_type, locale
         )
         if anchored is not None:
             document_id, expected_revision = anchored
@@ -495,6 +580,7 @@ def _anchored_document(
     anchor_entity_id: str,
     guideline_set: str | None,
     document_type: str | None,
+    locale: str | None,
 ) -> tuple[str, int] | None:
     """The document and head revision an anchored request revises, if one exists."""
     if not guideline_set or not document_type:
@@ -503,9 +589,12 @@ def _anchored_document(
             "they identify the document."
         )
     anchored = docs_store.find_by_anchor(
-        conn, guideline_set, document_type, anchor_entity_id
+        conn, guideline_set, document_type, anchor_entity_id, locale
     )
     if anchored is None:
+        docs_store.require_free_anchor(
+            conn, guideline_set, document_type, anchor_entity_id
+        )
         return None
     return str(anchored["id"]), int(anchored["current_revision"])
 
@@ -524,6 +613,7 @@ def _revision_target(
             guideline_set=str(row["guideline_set"]),
             document_type=str(row["document_type"]),
             body_digest=docs_store.body_digest(str(row["body"])),
+            locale=row["locale"],
         ),
         revision=expected_revision,
         current=CurrentDocument(
@@ -558,7 +648,7 @@ def _record_profile(
     )
     audience = profiles.audience(set_name)
     conn.execute(
-        "UPDATE documentation_runs SET profile_revisions = ?, profile_snapshot = ? WHERE id = ?",
+        "UPDATE documentation_runs SET profile_revisions = ?, profile_snapshot = ?, locale = coalesce(locale, ?) WHERE id = ?",
         (
             json.dumps(references),
             json.dumps(
@@ -571,6 +661,7 @@ def _record_profile(
                     "audience": asdict(audience) if audience is not None else None,
                 }
             ),
+            profiles.locale(set_name),
             run_id,
         ),
     )
@@ -632,8 +723,13 @@ def record_result(
         if isinstance(result, DocumentWritten):
             if not result.statement_ids:
                 raise ValueError("a document that rests on nothing is not recorded")
+            run = docs_store.get_run(conn, run_id)
+            assert run is not None
             document_id = docs_store.upsert_document(
                 conn,
+                locale=run["locale"],
+                source_document_id=run["source_document_id"],
+                source_revision=run["source_revision"],
                 slug=target.slug if target else result.slug,
                 title=result.title,
                 body=result.body,

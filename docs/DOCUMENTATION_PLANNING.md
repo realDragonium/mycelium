@@ -44,8 +44,12 @@ mainly draw on. The model proposes; Mycelium keeps an item only when:
 - it is not a document the profile already has, another item of the same plan,
   or a proposal dismissed before.
 
-A `create` about a concept that already has a document of that template becomes
-an update of it. The plan shows how many proposals were set aside and why.
+When a concept has one document of the requested template, a `create` in the
+same language becomes an update. If the profile requests a different language,
+approval starts a translation from the proposed source revision. A change to
+that revision or the profile language requires a new plan. With multiple
+languages, the planner must name the document to update. The plan shows how
+many proposals were set aside and why.
 
 Three lists need no model and are always current: **Out-of-date documents**
 (approve to start a revision briefed with the changed statements),

@@ -18,17 +18,18 @@ from .. import (
     document_maintenance,
     documentation_planning,
     documentation_profiles,
+    locales,
     product_settings,
 )
 from ..docgen import site
 from ..docs_store import RunFilter
 from ..runtime import caller, db, drafts_db
 from .documentation import (
+    document_library,
     get_document_revision,
     list_document_revisions,
     list_documentation_destinations,
     list_documentation_models,
-    list_generated_documents,
     retry_documentation_run,
     run_history,
 )
@@ -57,6 +58,9 @@ def documentation_options(principal: auth.Principal) -> dict[str, object]:
         "can_generate": auth.principal_has_real_role(principal, "writer"),
         "guideline_sets": snapshot.catalogue(),
         "profile_audiences": _profile_audiences(snapshot),
+        "profile_locales": {
+            profile.name: profile.locale for profile in snapshot.profiles
+        },
         "max_prompt_chars": product_settings.get(
             product_settings.DocgenSettings
         ).max_prompt_chars,
@@ -74,11 +78,17 @@ def list_documentation(
     page: int | None = None,
     q: str = "",
     status: RunFilter = "all",
+    requested_locales: list[locales.Locale] | None = None,
 ) -> dict[str, object]:
     """List what the Documents workspace shows.
 
     `documents`: every generated document with its profile, type, concept,
-    revision and whether it is out of date. `runs`: recent documentation
+    locale, group_id, current_revision, publication_version and whether it is out of date. Pass
+    requested_locales (e.g. ["en-GB", "nl-NL"]) for missing_locales per group.
+    translation_outdated compares source_revision with source_current_revision.
+    `publication` is null or the reported live URL, revision and its audience.
+    Share only with that audience. `published_revision` is GitHub delivery only.
+    `runs`: recent documentation
     runs with their status. For runs, use q for a prompt, profile, title
     or ID and status to narrow results. Set page (starting at 1) to get
     50 runs with a total instead of only the latest 100. `destinations`: the configured places documents
@@ -88,7 +98,7 @@ def list_documentation(
     `maintenance`: documents kept current by their profile's maintenance
     policy, with what is waiting or failed."""
     if kind == "documents":
-        return list_generated_documents()
+        return document_library(requested_locales)
     if kind == "runs":
         return run_history(page, q, status)
     if kind == "destinations":

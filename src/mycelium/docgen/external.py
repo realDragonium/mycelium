@@ -58,6 +58,7 @@ from .schema import (
     RevisionTarget,
     StoredFlow,
     StoredLink,
+    TranslationSource,
 )
 from .tools import (
     _EMIT_SCHEMA,
@@ -80,7 +81,9 @@ class Request(BaseModel):
     prompt: str
     guideline_set: str
     document_type: str
-    #: The anchor the request named: with the pair, the document's identity.
+    locale: str | None = None
+    translation: TranslationSource | None = None
+    #: The anchor the request named.
     anchor_entity_id: str | None
     #: The concept the writer starts from, also for a revision.
     writer_anchor: str | None
@@ -93,6 +96,23 @@ class Request(BaseModel):
     provider: ai.Provider
     model: str
     reasoning_effort: ai.ReasoningEffort | None
+
+    def language(
+        self, profiles: documentation_profiles.CatalogueSnapshot
+    ) -> str | None:
+        # A queued task from before document locales used the profile default.
+        if "locale" not in self.model_fields_set:
+            self.locale = profiles.locale(self.guideline_set)
+        return self.locale
+
+    def language_fields(self, ctx: loop._RunContext) -> dict[str, JsonValue]:
+        return {
+            "locale": ctx.locale,
+            "source_document_id": self.translation.document_id
+            if self.translation
+            else None,
+            "source_revision": self.translation.revision if self.translation else None,
+        }
 
 
 class Pending(BaseModel):
@@ -180,11 +200,12 @@ def _open(request: Request) -> loop._RunContext | NothingWritten:
         catalogue=profiles.catalogue(),
         load_texts=profiles.texts,
         revision_target=request.target,
+        translation=request.translation,
         review_instructions=review_instructions.text,
         anchor_entity_id=request.writer_anchor,
         run_id=request.run_id,
         load_audience=profiles.audience,
-        load_locale=profiles.locale,
+        load_locale=lambda _: request.language(profiles),
         scope_reader=loop._scope_reader,
         review_notes=request.review_notes,
         media_lookup=media,
@@ -199,7 +220,7 @@ def _resume(state: WritingState) -> loop._RunContext:
     request = state.request
     profiles = documentation_profiles.capture()
     audience = profiles.audience(request.guideline_set)
-    locale = profiles.locale(request.guideline_set)
+    locale = request.language(profiles)
     if audience is None:
         raise ValueError(
             f"profile '{request.guideline_set}' writes for an audience that is "
@@ -212,7 +233,7 @@ def _resume(state: WritingState) -> loop._RunContext:
     scoped = audience_scope.scoped(
         reads.DocumentationSubstrate(InProcessSubstrate()), audience
     )
-    return loop._RunContext(
+    ctx = loop._RunContext(
         prompt=request.prompt,
         client=None,
         substrate=scoped,
@@ -238,6 +259,13 @@ def _resume(state: WritingState) -> loop._RunContext:
         locale=locale,
         offered_media=media.placeable(state.offered_media, audience, locale),
     )
+    if request.translation is not None:
+        if not loop._source_visible(ctx, request.translation):
+            raise ValueError(
+                "The translation source is outside the profile's audience."
+            )
+        ctx.prompt = loop._translation_prompt(request.prompt, request.translation)
+    return ctx
 
 
 def _keep_reads(state: WritingState, ctx: loop._RunContext) -> None:
@@ -262,9 +290,16 @@ def prepare(task: Task, claimant: str) -> Task | None:
         if isinstance(opened, NothingWritten):
             _close(task, state, opened)
             return None
-        brief = _brief(opened)
+        brief = _brief(opened, state.request)
         state.opening = sorted(opened.retrieved_ids)
         state.offered_media = sorted(opened.offered_media)
+    elif state.request.translation is not None:
+        # A reissued brief can outlive an audience grant.
+        try:
+            _resume(state)
+        except ValueError as exc:
+            _give_up(task, state, str(exc))
+            return None
     if state.reader != claimant:
         state.reader = claimant
         state.retrieved = list(state.opening)
@@ -272,7 +307,7 @@ def prepare(task: Task, claimant: str) -> Task | None:
     return agent_tasks.get(conn, task.id)
 
 
-def _brief(ctx: loop._RunContext) -> dict[str, JsonValue]:
+def _brief(ctx: loop._RunContext, request: Request) -> dict[str, JsonValue]:
     request_message = ctx.messages[0]["content"]
     assert isinstance(request_message, str)
     reads = [tool for tool in ctx.tools if tool["name"] in READ_TOOLS]
@@ -286,6 +321,7 @@ def _brief(ctx: loop._RunContext) -> dict[str, JsonValue]:
             "result_schema": _EMIT_SCHEMA,
             "guideline_set": ctx.guideline_set,
             "document_type": ctx.document_type,
+            **request.language_fields(ctx),
             "profile": _profile(ctx),
             "audience": None
             if ctx.audience is None
@@ -331,7 +367,10 @@ def submit(task: Task, claimant: str, result: dict[str, JsonValue]) -> Submitted
     state = WritingState.model_validate(task.state)
     if state.pending is not None:
         raise ValueError("this task's document is being reviewed")
-    ctx = _resume(state)
+    try:
+        ctx = _resume(state)
+    except ValueError as exc:
+        return _give_up(task, state, str(exc))
     try:
         title, body, ids, gaps = parse_emit_input(dict(result))
         definitions = parse_emit_flows(dict(result))
@@ -602,6 +641,7 @@ def _queue_review(
     from .. import drafts_store
 
     conn = drafts_store.connection()
+    request = state.request
     statements = ctx.substrate.call("get_statements", {"ids": pending.statement_ids})
     check_exposure = bool((ctx.exposure or "").strip()) or ctx.audience is not None
     assert ctx.guideline_set is not None and ctx.document_type is not None
@@ -629,6 +669,7 @@ def _queue_review(
             "read_tools": [],
             "result": tool["description"],
             "result_schema": tool["input_schema"],
+            **request.language_fields(ctx),
             "profile": _profile(ctx),
             "writer_task": task.id,
         }
@@ -676,7 +717,11 @@ def submit_review(
     state = WritingState.model_validate(writer.state)
     pending = state.pending
     assert pending is not None
-    ctx = _resume(state)
+    try:
+        ctx = _resume(state)
+    except ValueError as exc:
+        agent_tasks.finish(conn, task.id, "failed", error=str(exc))
+        return _give_up(writer, state, str(exc)).model_copy(update={"task_id": task.id})
     try:
         exposure, conformance = parse_review_input(
             dict(result), check_exposure=review.check_exposure
@@ -735,12 +780,12 @@ def submit_review(
     )
 
 
-def _give_up(task: Task, state: WritingState, reason: str) -> None:
+def _give_up(task: Task, state: WritingState, reason: str) -> Submitted:
     """Record the run as having written nothing for `reason`, keeping a
     document still held for review so a person can judge it."""
     request = state.request
     pending = state.pending
-    _close(
+    return _close(
         task,
         state,
         NothingWritten(

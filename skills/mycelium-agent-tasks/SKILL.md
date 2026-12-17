@@ -68,7 +68,11 @@ the token can claim.
 
 **`documentation`.** Write the document `brief.input` asks for, in the
 template in `brief.profile.templates`, following the profile's guidance and
-disclosure rules, for `brief.profile.audience`. Every claim must come from a
+disclosure rules, for `brief.profile.audience`. Use `brief.locale` for the
+article, alt text and image requests. It overrides the profile default.
+For translations, `brief.source_document_id` and `brief.source_revision`
+identify the reference text in the brief. Verify the claims independently,
+and use only media offered to this task. Every claim must come from a
 statement you read. List those statements in `statement_ids`. Submit a flow
 the body places in `flows`, as `name`, `title`, `start` and `stop`; when you
 revise a document, the `flows` you submit replace the ones `brief.input`
@@ -91,6 +95,7 @@ it cited: revise that text, and read a statement again before citing it.
 Review it in a session that did not write it (a fresh conversation or a
 subagent), from the brief alone, so what you remember of writing it does not
 stand in for what the page says.
+Check the language and alt text against `brief.locale`.
 Judge the document in `brief.input` against `brief.instructions` and
 `brief.profile`: exposure (does it tell the profile's audience something its
 description or the disclosure rules say it must not get) and conformance

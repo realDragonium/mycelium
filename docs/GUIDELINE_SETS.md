@@ -59,7 +59,7 @@ with theirs.
     [Audiences](AUDIENCES.md)). At most one per set; without one the set
     writes for the default internal audience. Set it through the profile
     editor; only an admin changes it.
-  - `settings/locale` — the optional document language tag, such as `nl-BE`.
+  - `settings/locale` — the optional default language for new documents, such as `nl-BE`.
     It guides writing, review and [media selection](MEDIA.md#localized-media).
     The profile editor exposes this as **Document locale** and the API as `locale`.
   - `maintenance` — what happens when one of the set's documents goes out of

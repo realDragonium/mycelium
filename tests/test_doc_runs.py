@@ -669,8 +669,8 @@ def test_generation_receives_the_requested_profile_and_instructions(
         guideline_set=None,
         document_type=None,
         config=None,
-        existing_documents=(),
-        load_current_document=None,
+        locale=None,
+        translation=None,
         revision_target=None,
         profiles=None,
         instructions=None,
@@ -681,6 +681,7 @@ def test_generation_receives_the_requested_profile_and_instructions(
         review_notes=(),
         refused_draft=None,
     ):
+        assert locale == "nl-NL" and translation is None
         assert config.provider == "claude"
         assert instructions.action == "docgen"
         assert review_instructions.action == "document_review"
@@ -694,7 +695,11 @@ def test_generation_receives_the_requested_profile_and_instructions(
     monkeypatch.setattr(docgen, "run_docgen", fake_run_docgen)
 
     run_id = _start(
-        conn, tmp_path, guideline_set="kb-authoring", document_type="how-to"
+        conn,
+        tmp_path,
+        guideline_set="kb-authoring",
+        document_type="how-to",
+        locale="nl-NL",
     )
     doc_runs.runs.wait_all()
 
@@ -1212,9 +1217,17 @@ def test_an_anchor_must_name_an_entity_and_becomes_the_request_identity(_stores)
         document_id = docs_store.get_run(drafts_conn, first["id"])["document_id"]
         assert first["anchor_entity_id"] == entity
 
+        assert docs_store.get_document(drafts_conn, document_id)["locale"] is None
+        prompt_store.save(
+            prompts_conn,
+            type="guideline-set",
+            name="kb-authoring/settings/locale",
+            text="nl-nl",
+        )
         again = server.request_documentation("p", anchor_entity_id=entity, **identity)
         doc_runs.runs.wait_all()
         assert again["target_document_id"] == document_id
+        assert docs_store.get_document(drafts_conn, document_id)["locale"] == "nl-NL"
         revision = docs_store.get_document(drafts_conn, document_id)["current_revision"]
         request = dict(
             document_id=document_id,

@@ -85,6 +85,17 @@ class ExistingDocument:
     document_type: str
     slug: str = ""
     body_digest: str = ""
+    locale: str | None = None
+
+
+@dataclass(frozen=True)
+class TranslationSource:
+    document_id: str
+    revision: int
+    title: str
+    body: str
+    statement_ids: tuple[str, ...]
+    audience_id: str | None
 
 
 @dataclass(frozen=True)

@@ -89,8 +89,8 @@ def save_writing_profile(
     slot, or changing the audience or destinations of an existing profile,
     needs an admin. `audience` must be a live audience id, `*` to
     write from every statement whatever its audience label, or null for the
-    default internal audience. Optional locale (e.g. nl-NL) sets the language
-    of the document and its media. `delivery_destination` is the configured
+    default internal audience. Optional locale (e.g. nl-NL) sets the default
+    language for new documents and their media. `delivery_destination` is the configured
     destination `auto` delivery publishes a never-published document to;
     `recovery` "ai" lets the maintenance sweep retry failed AI work within
     its attempt limits. `destinations` empty allows every configured

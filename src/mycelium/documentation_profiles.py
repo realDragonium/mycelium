@@ -325,7 +325,7 @@ def capture(conn: sqlite3.Connection | None = None) -> CatalogueSnapshot:
                 _text(slots.get(guidelines.DELIVERY_DESTINATION_SLOT)),
                 recovery(slots.get(guidelines.RECOVERY_SLOT)),
                 destinations(slots.get(guidelines.DESTINATIONS_SLOT)),
-                _text(slots.get(guidelines.LOCALE_SLOT)) or None,
+                locales.from_storage(_text(slots.get(guidelines.LOCALE_SLOT))),
             )
             for name, slots in sorted(grouped.items())
         ),
@@ -440,7 +440,7 @@ def _profile(
         guidance=live.get("guidance", ""),
         exposure=live.get("exposure", ""),
         audience=chosen,
-        locale=live.get(guidelines.LOCALE_SLOT) or None,
+        locale=locales.from_storage(live.get(guidelines.LOCALE_SLOT)),
         maintenance=maintenance(live.get(guidelines.MAINTENANCE_SLOT)),
         planning=planning(live.get(guidelines.PLANNING_SLOT)),
         plan_review=plan_review(live.get(guidelines.PLAN_REVIEW_SLOT)),

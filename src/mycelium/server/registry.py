@@ -252,6 +252,7 @@ MCP_TOOLS = frozenset(
         "request_documentation_plan",
         "get_documentation_plan",
         "deliver_document",
+        "record_document_publication",
         "list_documentation",
         "get_document_history",
         "retry_documentation",

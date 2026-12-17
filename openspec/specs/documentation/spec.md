@@ -14,7 +14,7 @@ The system SHALL store writing profiles as `guideline-set` rows named `<set>/<sl
 - **AND** `guidance` and `exposure` are not offered as document types
 
 #### Scenario: Writing in a locale
-- **WHEN** a profile has locale `nl-BE` and a document template named `locale`
+- **WHEN** a profile has locale `nl-BE`, a document template named `locale` and the writer requests no other locale for a new article
 - **THEN** the writer and reviewer receive `nl-BE` as the document language, including alt text
 - **AND** the catalogue keeps `locale` as a document type
 
@@ -81,7 +81,7 @@ The system SHALL keep every version of a profile text and of the editable loop i
 - **THEN** the save is refused
 
 ### Requirement: Requesting a documentation run
-The system SHALL expose `request_documentation(prompt, guideline_set?, document_type?, provider?, anchor_entity_id?)`, advertised over MCP and mirrored as `POST /api/documentation/runs`, which admits a background run and returns its run row immediately with `status` `running` or `queued`.
+The system SHALL expose `request_documentation(prompt, guideline_set?, document_type?, provider?, anchor_entity_id?, locale?, source_document_id?, source_revision?)`, advertised over MCP and mirrored as `POST /api/documentation/runs`, which admits a background run and returns its run row immediately with `status` `running` or `queued`.
 
 #### Scenario: Request without profile or type
 - **WHEN** a writer calls `request_documentation(prompt="How to export invoices as CSV")`
@@ -258,11 +258,15 @@ The system SHALL key a document on its guideline set, document type and a slug d
 - **THEN** the run fails with a write refusal and the existing document is unchanged
 
 ### Requirement: Anchored document identity
-The system SHALL treat `anchor_entity_id` together with `guideline_set` and `document_type` (both required alongside it) as a document's identity: a repeat request for the same concept, profile and type revises the document holding that identity at its current revision, and a new anchored document whose slug is taken gets a numbered slug. The model never decides which document a request updates.
+A concept, profile and document type SHALL identify an article. A repeat request SHALL target the document in the requested locale, using the profile default when omitted. Adding a language to an existing article requires an explicit translation source.
 
 #### Scenario: Repeat anchored request
-- **WHEN** a writer requests `anchor_entity_id` SSO with `billing-docs` and `how-to` and such a document exists
-- **THEN** the run revises that document instead of creating a second one
+- **WHEN** an SSO how-to exists in English and Dutch and a writer requests the Dutch how-to for that concept and profile
+- **THEN** the run revises the Dutch document and preserves the English document
+
+#### Scenario: Revising an older article without a language
+- **WHEN** the only document for a concept, profile and template has no recorded locale and the profile now defaults to Dutch
+- **THEN** a repeat request without an explicit locale revises that document in Dutch and preserves its history
 
 #### Scenario: Anchor without profile and type
 - **WHEN** a request names an anchor but no `document_type`
@@ -393,8 +397,18 @@ The system SHALL keep a proposed plan item only when its template belongs to the
 - **THEN** the item is dropped and counted under "no visible statements"
 
 #### Scenario: Create for a concept that already has a document
-- **WHEN** the planner proposes creating a `how-to` about the SSO concept and the profile already has an SSO `how-to`
+- **WHEN** the planner proposes creating a `how-to` about the SSO concept and the profile already has one SSO `how-to` in its default language
 - **THEN** the item is kept as an update of that document
+
+#### Scenario: Planning a missing translation
+- **WHEN** a Dutch profile proposes creating an SSO how-to and the only existing SSO how-to is English
+- **THEN** approval starts a Dutch translation while preserving the English document
+- **AND** if the English revision or the profile language has changed since planning, approval requires a new plan
+
+#### Scenario: Another translation arrives before approval
+- **WHEN** a Dutch translation is planned from an English article and a German translation is added
+- **THEN** approval still translates the planned English revision into Dutch
+- **AND** if the Dutch translation already exists, approval reports the duplicate without starting a run
 
 ### Requirement: Plan view
 The system SHALL return a profile's plan through `GET /api/documentation/plans/{guideline_set}` with its audience, latest plan summary, items with their run state, out-of-date documents, up to 25 concepts with at least `coverage_min_statements` (default 10) visible statements and no anchored document of the profile, the visible statement count, statements newly visible since the last plan, and `replan_hint` once that count reaches `replan_hint_statements` (default 25).
@@ -940,6 +954,13 @@ The system SHALL write each exported document to `<template>/<slug>.html` holdin
 - **WHEN** a document places media `med_0123456789ab`, a PNG its audience may see
 - **THEN** the site holds `media/med_0123456789ab.png` and the page shows it
 
+### Requirement: Language of exported pages and links
+Each page SHALL declare its document's locale, falling back to the profile locale and then English. Concept links in the body, breadcrumb and context SHALL prefer the current locale, then the current template.
+
+#### Scenario: A Dutch page in a multilingual site
+- **WHEN** a Dutch page links to a concept documented in English and Dutch and one documented only in English
+- **THEN** the page declares its Dutch locale and links to the Dutch version of the first concept and the English version of the second
+
 ### Requirement: Site feedback link
 When a feedback address is given, every written and generated page SHALL carry a "Report a problem with this page" link to it, with `{title}` and `{page}` replaced, URL-encoded, by the page's title and its path within the site. Without one there SHALL be no such link.
 
@@ -1055,3 +1076,33 @@ Generation and revision requests SHALL accept an optional caller-scoped request 
 #### Scenario: A writer changes to external generation
 - **WHEN** a previously failed provider run is retried after external writing is selected
 - **THEN** the retry queues an external task with the configured review policy
+
+### Requirement: Translations retain their own revisions and source
+Writers SHALL be able to translate a specific revision into another locale under the same article, profile and template. Each locale has its own document ID, history and media. A document SHALL keep its locale when the profile default changes.
+
+#### Scenario: Discovering missing locales
+- **WHEN** an agent lists an English article and its Dutch translation with requested locales `en-GB`, `nl-NL` and `fr`
+- **THEN** both documents have the same group ID and report only `fr` as missing
+- **AND** creating another `nl-NL` translation of the article is refused
+
+#### Scenario: Source loses visibility during writing or review
+- **WHEN** the source is no longer visible to the audience when an external writer or reviewer submits
+- **THEN** the submission returns a failed status with a reason and the run closes without saving a translation
+
+#### Scenario: Source advances after translation
+- **WHEN** a Dutch translation based on English revision 1 exists and English revision 2 is saved
+- **THEN** the translation is flagged for review and its text stays unchanged
+- **AND** after a writer updates it from English revision 2, its previous revision still points to English revision 1
+
+### Requirement: Agents can report the live revision per document
+A writer or admin SHALL be able to record a confirmed external deployment with `record_document_publication` using an existing revision of that document and an absolute HTTP or HTTPS URL without credentials. A report SHALL neither visit the URL nor deploy anything. Readers can retrieve the reported URL, revision and audience in document details and listings.
+
+#### Scenario: Languages are deployed separately
+- **WHEN** English and Dutch revision 1 are live at different URLs and English revision 2 is merged on GitHub
+- **THEN** both reports still identify revision 1
+- **AND** recording the deployment of English revision 2 leaves the Dutch report unchanged
+
+#### Scenario: Withdrawal and delayed retries
+- **WHEN** a writer withdraws a report with its current publication version and null URL and revision
+- **THEN** the document has no reported live link
+- **AND** a delayed update using the old publication version cannot restore the link

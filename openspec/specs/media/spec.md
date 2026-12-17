@@ -187,16 +187,16 @@ Writers SHALL be able to add a locale variant to a file. Variants share statemen
 - **AND** deleting the original keeps the Dutch file and its attachments
 
 #### Scenario: Choosing a file
-- **WHEN** a profile requests `nl-BE`
+- **WHEN** the document locale is `nl-BE`
 - **THEN** the writer gets the first audience-visible version with alt text in order of `nl-BE`, `nl`, then language-neutral
 - **AND** if only other languages or unclassified files are visible, the writer receives an image request suggestion without a placeable ID
 
 #### Scenario: Legacy file
-- **WHEN** a profile has no locale
+- **WHEN** neither the document nor its profile has a locale
 - **THEN** the writer can still place the original unclassified file
 
 ### Requirement: Media offered to documentation runs
-The system SHALL, after each read a documentation run makes, offer the writer the media attached to the statements it just read (and, for the opening read of an anchored run, to the concept) that match the profile locale, have alt text and that the run's audience may see, giving id, alt text and caption; the writer places one as `![alt text](media:med_<id>)`.
+The system SHALL, after each read a documentation run makes, offer the writer the media attached to the statements it just read (and, for the opening read of an anchored run, to the concept) that match the document locale or its profile default when unspecified, have alt text and that the run's audience may see, giving id, alt text and caption; the writer places one as `![alt text](media:med_<id>)`.
 
 #### Scenario: Screenshot on a read statement
 - **WHEN** a run for an internal audience reads a statement with a labelled screenshot that has alt text
@@ -245,7 +245,7 @@ The system SHALL mark a document out of date when an image its current revision 
 #### Scenario: Locale changed
 - **WHEN** a placed file no longer matches the locale recorded at generation
 - **THEN** the revision is out of date with reason `wrong_locale`
-- **AND** if the file conflicts with the current profile locale, GitHub publication is refused and static export omits the page with a reason
+- **AND** if the file conflicts with the document locale or its profile default when unspecified, GitHub publication is refused and static export omits the page with a reason
 
 #### Scenario: Screenshot replaced
 - **WHEN** a writer replaces the bytes of an image a document places

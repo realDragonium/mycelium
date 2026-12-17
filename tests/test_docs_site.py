@@ -83,6 +83,8 @@ def _document(
     body: str = "Body.",
     *,
     anchor: str | None = None,
+    locale: str | None = None,
+    source_document_id: str | None = None,
     template: str = PAGE,
     cited: dict[str, str] | None = None,
     links: dict[str, str] | None = None,
@@ -99,6 +101,9 @@ def _document(
         statement_ids=list(statements),
         cited_statements=statements,
         anchor_entity_id=anchor,
+        locale=locale,
+        source_document_id=source_document_id,
+        source_revision=1 if source_document_id else None,
         concept_links=[
             {"name": name, "entity_id": entity}
             for name, entity in (links or {}).items()
@@ -484,6 +489,38 @@ def test_the_context_block_groups_the_concept_links_and_caps_them(
             *(muted(f"plan {number:02}", "uses") for number in range(6)),
         )
     )
+
+
+def test_exported_pages_use_their_own_locale_for_language_and_links(
+    db,  # noqa: F811
+    docs,
+    tmp_path,
+):
+    corpus = _corpus(db)
+    english = _document(
+        docs, corpus, "A workspace", anchor=corpus.export, locale="en-GB"
+    )
+    _document(docs, corpus, "Werkruimte", locale="nl-NL", source_document_id=english)
+    _document(docs, corpus, "Audit", anchor=corpus.audit, locale="en-GB")
+    _document(
+        docs,
+        corpus,
+        "Rijen",
+        "[[workspace export]] en [[audit log]].",
+        anchor=corpus.csv,
+        locale="nl-NL",
+        links={"workspace export": corpus.export, "audit log": corpus.audit},
+    )
+
+    _export(db, docs, tmp_path / "site")
+
+    page = (tmp_path / "site" / PAGE / "rijen.html").read_text()
+    assert '<html lang="nl-NL">' in page
+    workspace = 'href="../Entity%20page/werkruimte.html"'
+    assert f'<a class="concept-link" {workspace}' in page
+    assert workspace in _between(page, '<nav class="breadcrumb"', "</nav>")
+    assert workspace in _between(page, '<ul class="context-list">', "</ul>")
+    assert '<a class="concept-link" href="../Entity%20page/audit.html"' in page
 
 
 def test_concept_links_lead_to_the_pages_of_this_export(db, docs, tmp_path):  # noqa: F811

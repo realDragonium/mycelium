@@ -292,7 +292,7 @@ export function DocumentationProfiles() {
             <form onSubmit={save}><fieldset disabled={busy || !data.can_write} className="stack">
               {creating && <label className="field"><span>Profile name</span><input className="input" value={form.name} required maxLength={200} pattern="[^/]+" placeholder="For example internal-doc" onChange={e => change({ name: e.target.value })} /></label>}
               <label className="field"><span>Document locale</span><input className="input" value={form.locale || ''} placeholder="e.g. nl or en-GB" onChange={e => change({ locale: e.target.value || null })} />
-                <span className="hint">Sets the writing language and selects matching or language-neutral media. Leave blank to use the original files.</span>
+                <span className="hint">Default language for new documents. Each document keeps its own language and uses matching or language-neutral media.</span>
               </label>
               <label className="field"><span>Audience</span><select className="input" value={form.audience || ''} disabled={!creating && !data.can_retire} onChange={e => change({ audience: e.target.value || null })}>
                 <option value="">Default ({defaultAudience?.name || 'unavailable'})</option>

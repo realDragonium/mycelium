@@ -245,6 +245,24 @@ def test_an_anchored_create_for_an_existing_document_becomes_its_update():
     assert item.statement_ids == ("s1", "s2", "s3")
 
 
+def test_a_plan_must_name_which_locale_to_update():
+    result = documentation_planning.accept(
+        Proposal(
+            items=[
+                _item(anchor_entity_id="ent_sso", statement_ids=["s1"]),
+                _item(action="update", document_id="doc_nl", statement_ids=["s1"]),
+            ]
+        ),
+        overview=_overview(),
+        document_types=["how-to"],
+        documents=[_document(locale="en-GB"), _document(id="doc_nl", locale="nl-NL")],
+        dismissed=set(),
+        max_items=10,
+    )
+    assert [item.document_id for item in result.items] == ["doc_nl"]
+    assert result.dropped == {"multiple locales require an explicit document update": 1}
+
+
 def test_unknown_duplicate_and_dismissed_proposals_are_dropped():
     dismissed = documentation_planning.create_key("reference", None, "Invoice fields")
     result = _accept(
@@ -314,6 +332,71 @@ def _plan(client, monkeypatch, *items: ProposedItem) -> dict:
     assert started.status_code == 200, started.text
     documentation_planning.runs.wait_all()
     return client.get("/api/documentation/plans/public").json()
+
+
+@pytest.mark.parametrize("added_locale", [None, "de-DE", "nl-NL"])
+def test_approving_an_anchored_create_translates_the_planned_source(
+    client, monkeypatch, added_locale
+):
+    from mycelium import drafts_store, prompt_store
+
+    _profile()
+    prompt_store.save(
+        prompt_store.connection(),
+        type="guideline-set",
+        name="public/settings/locale",
+        text="nl-NL",
+    )
+    conn = runtime.db()
+    with store.transaction(conn):
+        exports = store.create_entity(conn, None)
+        store.create_name(conn, "invoice export", exports)
+        text = "invoice export is available"
+        statement = store.create_statement(conn, "capability", text)
+        store.derive_mentions(conn, statement, text, store.build_name_index(conn))
+    drafts = drafts_store.connection()
+    english = docs_store.upsert_document(
+        drafts,
+        slug="export-invoices",
+        title="Export invoices",
+        body="Download invoices.",
+        guideline_set="public",
+        document_type="how-to",
+        locale="en-GB",
+        anchor_entity_id=exports,
+    )
+    plan = _plan(
+        client, monkeypatch, _item(anchor_entity_id=exports, statement_ids=[statement])
+    )
+    [item] = plan["items"]
+    assert item["action"] == "create" and item["document_id"] is None
+    if added_locale:
+        docs_store.upsert_document(
+            drafts,
+            slug="translated",
+            title="Translated",
+            body="Translated.",
+            guideline_set="public",
+            document_type="how-to",
+            locale=added_locale,
+            source_document_id=english,
+            source_revision=1,
+        )
+    [approved] = client.post(
+        "/api/documentation/plan-items/approve", json={"item_ids": [item["id"]]}
+    ).json()
+    if added_locale == "nl-NL":
+        assert "already exists" in approved["error"]
+        assert not docs_store.list_runs(drafts)
+        return
+    assert approved["error"] is None
+    doc_runs.runs.wait_all()
+    assert docs_store.get_document(drafts, english)["current_revision"] == 1
+    dutch = docs_store.find_by_anchor(drafts, "public", "how-to", exports, "nl-NL")
+    assert dutch["group_id"] == english
+    translation = docs_store.get_document(drafts, dutch["id"])
+    assert translation["source_document_id"] == english
+    assert translation["source_revision"] == 1
 
 
 def test_a_plan_is_reviewed_into_runs_and_a_dismissal_sticks(client, monkeypatch):

@@ -155,6 +155,7 @@ class _Page:
     row: sqlite3.Row
     revision: sqlite3.Row
     media: tuple[tuple[sqlite3.Row, bytes], ...]
+    locale: str | None
 
     @property
     def id(self) -> str:
@@ -413,7 +414,7 @@ def _admit(
         )
     except ValueError as exc:
         raise _NotExported(str(exc)) from exc
-    return _Page(row, revision, tuple(placed))
+    return _Page(row, revision, tuple(placed), locale)
 
 
 def _count(number: int, noun: str) -> str:
@@ -434,13 +435,13 @@ def _anchor(page: _Page, concepts: _Concepts) -> str | None:
     return str(own) if own in concepts.names else None
 
 
-def _written(export: _Export, entity_id: str, template: str | None) -> _Page | None:
-    """The written page a concept's name leads to: the one of `template` when
-    there is one, otherwise of the template that comes first by name."""
-    pages = export.by_concept.get(entity_id, [])
-    return next(
-        (page for page in pages if page.template == template),
-        pages[0] if pages else None,
+def _written(export: _Export, entity_id: str, source: _Page | None) -> _Page | None:
+    locale = source.locale if source else export.locale
+    template = source.template if source else None
+    return min(
+        export.by_concept.get(entity_id, []),
+        key=lambda page: (page.locale != locale, page.template != template),
+        default=None,
     )
 
 
@@ -458,13 +459,13 @@ def _name_html(
     export: _Export,
     root: str,
     entity_id: str,
-    template: str | None,
+    source: _Page | None,
     unlinked: str = "{}",
 ) -> str:
     """A concept's name outside a body: a link to its written page, a link
     marked as a stub to its generated one, or `unlinked` around the name."""
     name = escape(export.concepts.names[entity_id])
-    page = _written(export, entity_id, template)
+    page = _written(export, entity_id, source)
     if page is not None:
         return f'<a href="{escape(root + page.href)}">{name}</a>'
     stub = export.stubs.get(entity_id)
@@ -517,7 +518,7 @@ def _context(
     export: _Export,
     root: str,
     relations: list[_Relation],
-    template: str | None,
+    source: _Page | None,
     *,
     prose_stubs: bool = False,
 ) -> str:
@@ -540,7 +541,7 @@ def _context(
                 export,
                 root,
                 item.entity_id,
-                template,
+                source,
                 '<span class="context-muted">{}</span>',
             )
             + "</li>"
@@ -554,7 +555,7 @@ def _context(
             )
     looks = {
         "written"
-        if _written(export, item.entity_id, template) is not None
+        if _written(export, item.entity_id, source) is not None
         else "stub"
         if item.entity_id in export.stubs
         else "plain"
@@ -584,11 +585,11 @@ _CONTEXT_LOOKS = (
 
 
 def _breadcrumb(
-    export: _Export, root: str, entity_id: str | None, title: str, template: str | None
+    export: _Export, root: str, entity_id: str | None, title: str, source: _Page | None
 ) -> str:
     crumbs = [f'<li><a href="{root}{INDEX}">Home</a></li>']
     crumbs += [
-        f"<li>{_name_html(export, root, ancestor, template)}</li>"
+        f"<li>{_name_html(export, root, ancestor, source)}</li>"
         for ancestor in (_ancestors(entity_id, export.concepts) if entity_id else [])
     ]
     crumbs.append(f'<li aria-current="page">{escape(title)}</li>')
@@ -659,7 +660,7 @@ def _render_body(substrate: sqlite3.Connection, export: _Export, page: _Page) ->
     named = _named_concepts(substrate, _cited(page)) & concepts.names.keys()
 
     def concept(entity_id: str) -> autolink.Concept:
-        target = _written(export, entity_id, page.template)
+        target = _written(export, entity_id, page)
         return autolink.Concept(
             id=entity_id,
             names=concepts.all_names.get(entity_id, ()) if entity_id in named else (),
@@ -921,7 +922,13 @@ _WITH_CONTENTS = ' class="with-contents"'
 
 
 def _frame(
-    export: _Export, path: str, title: str, main: str, *, contents: bool = False
+    export: _Export,
+    path: str,
+    title: str,
+    main: str,
+    *,
+    contents: bool = False,
+    locale: str | None = None,
 ) -> str:
     root = _root(path)
 
@@ -931,7 +938,7 @@ def _frame(
 
     full_title = export.title if path == INDEX else f"{title} — {export.title}"
     return (
-        f'<!doctype html>\n<html lang="{escape(export.locale or "en")}"><head><meta charset="utf-8">'
+        f'<!doctype html>\n<html lang="{escape(locale or export.locale or "en")}"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         f"<title>{escape(full_title)}</title>"
         f'<link rel="stylesheet" href="{root}{STYLESHEET}"></head>\n'
@@ -1026,7 +1033,7 @@ def _page_html(
         export,
         page.path,
         page.title,
-        _breadcrumb(export, root, anchor, page.title, page.template)
+        _breadcrumb(export, root, anchor, page.title, page)
         + rail
         + f"<h1>{escape(page.title)}</h1>\n"
         + _also_called(_aliases(concepts, anchor, page.title))
@@ -1036,7 +1043,7 @@ def _page_html(
             export,
             root,
             relations,
-            page.template,
+            page,
             prose_stubs=autolink.STUB_LINK in body.lead + body.sections,
         )
         + _heading_anchors(_scrolling(body.sections), headings)
@@ -1048,6 +1055,7 @@ def _page_html(
         + '<p class="to-top"><a href="#top">Back to top</a></p>\n'
         + "</footer>\n",
         contents=bool(rail),
+        locale=page.locale,
     )
 
 
@@ -1319,7 +1327,7 @@ def _build(
             )
         )
         try:
-            pages.append(_admit(row, revision, scope, locale))
+            pages.append(_admit(row, revision, scope, row["locale"] or locale))
         except _NotExported as exc:
             left_out.append(LeftOut(str(row["title"]), str(exc)))
 

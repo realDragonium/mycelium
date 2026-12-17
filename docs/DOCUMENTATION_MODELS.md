@@ -32,9 +32,8 @@ turn the run reads the concept's names and the statements that mention it and
 hands them to the writer as already retrieved.
 
 A new generation creates a document. Naming the concept it is about, with a
-writing profile and template, gives it a stable identity: a later request for
-the same concept, profile and template revises that document instead of
-creating another (`anchor_entity_id` over MCP). The form says which will
+writing profile, template and locale, gives it a stable identity. A later request for
+the same combination revises that locale (`anchor_entity_id` over MCP). The form says which will
 happen before you submit, and links the document a request would revise. The
 model never decides which document a request updates.
 Merging concepts moves the identity to the surviving concept. If that concept
@@ -44,6 +43,64 @@ without one. Deleting a concept leaves its documents as ordinary documents.
 Both report how many documents lost their identity (`documents_unanchored`).
 A generation still running when its concept is merged or deleted writes under
 the identity the concept's document would have by then.
+
+## Localized articles
+
+One article can have multiple documents under the same writing profile and
+template. Each has a separate ID, title, body, [media](MEDIA.md#localized-media)
+and revision history. The first document's ID becomes the stable `group_id`.
+Any member can be the source for another locale, even without a concept anchor.
+Changing a title or revising one language leaves the others intact.
+
+In **Documents**, open a document and choose **Translate into another
+language**. Enter a locale such as `nl-NL` and instructions. The library can
+search by locale and its **Out of date** filter includes translations whose
+source has changed. Open one to read the exact source revision or choose
+**Update translation from source revision**. A regular edit preserves the
+existing source reference.
+
+### External agents over MCP
+
+Set Documentation to **External agent** and Review to **An agent**.
+`list_documentation(kind="options")` should report `default_provider="agent"`
+and `agent_review="agent"`. With both set, no server model or API key is
+required for the following workflow. Use a real writer or admin connection.
+
+1. Start a run with `request_documentation(prompt="Explain exports",
+   guideline_set="help", document_type="how-to", locale="en-GB")`.
+   Use your instance's profile and template names. Add `anchor_entity_id`
+   for an article about one concept. Omitting `locale` uses the profile default.
+2. For **each** run, complete the [writing and review tasks](AGENT_TASKS.md)
+   in separate sessions. Claim `documentation`, read through
+   `read_for_agent_task`, submit the grounded article, then claim and submit
+   `document_review`. Check `get_documentation_run(run_id)` for the resulting
+   `document_id` and `result_revision`.
+3. Call `list_documentation(requested_locales=["en-GB", "nl-NL"])`.
+   Group rows by `group_id` and check `missing_locales`. To add Dutch, call
+   `request_documentation(prompt="Translate the export guide", locale="nl-NL",
+   source_document_id=english_id, source_revision=1)`. The source supplies
+   the profile, template and concept. A duplicate locale is refused.
+4. After the English document changes, the Dutch row reports
+   `translation_outdated=true`. Inspect the original with
+   `get_document_history(document_id=english_id, revision=1)`. For each revision
+   through `source_current_revision`, starting at `source_revision + 1`, use
+   `get_document_history(document_id=english_id, revision=2, diff=true)`
+   for the body changes. Read the full revisions to compare titles and flows.
+5. Call `revise_document(document_id=dutch_id, expected_revision=1,
+   prompt="Refresh the translation", source_document_id=english_id,
+   source_revision=2)` with the actual revision numbers. The target must still
+   be at `expected_revision`. The source stays pinned even if it advances
+   during review, so another change remains visible afterward.
+
+A source change is a signal to check the translation. It is separate from
+`stale`, which tracks changes in the underlying knowledge, media and flows.
+Existing revisions use the normalized language tag saved with their run.
+Missing or invalid tags leave the language unspecified. If the only document
+for a concept, profile and template has no language, the next anchored revision
+can set it using the requested locale or profile default. Once set, a document
+keeps its locale across profile changes.
+
+## Revision freshness
 
 Each revision remembers the text of the statements it cites as they were when
 it was reviewed. When one of them is later edited, deleted or merged into
@@ -255,6 +312,44 @@ revision awaits publication. A publication completing during a concurrent
 revision still records the exact revision sent. Merging and deployment happen
 in GitHub; Mycelium does not perform them.
 
+### External publication reports
+
+`list_documentation(kind="documents")` and `get_generated_document(document_id)`
+return `publication` and `publication_version` for each document. They start
+at null and 0, including for existing documents with merged pull requests.
+`published_revision` and `delivery_status` describe GitHub delivery only.
+Writing, review, delivery and merging never change the live report.
+
+After confirming a deployment externally, a writer or admin can call
+`record_document_publication` over MCP or `POST /record-document-publication`.
+For example, if revision 3 went live while revision 4 was being written,
+the first report would be
+
+```json
+{
+  "document_id": "gdc_28ef23a19910",
+  "url": "https://help.example/sign-in",
+  "revision": 3,
+  "expected_publication_version": 0
+}
+```
+
+Mycelium stores one report per document ID. It never visits the URL, deploys
+anything or calls a model for this operation. Use a stable HTTP(S) link
+without credentials or secrets. All document readers can see it. Share it
+only with the audience in `publication.audience`, which belongs to the deployed
+revision and can differ from the current one. A missing audience gives no
+assurance that the link is safe to share externally. If `current_revision`
+is newer, read the deployed text with
+`get_document_history(document_id, revision=publication.revision)`.
+
+Use the document's `publication_version` as `expected_publication_version`.
+A changed report increments it. Retry a lost response with the same arguments.
+If another report intervened, verify what is live before submitting a fresh
+report. For a move, supply the new URL and the deployed revision. For a
+rollback, supply the earlier revision of the same document. For a confirmed
+withdrawal, explicitly set both `url` and `revision` to null.
+
 ### Download as a website
 
 A writing profile's current documents can be written as a static site: a home
@@ -311,7 +406,7 @@ file name.
 
 ### Storage and automation
 
-Documents, immutable revisions, generation runs, publication receipts, plans and
+Documents, immutable revisions, generation runs, delivery receipts, live reports, plans and
 maintenance decisions live in `mycelium-drafts.db`. Instance exports carry those
 tables in their own archive member, `documentation.json`, beside the drafts,
 prompt history and configuration the rest of the archive holds. Older installations receive a snapshot
@@ -321,7 +416,7 @@ Archives predating document backups contain no document library to restore.
 
 REST exposes `request_documentation`, `list_generated_documents`,
 `get_generated_document`, `list_document_revisions`, `get_document_revision`,
-`revise_document`, and `deliver_document`. The documentation tools MCP advertises are
+`revise_document`, `deliver_document` and `record_document_publication`. The documentation tools MCP advertises are
 listed in [the MCP tool manifest](MCP_TOOLS.md).
 
 #### Delivery

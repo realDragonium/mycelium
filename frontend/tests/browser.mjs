@@ -123,6 +123,7 @@ async function focusedReads() {
 
 async function generateAndRecover() {
   await go('documentation?tab=generate');
+  await page.getByLabel('Document locale').fill('en-GB');
   await page.getByLabel('What should be documented?').fill('Write an invoice export guide.');
   await button('Generate document').click();
   await page.getByText(/The writer was unavailable/).first().waitFor();
@@ -168,6 +169,43 @@ async function generateAndRecover() {
   await page.locator('.docw-list').getByText('Invoice export guide').click();
   await button('← Back to documents').click();
   assert.equal(await page.getByLabel('Document status').inputValue(), 'unpublished');
+  await page.locator('.docw-list').getByText('Invoice export guide').click();
+  await page.locator('article[lang="en-GB"]').waitFor();
+  await page.getByRole('combobox', { name: 'Action', exact: true }).selectOption('translate');
+  await page.getByLabel('Document locale').fill('nl-NL');
+  await page.getByLabel('Translation instructions').fill('Translate this guide.');
+  await button('Generate translation').click();
+  await button('Read saved revision 1').click();
+  await page.locator('article[lang="nl-NL"]').getByText('De export bevat facturen.').waitFor();
+  await page.getByRole('link', { name: 'source revision 1' }).click();
+  await page.locator('article[lang="en-GB"]').waitFor();
+  await button('← Back to documents').click();
+  await page.getByLabel('Find a document').fill('nl-NL');
+  await page.locator('.docw-list').getByText('Facturen exporteren').waitFor();
+  assert.equal(await page.locator('.docw-list button').count(), 1);
+}
+
+async function reviseLegacyDocument() {
+  const { entities } = await post('/search-entities', { query: 'Workspace export', k: 8, literal: true });
+  const concept = entities.find(entity => entity.name === 'Workspace export');
+  const profile = 'help', template = 'how-to';
+  await page.route('**/api/documentation/options', async route => {
+    const response = await route.fetch();
+    const options = await response.json();
+    await route.fulfill({ response, json: { ...options, guideline_sets: { [profile]: [template] }, profile_locales: { [profile]: 'nl-NL' } } });
+  }, { times: 1 });
+  await page.route('**/api/documentation/documents', route => route.fulfill({ json: { documents: [{
+    id: 'legacy', title: 'Legacy guide', current_revision: 1, locale: null,
+    guideline_set: profile, document_type: template, anchor_entity_id: concept.id,
+  }] } }), { times: 1 });
+  await go('health');
+  await go('documentation?tab=generate');
+  await page.getByRole('combobox', { name: 'Writing profile' }).selectOption(profile);
+  await page.getByLabel('Document template').selectOption(template);
+  await page.getByLabel('About concept').fill(concept.name);
+  await page.getByRole('link', { name: /Legacy guide/ }).waitFor();
+  await page.getByLabel('What should be documented?').fill('Update this guide.');
+  assert.ok(await button('Generate next revision').isEnabled());
 }
 
 async function editTwoOperations() {
@@ -593,6 +631,7 @@ try {
   await ingestAndReview();
   await focusedReads();
   await generateAndRecover();
+  await reviseLegacyDocument();
   await editTwoOperations();
   await retryDataRefresh();
   await safeEditing();

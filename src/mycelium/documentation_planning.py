@@ -278,6 +278,7 @@ class ExistingDocument:
     cited: frozenset[str] = frozenset()
     #: The opening of its body, telling the planner what it is about.
     summary: str | None = None
+    locale: str | None = None
 
 
 def _opening(body: str) -> str | None:
@@ -312,6 +313,7 @@ def profile_documents(
             freshness=freshness[str(row["id"])],
             cited=frozenset(json.loads(row["statement_ids"])),
             summary=_opening(str(row["body"] or "")),
+            locale=row["locale"],
         )
         for row in rows
     ]
@@ -400,6 +402,10 @@ def create_key(document_type: str, anchor: str | None, title: str) -> str:
     )
 
 
+def translation_key(document_id: str, revision: int, locale: str) -> str:
+    return f"translate:{document_id}:r{revision}:{locale}"
+
+
 def update_key(document: ExistingDocument) -> str:
     return f"update:{document.id}:r{document.revision}"
 
@@ -461,21 +467,22 @@ class _Library:
 
     types: frozenset[str]
     by_id: dict[str, ExistingDocument]
-    by_anchor: dict[tuple[str, str], ExistingDocument]
+    by_anchor: dict[tuple[str, str], list[ExistingDocument]]
     titles: frozenset[str]
 
     @classmethod
     def of(
         cls, document_types: Iterable[str], documents: list[ExistingDocument]
     ) -> _Library:
+        by_anchor: dict[tuple[str, str], list[ExistingDocument]] = {}
+        for document in documents:
+            if document.anchor_entity_id is not None:
+                key = (document.document_type, document.anchor_entity_id)
+                by_anchor.setdefault(key, []).append(document)
         return cls(
             frozenset(document_types),
             {document.id: document for document in documents},
-            {
-                (document.document_type, document.anchor_entity_id): document
-                for document in documents
-                if document.anchor_entity_id is not None
-            },
+            by_anchor,
             frozenset(_normalized(document.title) for document in documents),
         )
 
@@ -499,12 +506,10 @@ def _place(
         return None, proposed.document_type, None
     if anchor not in overview.concepts:
         return "concept outside the overview"
-    # Requesting an anchored document that exists revises it: say so.
-    return (
-        library.by_anchor.get((proposed.document_type, anchor)),
-        proposed.document_type,
-        anchor,
-    )
+    matches = library.by_anchor.get((proposed.document_type, anchor), [])
+    if len(matches) > 1:
+        return "multiple locales require an explicit document update"
+    return matches[0] if matches else None, proposed.document_type, anchor
 
 
 def _sources(
@@ -530,6 +535,7 @@ def accept(
     overview: Overview,
     document_types: Iterable[str],
     documents: list[ExistingDocument],
+    locale: str | None = None,
     dismissed: set[str],
     given_up: Set[str] = frozenset(),
     declined: Sequence[Declined] = (),
@@ -547,11 +553,21 @@ def accept(
             continue
         target, document_type, anchor = placed
         statement_ids = _sources(proposed, anchor, overview)
-        key = (
-            update_key(target)
-            if target is not None
-            else create_key(document_type, anchor, proposed.title)
-        )
+        if (
+            proposed.action == "create"
+            and target is not None
+            and target.locale is not None
+            and target.locale != locale
+        ):
+            if locale is None:
+                result.dropped["a localized document requires an explicit update"] += 1
+                continue
+            key = translation_key(target.id, target.revision, locale)
+            target = None
+        elif target is not None:
+            key = update_key(target)
+        else:
+            key = create_key(document_type, anchor, proposed.title)
         unanchored = next(
             (
                 earlier.reason
@@ -666,6 +682,7 @@ def prompt_for(
                     "document_id": document.id,
                     "title": document.title,
                     "document_type": document.document_type,
+                    **({"locale": document.locale} if document.locale else {}),
                     "anchor_entity_id": document.anchor_entity_id
                     if document.anchor_entity_id in overview.concepts
                     else None,
@@ -695,6 +712,7 @@ class Target:
     guideline_set: str
     audience: Audience
     templates: tuple[documentation_profiles.TemplateSnapshot, ...]
+    locale: str | None = None
 
 
 def _profile(
@@ -718,7 +736,7 @@ def target(
         raise Unavailable(
             "This profile's audience was retired; choose another before planning."
         )
-    return Target(guideline_set, audience, profile.templates)
+    return Target(guideline_set, audience, profile.templates, profile.locale)
 
 
 @dataclass(frozen=True)
@@ -842,6 +860,7 @@ def _accept(planned: Target, inputs: _Inputs, proposal: Proposal) -> Accepted:
         overview=inputs.overview,
         document_types=[item.name for item in planned.templates],
         documents=inputs.documents,
+        locale=planned.locale,
         dismissed=inputs.dismissed,
         given_up={item.key for item in inputs.given_up.values()},
         declined=inputs.declined,
@@ -1197,6 +1216,26 @@ def _start_run(
     from . import server
 
     stale = str(row["key"]).startswith("stale:")
+    if row["key"].startswith("translate:"):
+        locale = documentation_profiles.capture().locale(row["guideline_set"])
+        sources = docs_store.documents_for_anchor(
+            drafts, row["guideline_set"], row["document_type"], row["anchor_entity_id"]
+        )
+        for source in sources:
+            if (
+                locale
+                and translation_key(source["id"], source["current_revision"], locale)
+                == row["key"]
+            ):
+                return server.request_documentation(
+                    prompt=_brief(row, limit, {}),
+                    locale=locale,
+                    source_document_id=source["id"],
+                    source_revision=source["current_revision"],
+                )
+        raise ValueError(
+            "The translation source or profile locale changed. Plan again."
+        )
     if row["action"] == "create" and not stale:
         return server.request_documentation(
             prompt=_brief(row, limit, {}),
