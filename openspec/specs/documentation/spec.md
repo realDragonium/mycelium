@@ -941,12 +941,6 @@ The system MUST write nothing and say why when the output directory exists and i
 ### Requirement: Site pages
 The system SHALL write each exported document to `<template>/<slug>.html` holding, in order: a breadcrumb from the home page down the concept's parents; the title; the concept's other names as "Also called"; the lead; a contents list of the section headings; a context block of the concept's direct relations, containment and kind first, at most 12; the sections; the cited statements folded as sources; and the date the revision was written. Placed media SHALL be copied to `media/`.
 
-Each page SHALL declare its document's locale, falling back to the profile locale and then English. Concept links in the body, breadcrumb and context SHALL prefer the current locale, then the current template.
-
-#### Scenario: A Dutch page in a multilingual site
-- **WHEN** a Dutch page links to a concept documented in English and Dutch and one documented only in English
-- **THEN** the page declares its Dutch locale and links to the Dutch version of the first concept and the English version of the second
-
 #### Scenario: A page about a concept
 - **WHEN** the document "Workspace export" is anchored on a concept that is part of Workspace and has the other name "data export"
 - **THEN** its page has the breadcrumb Home, Workspace, Workspace export, the line "Also called: data export", and a context block listing Workspace under "Part of"
@@ -954,6 +948,13 @@ Each page SHALL declare its document's locale, falling back to the profile local
 #### Scenario: A placed screenshot
 - **WHEN** a document places media `med_0123456789ab`, a PNG its audience may see
 - **THEN** the site holds `media/med_0123456789ab.png` and the page shows it
+
+### Requirement: Language of exported pages and links
+Each page SHALL declare its document's locale, falling back to the profile locale and then English. Concept links in the body, breadcrumb and context SHALL prefer the current locale, then the current template.
+
+#### Scenario: A Dutch page in a multilingual site
+- **WHEN** a Dutch page links to a concept documented in English and Dutch and one documented only in English
+- **THEN** the page declares its Dutch locale and links to the Dutch version of the first concept and the English version of the second
 
 ### Requirement: Site feedback link
 When a feedback address is given, every written and generated page SHALL carry a "Report a problem with this page" link to it, with `{title}` and `{page}` replaced, URL-encoded, by the page's title and its path within the site. Without one there SHALL be no such link.
