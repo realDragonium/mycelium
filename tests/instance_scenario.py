@@ -329,6 +329,7 @@ def _documentation(data_dir: Path) -> None:
             body="How to sign in.",
             run_id=run,
             anchor_entity_id="ent_sign_in",
+            statement_ids=["stm_sign_in"],
             cited_statements={"stm_sign_in": "A user signs in."},
         )
         docs_store.record_publication(

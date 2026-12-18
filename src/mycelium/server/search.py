@@ -27,6 +27,7 @@ from .hydration import (
     _hydrate_hit,
     _hydrate_statement_full,
 )
+from .publications import attach_publications
 from .registry import tool
 from .specs import ResultLimit, _check_limit
 
@@ -307,6 +308,10 @@ def search_statements(
     sorted by score descending. Useful floors depend on the embedding model;
     0.5–0.8 is typical for nomic-embed-text.
 
+    When present, published_documents lists up to three external guides
+    citing the hit. Match locale and audience before sharing. For more,
+    use search_published_documents(statement_ids=[...]).
+
     Scoring is cosine similarity + an alias-aware boost: the query is
     also searched against the entity-name index, and statements that
     mention entities whose names score high pick up additional weight.
@@ -425,11 +430,10 @@ def search_statements(
         direct.append(hit)
     seen = {hit["id"] for hit in direct}
 
-    if depth <= 0:
-        return direct
-
-    expanded = _expand_graph(seen, depth, direction)
-    return direct + expanded
+    if depth > 0:
+        direct.extend(_expand_graph(seen, depth, direction))
+    attach_publications(direct)
+    return direct
 
 
 @tool(role="reader")

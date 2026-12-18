@@ -30,8 +30,7 @@ match therefore cannot destroy a body the caller never saw. The refused run
 wrote nothing and therefore does not report `document_written`.
 
 Statement ids and the review record are JSON text columns rather than join
-tables. They are unqueried snapshots written and read as a whole, so
-relationship tables would add schema and queries without serving a lookup.
+tables. Only the citations of reported live revisions are indexed for reverse lookup.
 """
 
 from __future__ import annotations
@@ -47,7 +46,7 @@ from urllib.parse import urlsplit
 
 from pydantic import HttpUrl, TypeAdapter
 
-from . import agent_tasks, doc_plans, errors, locales, timestamps
+from . import agent_tasks, doc_plans, errors, locales, published_documents, timestamps
 
 DOCUMENTATION_RUNS_SCHEMA = """
 CREATE TABLE IF NOT EXISTS documentation_runs (
@@ -209,6 +208,8 @@ def migrate(conn: sqlite3.Connection) -> None:
     _backfill_revisions(conn)
     backfill_locales(conn)
     backfill_delivery_receipts(conn)
+    conn.commit()
+    published_documents.migrate(conn)
     doc_plans.migrate(conn)
     agent_tasks.migrate(conn)
     from . import document_maintenance  # local import: it builds on this module
@@ -1631,6 +1632,8 @@ def record_publication(
                 "publication_version = publication_version + 1 WHERE id = ?",
                 (url, revision, document_id),
             )
+            if row["live_revision"] != revision:
+                published_documents.reindex(conn, document_id)
             row = get_document(conn, document_id)
             assert row is not None
         return {

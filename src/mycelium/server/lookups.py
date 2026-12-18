@@ -19,6 +19,7 @@ from ..runtime import db
 from . import systems
 from .entities import get_entity, list_entities, search_entities
 from .hydration import _hydrate_statement_full
+from .publications import attach_publications
 from .registry import draft_listing_tool, tool
 from .search import search_statements
 from .specs import ResultLimit, _check_limit
@@ -46,6 +47,11 @@ def get_statements(ids: list[str]) -> dict[str, Any]:
     Condition states often
     have no outgoing links of their own (intentionally — see authoring
     §9); `when_references` is how you trace forward from them anyway.
+
+    Optional published_documents are reported external guides citing this
+    statement. Check audience, locale and freshness before sharing.
+    published_documents_truncated gives the total when more than three
+    match. Use search_published_documents(statement_ids=[...]) for more.
 
     The natural follow-up to a `search_statements` hit (or any opaque
     ids you got from links — `links[].to_id`,
@@ -79,6 +85,7 @@ def get_statements(ids: list[str]) -> dict[str, Any]:
             missing.append(sid)
         else:
             statements.append(_hydrate_statement_full(row))
+    attach_publications(statements)
     return {"statements": statements, "missing": missing}
 
 
@@ -214,6 +221,7 @@ def _rows(rows: Sequence[sqlite3.Row]) -> list[dict[str, Any]]:
         if r["system_entity_id"] is not None:
             item["system"] = refs[r["system_entity_id"]]
         out.append(item)
+    attach_publications(out)
     return out
 
 

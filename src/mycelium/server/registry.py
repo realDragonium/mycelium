@@ -249,6 +249,7 @@ MCP_TOOLS = frozenset(
         "cancel_documentation_run",
         "get_documentation_run",
         "get_generated_document",
+        "search_published_documents",
         "revise_document",
         "request_documentation_plan",
         "get_documentation_plan",
@@ -321,7 +322,7 @@ def _pop_draft_id(kwargs: dict[str, object]) -> str | None:
 
 
 def tool(
-    *, role: _auth.Role, real_role: bool = False
+    *, role: _auth.Role, real_role: bool = False, description: str | None = None
 ) -> Callable[[Callable[P, R]], Callable[P, R]]:
     """Register a function as an HTTP endpoint, and as an MCP tool when its
     name is in `MCP_TOOLS`.
@@ -355,6 +356,7 @@ def tool(
             _check_role(name, role, real_role)
             return _run_tool(lambda: func(*args, **kwargs), budgeted=budgeted)
 
+        wrapper.__dict__["_mycelium_description"] = description
         _register(wrapper, required=role, real_role=real_role)
         return wrapper
 
@@ -507,4 +509,6 @@ def publish(order: Sequence[str]) -> None:
     # own thread dispatch), so only the MCP side gets the offloading shim.
     for wrapper in TOOLS:
         if wrapper.__name__ in MCP_TOOLS:
-            mcp.tool()(_offloaded(wrapper))
+            mcp.tool(description=getattr(wrapper, "_mycelium_description", None))(
+                _offloaded(wrapper)
+            )

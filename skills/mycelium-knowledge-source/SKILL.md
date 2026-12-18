@@ -82,15 +82,17 @@ identifier, an error code or a quoted UI label, also run `grep_statements`.
 
 ## Share a documentation link
 
-Find the document in `list_documentation(kind="documents")` or read it with
-`get_generated_document(document_id)`. Share `publication.url` only when
-`publication.audience` fits the recipient. Keep internal or unknown audiences
-out of external replies. If `publication` is null, say there is no recorded
-live link. Never guess one from a slug, PR or `published_revision`.
+Look for `published_documents` on the statements you read. To narrow by
+language or find more matches, call `search_published_documents` with
+`statement_ids`, `locale` and the recipient's `audience` ID. You can also
+search by `query` using words from the question. Use statements as evidence.
 
-When `current_revision` is newer than `publication.revision`, check the live
-text with `get_document_history(document_id, revision=publication.revision)`
-before saying what the page covers.
+Share a result's `url` only when the audience and language fit the recipient.
+Check `freshness` and `translation_outdated`. If the content might be stale or
+`current_revision` is newer, check the deployed text with
+`get_document_history(document_id, revision=revision)` against current facts.
+Keep internal and unknown audiences out of external replies. Never guess a
+link from a slug, PR or `published_revision`.
 
 ## Cite what you used
 
