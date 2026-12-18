@@ -248,6 +248,23 @@ def test_external_agents_keep_translations_current(client, monkeypatch):  # noqa
     assert not refreshed["translation_outdated"]
     assert refreshed["publication"]["revision"] == 1
     assert refreshed["publication"]["url"] == "https://help.example/nl/export/"
+    reader = _bearer("reader")
+    [live] = call(
+        "search_published_documents",
+        actor=reader,
+        query="Hoe download ik een CSV?",
+        audience="external-technical",
+        locale="NL-nl",
+        statement_ids=[public],
+    )["documents"]
+    assert live["document_id"] == dutch
+    assert live["revision"] == 1 and live["current_revision"] == 2
+    assert live["translation_outdated"] and live["description"] == "Download een CSV."
+    assert live["url"] == refreshed["publication"]["url"]
+    [statement] = call("get_statements", actor=reader, ids=[public])["statements"]
+    assert {
+        guide["locale"]: guide["revision"] for guide in statement["published_documents"]
+    } == {"en-GB": 2, "nl-NL": 1}
     history = call("get_document_history", document_id=dutch)["revisions"]
     assert [(r["locale"], r["revision"], r["source_revision"]) for r in history] == [
         ("nl-NL", 2, 2),

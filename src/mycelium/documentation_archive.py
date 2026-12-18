@@ -9,7 +9,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from . import docs_store
+from . import docs_store, published_documents
 from .docgen.schema import STORED_FLOWS, STORED_LINKS
 
 DB_NAME = "mycelium-drafts.db"
@@ -296,3 +296,4 @@ def restore(data_dir: Path, prepared: Path | None) -> None:
                                 for row in source.execute(f"SELECT * FROM {table}")
                             ],
                         )
+            published_documents.reindex(conn)

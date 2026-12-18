@@ -123,6 +123,7 @@ from .prompt_texts import (
     list_prompt_texts,
     retire_prompt_text,
 )
+from .publications import search_published_documents
 from .registry import _ORIG_SIGNATURES, MCP_TOOLS, TOOLS, mcp, publish, tool
 from .search import (
     SNIPPET_CHARS,
@@ -197,6 +198,7 @@ __all__ = [
     "get_documentation_run",
     "list_generated_documents",
     "get_generated_document",
+    "search_published_documents",
     "deliver_document",
     "record_document_publication",
     "list_documentation_destinations",

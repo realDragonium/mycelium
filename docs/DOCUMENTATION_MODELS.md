@@ -353,6 +353,44 @@ report. For a move, supply the new URL and the deployed revision. For a
 rollback, supply the earlier revision of the same document. For a confirmed
 withdrawal, explicitly set both `url` and `revision` to null.
 
+### Finding a guide to share
+
+Call `search_published_documents` over MCP or `POST /search-published-documents`
+with any combination of filters. For example, a reader looking for help with
+workspace exports can send
+
+```json
+{
+  "query": "How do I export invoices?",
+  "locale": "en-GB",
+  "audience": "external-technical",
+  "statement_ids": ["stm_export_ready"],
+  "limit": 5
+}
+```
+
+Search matches words in the live title and body, weighting title matches
+more heavily. The exact locale filter accepts normalized language tags.
+Omit the audience to search all external audiences, or name a specific
+audience ID for an exact match. A guide must cite at least one of the
+supplied IDs. Up to 100 IDs are accepted. Omit the query to search by
+filters alone. No model or network call is required.
+
+The response contains `documents` and `truncated`. The limit defaults to 5
+and can be 1–100. Each result has a short `description` from the deployed
+lead paragraph, or an empty string when there is none. Its `revision`,
+`title`, `locale`, `audience`, `url` and citations describe the live page.
+Check `freshness` (current, out_of_date or unknown) and
+`translation_outdated` before sharing. A newer draft changes
+`current_revision` without changing the reported link.
+
+`get_statements`, `search_statements`, `grep_statements` and `list_statements`
+include up to three matching external guides per statement in
+`published_documents`, without excerpts. When more match,
+`published_documents_truncated` gives the total. Use the statement ID and
+locale to narrow the search. These links are for readers. Model evidence
+reads and audience-scoped tasks exclude them.
+
 ### Download as a website
 
 A writing profile's current documents can be written as a static site: a home
@@ -417,7 +455,7 @@ of their current document body; overwritten bodies cannot be reconstructed.
 Legacy publication timestamps remain unknown rather than inferred from edit times.
 Archives predating document backups contain no document library to restore.
 
-REST exposes `request_documentation`, `list_generated_documents`,
+REST exposes `search_published_documents`, `request_documentation`, `list_generated_documents`,
 `get_generated_document`, `list_document_revisions`, `get_document_revision`,
 `revise_document`, `deliver_document` and `record_document_publication`. The documentation tools MCP advertises are
 listed in [the MCP tool manifest](MCP_TOOLS.md).

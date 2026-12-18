@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -96,6 +97,9 @@ def _description_for(func: Callable[..., Any]) -> str:
     return doc.strip()[:1500]
 
 
+reading_evidence = ContextVar("reading_evidence", default=False)
+
+
 class InProcessSubstrate:
     def __init__(self) -> None:
         from ..server.registry import TOOLS, gate_of  # server imports the loops
@@ -126,6 +130,7 @@ class InProcessSubstrate:
         func = self._funcs.get(name)
         if func is None:
             raise SubstrateError(f"unknown read primitive: {name!r}")
+        token = reading_evidence.set(True)
         try:
             return func(**arguments)
         except AskCancelled:
@@ -137,3 +142,5 @@ class InProcessSubstrate:
                 raise
             except Exception as exc:  # noqa: BLE001
                 raise SubstrateError(f"{name} failed after retry: {exc}") from exc
+        finally:
+            reading_evidence.reset(token)

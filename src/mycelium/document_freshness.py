@@ -323,14 +323,16 @@ def for_documents(
     drafts: sqlite3.Connection,
     substrate: Callable[[], sqlite3.Connection],
     document_ids: Sequence[str],
+    *,
+    revisions: Mapping[str, int] | None = None,
 ) -> dict[str, Freshness]:
-    """Freshness of each document's current revision.
+    """Freshness of the selected revisions, defaulting to current.
 
     The substrate is opened only when some revision recorded citations. A
     flow's statements are among them, so a revision without any has no flow
     to check.
     """
-    snapshots = cited_snapshots(drafts, document_ids)
+    snapshots = cited_snapshots(drafts, document_ids, revisions=revisions)
     cited_ids = sorted(
         {
             sid
@@ -393,23 +395,28 @@ def for_documents(
 
 
 def cited_snapshots(
-    conn: sqlite3.Connection, document_ids: Iterable[str]
+    conn: sqlite3.Connection,
+    document_ids: Iterable[str],
+    *,
+    revisions: Mapping[str, int] | None = None,
 ) -> dict[str, _Cited]:
     wanted = list(document_ids)
     snapshots: dict[str, _Cited] = {}
     for offset in range(0, len(wanted), 500):
         chunk = wanted[offset : offset + 500]
-        placeholders = ", ".join("?" for _document_id in chunk)
+        selected = {
+            key: revisions[key] if revisions is not None else None for key in chunk
+        }
         rows = conn.execute(
             "SELECT r.document_id, r.cited_statements, r.body, r.created_at, r.flows, "
             "coalesce(r.locale, json_extract(run.profile_snapshot, '$.locale')) AS locale, "
             "json_extract(run.profile_snapshot, '$.audience.id') AS audience, "
             "json_extract(run.profile_snapshot, '$.audience.scope') AS scope "
-            "FROM generated_documents AS d JOIN generated_document_revisions AS r "
-            "ON r.document_id = d.id AND r.revision = d.current_revision "
-            "LEFT JOIN documentation_runs AS run ON run.id = r.run_id "
-            f"WHERE d.id IN ({placeholders})",
-            tuple(chunk),
+            "FROM json_each(?) selected JOIN generated_documents d ON d.id = selected.key "
+            "JOIN generated_document_revisions r ON r.document_id = d.id "
+            "AND r.revision = coalesce(selected.value, d.current_revision) "
+            "LEFT JOIN documentation_runs AS run ON run.id = r.run_id",
+            (json.dumps(selected),),
         )
         for row in rows:
             raw = row["cited_statements"]
