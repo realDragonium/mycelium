@@ -1107,11 +1107,20 @@ A writer or admin SHALL be able to record a confirmed external deployment with `
 - **THEN** the document has no reported live link
 - **AND** a delayed update using the old publication version cannot restore the link
 
-### Requirement: Readers can find guides that are live for their audience
+### Requirement: Readers can filter published guides
 
-Readers SHALL be able to call `search_published_documents` over MCP and HTTP with an optional question, locale, audience ID and up to 100 statement IDs. The filters combine. Search matches words in the deployed title and body, preferring title matches. An exact normalized locale never falls back to another language. The deployed revision must cite at least one of the supplied statement IDs when that filter is present.
+Readers SHALL be able to call `search_published_documents` over MCP and HTTP with an optional question, locale, audience ID and up to 100 statement IDs. The filters combine. Search matches words in the deployed title and body, preferring title matches. The locale must match exactly after normalization. When statement IDs are supplied, the deployed revision must cite at least one of them.
 
-Results SHALL default to external audiences. An explicit audience ID selects that audience alone. Unknown audiences, withdrawn pages and documents without a confirmed publication SHALL be excluded. The response SHALL default to five documents, accept limits from 1 to 100 and indicate truncation. Each result SHALL include the document ID, title, lead excerpt, URL, locale, audience, deployed and current revision numbers, deployed source freshness and whether the deployed translation trails its source.
+#### Scenario: A reader wants a particular translation
+- **GIVEN** a guide is live in English and Dutch
+- **WHEN** the reader searches for a matching Dutch phrase and locale `nl-NL`
+- **THEN** they receive only the Dutch publication
+- **WHEN** that publication is withdrawn
+- **THEN** the same search returns no result
+
+### Requirement: Search results describe the live revision for the selected audience
+
+Search SHALL default to external audiences. An explicit audience ID selects that audience alone. Unknown audiences, withdrawals and unconfirmed publications SHALL be excluded. Each result SHALL include the document ID, title, lead excerpt, URL, locale, audience, deployed and current revision numbers, deployed source freshness and whether the deployed translation trails its source.
 
 #### Scenario: An edit changes who the guide is for
 - **GIVEN** revision 1 is live for external readers and revision 2 is an internal draft
@@ -1120,12 +1129,14 @@ Results SHALL default to external audiences. An explicit audience ID selects tha
 - **WHEN** the reader searches by a statement cited only in revision 1
 - **THEN** they receive the live title, excerpt, link and audience for revision 1 with its own freshness and current revision 2
 
-#### Scenario: A reader wants a particular translation
-- **GIVEN** a guide is live in English and Dutch
-- **WHEN** the reader searches for a matching Dutch phrase and locale `nl-NL`
-- **THEN** they receive only the Dutch publication
-- **WHEN** that publication is withdrawn
-- **THEN** the same search returns no result
+### Requirement: Readers can limit published guide results
+
+Search SHALL default to five documents, accept limits from 1 to 100 and indicate truncation.
+
+#### Scenario: More guides match than the reader requested
+- **GIVEN** six published guides match a query
+- **WHEN** the reader searches without specifying a limit
+- **THEN** the response contains the first five results and `truncated` is true
 
 ### Requirement: Statements point to guides that cite them
 
