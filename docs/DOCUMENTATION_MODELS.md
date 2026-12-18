@@ -379,7 +379,7 @@ filters alone. No model or network call is required.
 The response contains `documents` and `truncated`. The limit defaults to 5
 and can be 1–100. Each result has a short `description` from the deployed
 lead paragraph, or an empty string when there is none. Its `revision`,
-`title`, `locale`, `audience`, `url` and citations describe the live page.
+`title`, `locale`, `audience` and `url` describe the live page.
 Check `freshness` (current, out_of_date or unknown) and
 `translation_outdated` before sharing. A newer draft changes
 `current_revision` without changing the reported link.
