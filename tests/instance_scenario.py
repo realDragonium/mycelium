@@ -437,10 +437,23 @@ def _documentation_plans(conn, run: str) -> None:
 
 
 def _prompts(data_dir: Path) -> None:
-    from mycelium import prompt_store
+    from mycelium import prompt_store, site_settings
 
     with closing(prompt_store.connect(data_dir / "mycelium-prompts.db")) as conn:
         prompt_store.save(conn, type="doctrine", name="ingest", text="Operator edit.")
+        site = site_settings.Destination(
+            name="Help",
+            provider="aws",
+            connection=site_settings.AWS,
+            bucket="example-help",
+            region="us-east-1",
+            public_url="https://help.example",
+            profile="external-guides",
+            renderer="native",
+        )
+        site_settings.write(
+            conn, site_settings.Settings(revision=3, destinations=[site])
+        )
 
 
 def _github(data_dir: Path) -> None:

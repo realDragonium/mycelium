@@ -272,6 +272,15 @@ those waiting on someone (a proposal to approve, a pull request to merge, a
 document still out of date). The Documents badge counts entries new since you
 last opened Updates in this browser, plus those waiting.
 
+### Website deployments
+
+In **Settings → Documentation → Website deployments**, an administrator can
+[configure and publish a site](WEBSITE_DEPLOYMENT.md) from an external
+profile, a connected Astro project or a trusted static build. A website
+can have one destination or several. Each upload needs confirmation for the
+chosen destination. GitHub pull requests and verified live reports remain
+independent.
+
 ### GitHub publication
 
 Connect GitHub in **Settings → Documentation → Documentation delivery** and choose a
@@ -312,8 +321,7 @@ delivered to GitHub: only Mycelium renders them. Read it in Mycelium or as a
 
 The document shows which revision was published and whether a newer internal
 revision awaits publication. A publication completing during a concurrent
-revision still records the exact revision sent. Merging and deployment happen
-in GitHub; Mycelium does not perform them.
+revision still records the exact revision sent. For this delivery method the repository owns merging and deployment.
 
 ### External publication reports
 

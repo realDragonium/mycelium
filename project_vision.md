@@ -116,7 +116,9 @@ concept, so a repeated request revises the same document. A document whose
 cited statements change goes out of date, and a profile can propose or make
 the revision automatically. On request Mycelium opens or updates a GitHub pull
 request and follows whether it merged; after merge, the destination
-repository's workflow owns deployment. Generated documents remain outputs and
+repository's workflow owns deployment for that path. An administrator can
+also publish a complete documentation site directly to configured hosting
+after reviewing the release. Generated documents remain outputs and
 must not silently change the underlying knowledge.
 
 ## Implementation posture

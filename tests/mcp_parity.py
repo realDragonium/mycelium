@@ -53,6 +53,9 @@ _PROMPT_ROWS = NotAnAction(
     "raw prompt-store rows no screen uses; get_writing_profile, get_settings "
     "and edit_prompt_text read and edit the texts Settings edits"
 )
+_DEPLOYMENTS = ServerOperation(
+    "administrator-managed website infrastructure, storage access and confirmed public releases"
+)
 _SITE = NotAnAction(
     "a zip for a browser or a script to save; agents read the same pages "
     "through list_documentation and get_generated_document"
@@ -224,6 +227,16 @@ ROUTES: dict[tuple[str, str], Parity] = {
     ("GET", "/api/documentation/documents"): Tool("list_documentation"),
     ("GET", "/api/documentation/destinations"): Tool("list_documentation"),
     ("GET", "/api/documentation/sites/{guideline_set}"): _SITE,
+    ("GET", "/api/documentation/deployments"): _DEPLOYMENTS,
+    ("PUT", "/api/documentation/deployments"): _DEPLOYMENTS,
+    ("POST", "/api/documentation/deployments/check"): _DEPLOYMENTS,
+    ("POST", "/api/documentation/deployments/build"): _DEPLOYMENTS,
+    ("GET", "/api/documentation/deployments/build/{build_id}"): _DEPLOYMENTS,
+    ("GET", "/api/documentation/deployments/build/{build_id}/preview"): _DEPLOYMENTS,
+    ("GET", "/api/documentation/deployments/build/{build_id}/download"): _DEPLOYMENTS,
+    ("POST", "/api/documentation/deployments/plan"): _DEPLOYMENTS,
+    ("POST", "/api/documentation/deployments/publish"): _DEPLOYMENTS,
+    ("GET", "/api/documentation/deployments/publish/{publish_id}"): _DEPLOYMENTS,
     ("GET", "/api/documentation/maintenance"): Tool("list_documentation"),
     ("GET", "/api/documentation/documents/{document_id}"): Tool(
         "get_generated_document"

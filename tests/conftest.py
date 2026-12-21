@@ -29,6 +29,7 @@ def _route_batched_embeddings_through_embed(monkeypatch):
 @pytest.fixture(autouse=True)
 def _keep_media_bytes_out_of_a_developers_bucket(monkeypatch):
     for name in (
+        "MYCELIUM_SITE_CONNECTIONS",
         "MYCELIUM_MEDIA_STORE",
         "MYCELIUM_MEDIA_S3_ENDPOINT",
         "MYCELIUM_MEDIA_S3_REGION",

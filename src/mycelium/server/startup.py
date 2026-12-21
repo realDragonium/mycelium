@@ -305,7 +305,9 @@ def stop_workers() -> None:
         embedding_worker,
         mention_worker,
     )
+    from ..docgen import site_uploads
 
+    site_uploads.drain()
     mention_worker.stop()
     embedding_worker.stop()
     audience_labelling.stop()

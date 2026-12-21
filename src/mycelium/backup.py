@@ -271,6 +271,9 @@ UNARCHIVED_TABLES: dict[str, dict[str, str]] = {
         "oauth_consents": "pending consent screens that expire within minutes",
     },
     "mycelium-prompts.db": {
+        "site_uploads": (
+            "a restored instance must not delete files based on another instance’s upload history"
+        ),
         "instance_settings_migrations": (
             "marks that the instance saved its default settings; restore sets "
             "it again after the archive's settings"

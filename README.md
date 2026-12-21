@@ -12,6 +12,9 @@ See [AI prompts](docs/AI_PROMPTS.md) to edit per-action instructions in the UI w
 See [the documentation workflow](docs/DOCUMENTATION_MODELS.md) to configure writing profiles,
 generate and revise documents, publish GitHub pull requests from the web app, and
 download a profile's pages as a static website (`mycelium docs-site`).
+Administrators can [publish a website](docs/WEBSITE_DEPLOYMENT.md) directly
+to configured storage using the built-in renderer, an optional isolated
+Astro build or a custom static package. Large media can stay out of Git.
 
 See [internal draft review](docs/DRAFT_REVIEW.md) for configurable Claude/GPT assessment and
 automatic application configuration.
