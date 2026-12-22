@@ -624,6 +624,34 @@ def record_document_publication(
 
 
 @tool(role="writer", real_role=True)
+def set_website_page(
+    document_id: str,
+    path: str | None,
+    description: str | None,
+    position: StrictInt | None = None,
+    expected_version: StrictInt = 0,
+) -> dict[str, object]:
+    """Put a document on its profile's website, or move or remove it.
+
+    `path` is the page address without a leading slash or language, such as
+    `account/sign-in`; the first parts choose the menu section, so reuse those
+    of neighbouring documents. `description` is one line for search results,
+    in the document's language. `position` orders pages within a section.
+    Translations share path and position: changing them moves every language.
+    Pass null for path and description to take only this document off the site.
+
+    Read `website_page` and `website_page_version` from get_generated_document
+    or list_documentation and pass the version as `expected_version`. Nothing
+    is published: the change appears in the next website build that an
+    administrator reviews and confirms. Writers and admins only."""
+    from .. import website_pages
+
+    return website_pages.set_page(
+        drafts_db(), document_id, path, description, position, expected_version
+    )
+
+
+@tool(role="writer", real_role=True)
 def deliver_document(
     document_id: str,
     destination: str,

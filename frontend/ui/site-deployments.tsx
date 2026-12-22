@@ -23,7 +23,7 @@ interface Receipt extends Release {
 interface Plan extends Release {
   added: number; changed: number; removed: number; additions: string[]; updates: string[]; removals: string[]; pages: string[];
   upload_bytes: number; full: boolean; cache_paths: string[]; incomplete: boolean; needs_publish: boolean;
-  retained: Record<string, string>;
+  retained: Record<string, string>; unplaced?: string[];
 }
 type JobKind = 'build' | 'publish';
 interface JobStatus {
@@ -426,6 +426,11 @@ function TransferSummary({ plan, destination }: { plan: Plan; destination: Desti
       paths.length > 0 && <details key={label} className="small"><summary>{label} ({paths.length})</summary>
         <ul style={{ maxHeight: '15rem', overflow: 'auto', overflowWrap: 'anywhere' }}>{paths.map(path => <li key={path}><code>{path}</code></li>)}</ul>
       </details>)}
+    {!!plan.unplaced?.length && <details className="small">
+      <summary>Documents without a website page ({plan.unplaced.length})</summary>
+      <p>This build leaves them out. To include one, open it under Documents and give it a page path.</p>
+      <ul style={{ maxHeight: '15rem', overflow: 'auto' }}>{plan.unplaced.map((title, i) => <li key={i}>{title}</li>)}</ul>
+    </details>}
     {!!retained.length && <details className="small">
       <summary>Older assets kept for cached pages ({retained.length})</summary>
       <p>These files stay at their public URLs until removed from storage. Dates show when each file left the active site.</p>

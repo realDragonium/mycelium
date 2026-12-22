@@ -17,7 +17,7 @@ across the instance. You can publish to any destination in any order.
 
 | Format | What to provide | What gets published |
 | --- | --- | --- |
-| **Astro** | Connected GitHub project, branch, tag or commit, plus source pins | An isolated build of that project for the chosen URL, with approved media loaded automatically |
+| **Astro** | Connected GitHub project, branch, tag or commit, with the design only or with source pins | An isolated build of that project for the chosen URL, with approved articles and media loaded automatically |
 | **Mycelium website** | An external writing profile and optional title | All current reviewed articles in the profile, with Mycelium's layout, search, paths and approved media |
 | **Built website ZIP** | A trusted static build prepared with the [packaging script](../scripts/package_docs_site.py) | Your own routes, theme, search, scripts and other static files, plus the originals Mycelium resolves from the media pins |
 
@@ -71,7 +71,8 @@ locale. A native release uses content hashes for public media filenames.
    The builder needs [Contents read access](https://docs.github.com/en/rest/repos/contents#download-a-repository-archive-zip).
    Use a trusted project and protect the branch. A commit SHA selects an
    exact version. The UI shows the resolved commit before publication.
-4. Commit the Astro project, page templates and [source pins](#document-and-media-pins).
+4. Commit the Astro project and page templates. Let Mycelium supply the articles
+   from their [website pages](#website-pages), or commit [source pins](#document-and-media-pins).
    Use a standalone root project with `package.json`, a text `bun.lock`,
    a build script and public npm dependencies. Ignore the pinned media,
    generated `dist/`, local caches and `.mycelium/`. Keep symlinks out of
@@ -124,7 +125,7 @@ site to check interactive components such as search and media players.
 
 ### What the worker receives
 
-Mycelium resolves the Git ref once, checks pinned translations and revisions,
+Mycelium resolves the Git ref once, checks the selected translations and revisions,
 and puts approved originals in `src/assets/`. Templates can read
 `.mycelium/documents.json`, keyed by document ID. Each value contains
 `title`, `body`, `locale`, `revision` and `document_type`. Keep private IDs
@@ -284,9 +285,40 @@ minutes without producing new output.
   Some files may already have changed. A warning stays with a destination
   where writing began without a final receipt, even across a restart.
 
+## Website pages
+
+With website pages, the Git project holds the design and Mycelium decides
+which articles the site shows. Writing or revising an article then needs no
+commit. Leave out the `sources/` directory to use this mode. A project that
+has one keeps using its [pins](#document-and-media-pins), so an older commit
+still builds the way it did.
+
+Open a document under **Documents** and fill in **Website page**, or have an
+agent call `set_website_page`:
+
+- **Page path** is the address without a leading slash or language, such as
+  `account/sign-in`. Translations share it. An address belongs to one article.
+- **Search description** is one line in the document's language.
+- **Position** optionally orders the page within its menu section.
+
+A path change moves every translation, and Mycelium adds no redirect for the
+old address. Add one in the website project when people may have the link.
+
+**Build and review** takes the current revision of every document of the
+profile that has a page path. The build stops if one is unreviewed, out of
+date or behind its translation source. The review lists documents without a
+page path, which the build leaves out.
+
+`.mycelium/documents.json` then also holds `path`, `description`, `position`
+and `media` for each document. `media` maps each media ID placed in the body
+to its `asset`, a content-hashed file name in `src/assets/`, and the item's
+`caption`. The project's build script turns these into pages. It must replace
+every `media:` reference, because a private ID in the output stops the release.
+An optional `/src/assets/guide-*` ignore rule keeps local copies out of Git.
+
 ## Document and media pins
 
-Use a trusted checkout. Each `sources/**/*.json` entry containing `documents`
+Use pins when the project commits its own pages. Use a trusted checkout. Each `sources/**/*.json` entry containing `documents`
 pins the reviewed document for each language. The following example illustrates
 one entry. Substitute the actual values, including the SHA-256 of the
 **stored, metadata-stripped** original. Add an entry in `media` for every

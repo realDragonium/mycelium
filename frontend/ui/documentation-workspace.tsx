@@ -1,6 +1,6 @@
 import React from 'react';
 import { markUpdatesSeen, updatesSeen } from './prefs';
-import { errorMessage, getJSON, postJSON } from './api';
+import { errorMessage, getJSON, postJSON, putJSON } from './api';
 import { PageControls, SearchList, useListPosition } from './pagination';
 import { dataOf, useAsync } from './use-async';
 import { LoadError, Loading, PageHeader, useActionModel, useEntityMatches, useMe, AudienceIdentity, type AudienceRef } from './lib';
@@ -52,6 +52,7 @@ interface PullRequest { number: number; state: string; refreshed_at: string | nu
 interface StatementChange {
   statement_id: string; change: 'edited' | 'deleted' | 'merged' | 'no_longer_visible'; old_text: string; new_text: string | null; merged_into: string | null;
 }
+interface WebsitePage { path: string; description: string; position: number | null }
 interface Staleness { status: 'unknown' | 'current' | 'out_of_date'; changes: StatementChange[] }
 interface DocumentationSummary extends DocumentLanguage {
   source_current_revision: number | null;
@@ -63,6 +64,7 @@ interface DocumentationSummary extends DocumentLanguage {
   delivery_destination: string | null; delivery_path: string | null; delivery_reference: string | null;
   delivery_coordinates: DeliveryCoordinates | null; pull_request: PullRequest | null; last_run_id?: string | null;
   stale: Staleness;
+  website_page: WebsitePage | null; website_page_version: number;
 }
 interface DocumentationDocument extends DocumentationSummary {
   body: string; body_html: string; statement_ids: string[]; review: unknown; last_run_id: string | null;
@@ -378,6 +380,41 @@ function DocumentationDelivery({ document, canWrite, onUpdated, onConfigure }: {
   </section>;
 }
 
+function DocumentationWebsitePage({ document, canWrite, onUpdated }: {
+  document: DocumentationDocument; canWrite: boolean; onUpdated: () => void;
+}) {
+  const page = document.website_page;
+  const [path, setPath] = React.useState(page?.path ?? '');
+  const [description, setDescription] = React.useState(page?.description ?? '');
+  const [position, setPosition] = React.useState(page?.position?.toString() ?? '');
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const dirty = path !== (page?.path ?? '') || description !== (page?.description ?? '') || position !== (page?.position?.toString() ?? '');
+  useUnsavedChanges(dirty);
+  const save = async (next: WebsitePage | null) => {
+    setBusy(true); setError(null);
+    try {
+      await putJSON<unknown>(`/api/documentation/documents/${encodeURIComponent(document.id)}/website-page`, {
+        path: next?.path ?? null, description: next?.description ?? null, position: next?.position ?? null, expected_version: document.website_page_version,
+      });
+      onUpdated();
+    } catch (error) { setError(errorMessage(error)); }
+    finally { setBusy(false); }
+  };
+  return <section className="docw-panel" aria-label="Website page">
+    <h2>Website page</h2>
+    <p>{page ? 'Included in the next website build an administrator publishes.' : 'Not on the website. Add a page path to include it in the next build.'}</p>
+    <form onSubmit={event => { event.preventDefault(); void save({ path: path.trim(), description: description.trim(), position: position ? Number(position) : null }); }}>
+      <label>Page path<input value={path} disabled={!canWrite || busy} onChange={event => setPath(event.target.value)} placeholder="account/sign-in" maxLength={200} required /></label>
+      <label>Search description<input value={description} disabled={!canWrite || busy} onChange={event => setDescription(event.target.value)} maxLength={300} required /></label>
+      <label>Position in the menu (optional)<input type="number" min={1} max={10000} step={1} value={position} disabled={!canWrite || busy} onChange={event => setPosition(event.target.value)} /></label>
+      <p className="docw-meta">Translations share the path and position. The description belongs to this language.</p>
+      <div className="docw-actions"><button disabled={!canWrite || busy || !dirty}>{busy ? 'Saving…' : 'Save page'}</button>{page && <button type="button" disabled={!canWrite || busy} onClick={() => void save(null)}>Remove from website</button>}</div>
+    </form>
+    {error && <p role="alert">{error}</p>}
+  </section>;
+}
+
 const STATEMENT_CHANGES: Record<StatementChange['change'], string> = { edited: 'Edited', deleted: 'Deleted', merged: 'Merged into another statement', no_longer_visible: 'No longer visible to this audience' };
 
 function DocumentationStaleness({ document, options, onStarted }: {
@@ -459,7 +496,7 @@ function DocumentationDocument({ id, revision, status, options, onStarted, refre
       {(selectedRunId || (!historical && current.last_run_id)) && <p><button onClick={() => docNavigate({ run: selectedRunId || current.last_run_id })}>View generation run</button></p>}
     </section>
     {!historical && options && current.stale.status === 'out_of_date' && <DocumentationStaleness key={current.current_revision} document={current} options={options} onStarted={onStarted} />}
-    {!historical && options && <><DocumentationDelivery key={current.current_revision} document={current} canWrite={options.can_generate} onUpdated={onUpdated} onConfigure={() => { window.location.hash = '#/settings/documentation'; }} /><DocumentationGenerator key={current.id + ':' + current.current_revision} options={options} document={current} onStarted={onStarted} /></>}
+    {!historical && options && <><DocumentationWebsitePage key={'page:' + current.id + ':' + current.website_page_version} document={current} canWrite={options.can_generate} onUpdated={onUpdated} /><DocumentationDelivery key={current.current_revision} document={current} canWrite={options.can_generate} onUpdated={onUpdated} onConfigure={() => { window.location.hash = '#/settings/documentation'; }} /><DocumentationGenerator key={current.id + ':' + current.current_revision} options={options} document={current} onStarted={onStarted} /></>}
   </>;
 }
 

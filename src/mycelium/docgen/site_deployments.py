@@ -78,6 +78,8 @@ class Plan(Release):
     incomplete: bool
     retained: dict[str, str]
     needs_publish: bool
+    # Documents of the profile this build leaves out: they have no website page.
+    unplaced: list[str] = Field(default_factory=list)
 
 
 class Receipt(Release):
@@ -391,7 +393,8 @@ def review_build(
 ) -> tuple[Plan, dict[str, bytes]]:
     with _exclusive():
         prepared = _prepare(name, revision, None, artifact, full)
-        return prepared.plan, prepared.content
+        plan = prepared.plan.model_copy(update={"unplaced": list(artifact.unplaced)})
+        return plan, prepared.content
 
 
 def publish(

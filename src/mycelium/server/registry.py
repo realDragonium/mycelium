@@ -255,6 +255,7 @@ MCP_TOOLS = frozenset(
         "get_documentation_plan",
         "deliver_document",
         "record_document_publication",
+        "set_website_page",
         "list_documentation",
         "get_document_history",
         "retry_documentation",

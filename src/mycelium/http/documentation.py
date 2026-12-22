@@ -110,6 +110,13 @@ class DocumentRevisionBody(BaseModel):
     update_sources: bool = False
 
 
+class WebsitePageBody(BaseModel):
+    path: str | None
+    description: str | None
+    position: int | None = PydField(default=None, strict=True)
+    expected_version: int = PydField(ge=0, strict=True)
+
+
 class DocumentDeliveryBody(BaseModel):
     destination: str
     expected_revision: int = PydField(ge=1, strict=True)
@@ -224,6 +231,14 @@ def revise_document_http(
 ) -> dict[str, object]:
     _enforce_role(request, "writer", real_role=True)
     return server.revise_document(document_id, **body.model_dump())
+
+
+@router.put("/api/documentation/documents/{document_id}/website-page")
+def set_website_page_http(
+    document_id: str, body: WebsitePageBody, request: Request
+) -> dict[str, object]:
+    _enforce_role(request, "writer", real_role=True)
+    return server.set_website_page(document_id, **body.model_dump())
 
 
 @router.post("/api/documentation/documents/{document_id}/delivery")

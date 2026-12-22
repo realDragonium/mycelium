@@ -185,6 +185,29 @@ async function generateAndRecover() {
   assert.equal(await page.locator('.docw-list button').count(), 1);
 }
 
+async function placeOnWebsite() {
+  const read = async path => (await page.request.get('/api/documentation/documents' + path)).json();
+  const { documents } = await read('');
+  const document = documents.find(item => item.locale);
+  await go('documentation?document=' + document.id);
+  const form = page.getByRole('region', { name: 'Website page' });
+  await form.getByText(/Not on the website/).waitFor();
+  const save = form.getByRole('button', { name: 'Save page' });
+  assert(await save.isDisabled());
+  await form.getByLabel('Page path').fill('Not Valid');
+  await form.getByLabel('Search description').fill('How do I export invoices?');
+  await save.click();
+  await form.getByRole('alert').filter({ hasText: /Use a page path like/ }).waitFor();
+  await form.getByLabel('Page path').fill('invoices/export');
+  await form.getByLabel(/Position in the menu/).fill('2');
+  await save.click();
+  await form.getByText(/Included in the next website build/).waitFor();
+  const saved = await read('/' + document.id);
+  assert.deepEqual(saved.website_page, { path: 'invoices/export', description: 'How do I export invoices?', position: 2 });
+  await form.getByRole('button', { name: 'Remove from website' }).click();
+  await form.getByText(/Not on the website/).waitFor();
+}
+
 async function reviseLegacyDocument() {
   const { entities } = await post('/search-entities', { query: 'Workspace export', k: 8, literal: true });
   const concept = entities.find(entity => entity.name === 'Workspace export');
@@ -1006,6 +1029,7 @@ try {
   await ingestAndReview();
   await focusedReads();
   await generateAndRecover();
+  await placeOnWebsite();
   await reviseLegacyDocument();
   await editTwoOperations();
   await retryDataRefresh();

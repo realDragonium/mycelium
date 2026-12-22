@@ -110,8 +110,12 @@ def _validate_path(name: str) -> None:
         raise ValueError(f"Unsafe or private build path: {name}.")
 
 
-def pack(root: Path, archive: zipfile.ZipFile) -> None:
-    documents, pins = sources(root)
+def pack(
+    root: Path,
+    archive: zipfile.ZipFile,
+    documents: list[dict[str, object]],
+    pins: list[Pin],
+) -> None:
     originals: dict[str, list[Pin]] = {}
     for pin in pins:
         originals.setdefault(pin.sha256, []).append(pin)
@@ -175,7 +179,7 @@ def package(root: Path, out: Path) -> None:
         raise ValueError(f"Choose a new ZIP path. {out} already exists.")
     with tempfile.NamedTemporaryFile(dir=out.parent) as staged:
         with zipfile.ZipFile(staged, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-            pack(root, archive)
+            pack(root, archive, *sources(root))
         if staged.tell() > 32 * 1024 * 1024:
             raise ValueError("The website ZIP exceeds 32 MiB.")
         staged.flush()

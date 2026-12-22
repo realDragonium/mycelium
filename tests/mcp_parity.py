@@ -241,6 +241,9 @@ ROUTES: dict[tuple[str, str], Parity] = {
     ("GET", "/api/documentation/documents/{document_id}"): Tool(
         "get_generated_document"
     ),
+    ("PUT", "/api/documentation/documents/{document_id}/website-page"): Tool(
+        "set_website_page"
+    ),
     ("GET", "/api/documentation/documents/{document_id}/revisions"): Tool(
         "get_document_history"
     ),

@@ -45,6 +45,7 @@ from .documentation import (
     request_documentation_plan,
     retry_documentation_run,
     revise_document,
+    set_website_page,
 )
 from .documentation_work import (
     decide_documentation_plan,
@@ -201,6 +202,7 @@ __all__ = [
     "search_published_documents",
     "deliver_document",
     "record_document_publication",
+    "set_website_page",
     "list_documentation_destinations",
     "list_documentation",
     "get_document_history",

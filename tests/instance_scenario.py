@@ -315,7 +315,7 @@ def _ai_usage(conn: sqlite3.Connection, draft: str) -> None:
 
 
 def _documentation(data_dir: Path) -> None:
-    from mycelium import docs_store
+    from mycelium import docs_store, website_pages
 
     with closing(docs_store.connect(data_dir / "mycelium-drafts.db")) as conn:
         run = docs_store.create_run(
@@ -334,6 +334,9 @@ def _documentation(data_dir: Path) -> None:
         )
         docs_store.record_publication(
             conn, document, "https://help.example/sign-in", 1, 0
+        )
+        website_pages.set_page(
+            conn, document, "account/sign-in", "How do I sign in?", 1, 0
         )
         docs_store.record_delivery(
             conn,

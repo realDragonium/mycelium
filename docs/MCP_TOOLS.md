@@ -1,7 +1,7 @@
 # MCP tool manifest
 
 Every MCP client receives every advertised tool schema before it asks its first
-question. Mycelium therefore advertises 90 of its 122 registered tools over MCP. Every
+question. Mycelium therefore advertises 91 of its 123 registered tools over MCP. Every
 registered tool keeps its HTTP route (`POST /<kebab-name>`, or `GET` when a read
 tool takes no arguments) and stays available to the in-process loops (Ask, Ingest,
 Documentation) and internal draft review. Removing a tool from MCP removes only
@@ -19,11 +19,11 @@ land live and so need a real writer: `list_drafts`, `review_draft`,
 documentation tools that start runs, cancel, retry, plan, decide, deliver or record a publication,
 `save_writing_profile`, `edit_prompt_text`, `edit_names`, `edit_media`,
 `curate_audiences`, `update_knowledge_gap`, the admin tools below, or the tools
-that claim and do agent tasks. A writer sees 82 and does not see the admin-only
+that claim and do agent tasks. A writer sees 83 and does not see the admin-only
 `delete_statement`, `merge_statements`, `merge_entities`,
 `retire_writing_profile`, `restore_writing_profile`, `manage_audiences`,
 `manage_draft_review_backlog` or `unblock_automation`. An admin sees all
-90. While Ask is set to External agent, `ask` is listed to no one, so each
+91. While Ask is set to External agent, `ask` is listed to no one, so each
 count is one lower.
 
 A grouped tool can hold an action a stricter role takes: `edit_names` merges
@@ -154,6 +154,7 @@ records stay off MCP: they run in-process.
 | `get_documentation_plan` | Reads a writing profile's plan as **Documents → Plan** shows it: the items with their state, the AI reviewer's decisions and reasons, the runs approved items started and why one could not start, out-of-date documents, coverage gaps and the uncovered and dismissed statements. An agent keeping documentation current needs to see what was proposed and decided before it plans again or follows the runs. |
 | `deliver_document` | Opens or updates the document's GitHub pull request, as **Create / update GitHub PR** does. Refused unless the document's writing profile lets agents deliver (`agents`, or `auto`, where the server also publishes each reviewed revision itself; off by default), so publishing outside the instance stays a person's decision until a writer hands it to agents for that profile, and refused for a destination the profile does not publish to. Merging stays with the destination repository. Writers and admins only. |
 | `record_document_publication` | A writer or admin records the exact revision and HTTP(S) URL after confirming deployment, including a move or rollback. Pass null for both to withdraw. Send the document's `publication_version` as `expected_publication_version`. No deployment, URL fetch or model call. |
+| `set_website_page` | Puts a document on its profile's website, moves it or takes it off, as **Website page** in the document view does: page path, one-line search description and optional menu position. Translations share path and position. Send `website_page_version` as `expected_version`. Agents that write articles need to say where they belong. Nothing is published until an administrator confirms a website build. Real writers and admins only. |
 | `list_documentation` | Lists documents, runs, destinations, options and maintenance. Pass `requested_locales` to see `missing_locales` per `group_id`. Check `translation_outdated` for changes to the source. Document summaries and `get_generated_document` include `publication` (null or the reported URL, revision and audience) and `publication_version`. Compare `publication.revision` with `current_revision` for newer edits. `published_revision` tracks GitHub delivery only. |
 | `get_document_history` | Reads a document's revisions, one revision, or its diff against the one before. |
 | `retry_documentation` | Starts a run or a plan item's run that wrote nothing again, optionally briefed with the review's findings. Real writers and admins only. |

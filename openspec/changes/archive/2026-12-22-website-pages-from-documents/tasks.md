@@ -1,0 +1,4 @@
+- [x] 1.1 Store website pages with conflict checks and archive support
+- [x] 1.2 Offer them to people and agents
+- [x] 1.3 Build design-only projects from placed documents
+- [x] 1.4 Show documents without a page before publishing
