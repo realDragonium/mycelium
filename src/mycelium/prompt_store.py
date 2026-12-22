@@ -117,6 +117,7 @@ def migrate(conn: sqlite3.Connection) -> None:
     from .model_settings import SCHEMA as MODEL_SCHEMA
     from .product_settings import SCHEMA as PRODUCT_SCHEMA
     from .prompt_defaults import SCHEMA as DEFAULTS_SCHEMA
+    from .site_settings import SCHEMA as SITE_SCHEMA
 
     conn.executescript(
         PROMPT_TEXTS_SCHEMA
@@ -126,6 +127,7 @@ def migrate(conn: sqlite3.Connection) -> None:
         + PRODUCT_SCHEMA
         + CREDENTIAL_SCHEMA
         + CONNECTION_SCHEMA
+        + SITE_SCHEMA
         + SETTINGS_MARKS_SCHEMA
     )
     conn.commit()

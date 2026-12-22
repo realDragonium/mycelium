@@ -54,6 +54,7 @@ from . import (
     names,
     prompt_texts,
     settings,
+    site_deployments,
     substrate,
     tool_routes,
     traces,
@@ -78,15 +79,20 @@ def _max_body_bytes() -> int:
 
 class _BodyLimit:
     """The app-wide body limit, except on the routes that take a file: those
-    read their body against the media caps, which are larger and can change
-    while the app runs."""
+    enforce their own media or website package cap after authentication."""
 
     def __init__(self, app: ASGIApp, max_body_size: int) -> None:
         self.app = app
         self.limited = RequestBodyLimitMiddleware(app, max_body_size)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "http" and media.RAW_BODY.match(scope["path"]):
+        if scope["type"] == "http" and (
+            media.RAW_BODY.match(scope["path"])
+            or (
+                scope["method"] == "POST"
+                and scope["path"] in site_deployments.UPLOAD_PATHS
+            )
+        ):
             await self.app(scope, receive, send)
             return
         await self.limited(scope, receive, send)
@@ -231,6 +237,7 @@ def _routes() -> tuple[BaseRoute, ...]:
         media.router,
         prompt_texts.router,
         settings.router,
+        site_deployments.router,
         draft_review.router,
         documentation.router,
         drafts.router,

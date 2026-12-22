@@ -202,6 +202,11 @@ image link to a video shows as broken wherever the Markdown is rendered. Publish
 refuses a document placing media that was deleted or that its audience may no
 longer see.
 
+For a [direct website deployment](WEBSITE_DEPLOYMENT.md), Mycelium copies
+approved media into the public site. A custom build can pin an original by
+ID, content version and SHA-256 without putting the file in Git. Review
+public copies separately when withdrawing an item.
+
 ## Out of date
 
 An item is **old** when it was captured (or, without a capture date, uploaded

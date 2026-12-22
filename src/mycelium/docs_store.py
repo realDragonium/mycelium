@@ -205,6 +205,9 @@ def migrate(conn: sqlite3.Connection) -> None:
             )
     conn.executescript(DOCUMENT_REVISIONS_SCHEMA)
     _migrate_locales(conn)
+    from . import website_pages  # local import: it builds on this module
+
+    website_pages.migrate(conn)
     _backfill_revisions(conn)
     backfill_locales(conn)
     backfill_delivery_receipts(conn)
@@ -446,6 +449,12 @@ def _publication_metadata(row: sqlite3.Row) -> dict[str, object]:
     }
 
 
+def _website_page(row: sqlite3.Row) -> dict[str, object]:
+    from . import website_pages  # local import: it builds on this module
+
+    return website_pages.metadata(row)
+
+
 def _revision_metadata(row: sqlite3.Row) -> dict[str, object]:
     number = row["pull_request_number"]
     return {
@@ -455,6 +464,7 @@ def _revision_metadata(row: sqlite3.Row) -> dict[str, object]:
         "translation_outdated": row["source_revision"]
         != row["source_current_revision"],
         **_publication_metadata(row),
+        **_website_page(row),
         "audience": _audience(row["current_audience"]),
         "current_revision": row["current_revision"],
         "published_revision": row["published_revision"],

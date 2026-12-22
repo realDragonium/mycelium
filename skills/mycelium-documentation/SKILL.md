@@ -220,6 +220,16 @@ its own retries limit, then gives up with a reason. Given-up work is not
 started again automatically, and automatic plans do not propose a given-up
 or dismissed item again. Report what gave up.
 
+## Put a document on the website
+
+A website whose project holds only the design shows the documents that have a
+page path. After a new document passes review, call `set_website_page` with a
+`path` in the section of related documents (see `website_page` in
+`list_documentation`), a one-line `description` in its language and
+`website_page_version` as `expected_version`. Do the same for each
+translation with the same path and position. An administrator then builds,
+reviews and confirms the website; saving a page publishes nothing.
+
 ## Record a confirmed deployment
 
 Only after confirming the page went live externally, use a real writer or

@@ -1,0 +1,6 @@
+# Optional layer for a containerized Mycelium server. Point the client at a
+# dedicated build daemon with mutual TLS. No local daemon or server socket.
+ARG MYCELIUM_SERVER=mycelium-server:local
+FROM docker:29-cli@sha256:cc8dfc3346c62e18fef4a763004e6a4a09edbe23c2796b5a531bc416fea27439 AS client
+FROM ${MYCELIUM_SERVER}
+COPY --from=client /usr/local/bin/docker /usr/local/bin/docker

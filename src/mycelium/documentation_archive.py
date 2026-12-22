@@ -9,7 +9,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from . import docs_store, published_documents
+from . import docs_store, published_documents, website_pages
 from .docgen.schema import STORED_FLOWS, STORED_LINKS
 
 DB_NAME = "mycelium-drafts.db"
@@ -157,6 +157,7 @@ def _validate_history(conn: sqlite3.Connection) -> None:
     _validate_json(conn)
     _validate_links_and_flows(conn)
     _validate_publication(conn)
+    website_pages.validate_archive(conn)
     for row in conn.execute(
         "SELECT id, live_url, live_revision, publication_version FROM generated_documents"
     ):

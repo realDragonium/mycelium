@@ -26,6 +26,7 @@ from . import (
     guidelines,
     model_settings,
     prompt_store,
+    site_settings,
     store,
 )
 from .ai import Provider
@@ -657,6 +658,9 @@ class ArchivedSection(SettingsModel):
 
 
 class Archive(SettingsModel):
+    sites: site_settings.Settings | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     sections: list[ArchivedSection]
     github_bindings: dict[str, github_credentials.Binding]
     github_connections: dict[str, GitHubConnection] = Field(
@@ -688,7 +692,15 @@ def archive(conn: sqlite3.Connection) -> Archive:
             "SELECT name, body_json FROM github_credential_bindings"
         )
     }
+    sites = (
+        site_settings.read(conn)
+        if conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='site_destinations'"
+        ).fetchone()
+        else None
+    )
     return Archive(
+        sites=sites if sites and sites.revision else None,
         sections=sections,
         github_bindings=bindings,
         github_connections=github_connections.load(conn),
@@ -696,6 +708,8 @@ def archive(conn: sqlite3.Connection) -> Archive:
 
 
 def restore(conn: sqlite3.Connection, archived: Archive) -> None:
+    if archived.sites is not None:
+        site_settings.write(conn, archived.sites)
     for name, connection in archived.github_connections.items():
         if name != connection.name:
             raise ValueError("Invalid archived GitHub connection reference.")

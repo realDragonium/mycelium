@@ -185,6 +185,29 @@ async function generateAndRecover() {
   assert.equal(await page.locator('.docw-list button').count(), 1);
 }
 
+async function placeOnWebsite() {
+  const read = async path => (await page.request.get('/api/documentation/documents' + path)).json();
+  const { documents } = await read('');
+  const document = documents.find(item => item.locale);
+  await go('documentation?document=' + document.id);
+  const form = page.getByRole('region', { name: 'Website page' });
+  await form.getByText(/Not on the website/).waitFor();
+  const save = form.getByRole('button', { name: 'Save page' });
+  assert(await save.isDisabled());
+  await form.getByLabel('Page path').fill('Not Valid');
+  await form.getByLabel('Search description').fill('How do I export invoices?');
+  await save.click();
+  await form.getByRole('alert').filter({ hasText: /Use a page path like/ }).waitFor();
+  await form.getByLabel('Page path').fill('invoices/export');
+  await form.getByLabel(/Position in the menu/).fill('2');
+  await save.click();
+  await form.getByText(/Included in the next website build/).waitFor();
+  const saved = await read('/' + document.id);
+  assert.deepEqual(saved.website_page, { path: 'invoices/export', description: 'How do I export invoices?', position: 2 });
+  await form.getByRole('button', { name: 'Remove from website' }).click();
+  await form.getByText(/Not on the website/).waitFor();
+}
+
 async function reviseLegacyDocument() {
   const { entities } = await post('/search-entities', { query: 'Workspace export', k: 8, literal: true });
   const concept = entities.find(entity => entity.name === 'Workspace export');
@@ -386,6 +409,378 @@ async function recoverSession() {
   await page.locator('.stmt-text').filter({ hasText: 'attached to a report' }).waitFor();
 }
 
+async function websiteDeployment() {
+  const endpoint = '**/api/documentation/deployments**';
+  const settings = { revision: 0, destinations: [], profiles: ['Public'], receipts: {}, incomplete: [], astro_enabled: false,
+    connections: [{ name: 'AWS workload identity', provider: 'aws' }, { name: 'Other storage', provider: 's3' }] };
+  const requests = [];
+  const commit = 'a'.repeat(40);
+  const plan = { files: 4, bytes: 42, added: 2, changed: 1, removed: 1, additions: ['intro.html', 'site.css'], updates: ['index.html'], removals: ['old.html'],
+    full: false, needs_publish: true, upload_bytes: 17, incomplete: false, cache_paths: [], retained: { '_astro/walkthrough.old.mp4': '' } };
+  let published = false;
+  const operations = new Set();
+  const build = { id: '', stage: 'Preparing media', plan: null, error: '', timeout_seconds: 90 };
+  let outcome = 'running';
+  let statusChecks = 0;
+  let stalledRequest;
+  const started = () => requests.filter(r => r.action === 'build').length;
+  const publishPosts = () => requests.filter(r => r.action === 'publish').length;
+  let publicationOutcome = 'running';
+  let publicationChecks = 0;
+  let publication, receipt, destination;
+  const publishing = page.getByRole('region', { name: 'Website publishing status' });
+  await page.route(endpoint, async route => {
+    const request = route.request();
+    const { pathname, searchParams } = new URL(request.url());
+    if (pathname.endsWith('/build/' + build.id + '/preview')) {
+      return route.fulfill({ contentType: 'text/html', body: '<h1>' + searchParams.get('path') + '</h1>' });
+    }
+    if (pathname.includes('/build/')) {
+      assert.equal(request.method(), 'GET');
+      assert(pathname.endsWith('/build/' + build.id));
+      statusChecks++;
+      if (outcome === 'unresponsive') { stalledRequest = route; return; }
+      if (outcome === 'running') return route.fulfill({ json: build });
+      if (outcome === 'offline') return route.abort('failed');
+      if (outcome === 'expired') return route.fulfill({ status: 409, json: { detail: 'Build expired.' } });
+      if (outcome === 'failed') return route.fulfill({ json: { ...build, stage: 'Build failed', error: 'Worker did not start in time.' } });
+      return route.fulfill({ json: {
+        ...build, stage: 'Ready', plan: { ...plan, commit, digest: 'reviewed-site', pages: ['intro.html', 'index.html'], cache_paths: ['/index.html', '/'] },
+      } });
+    }
+    if (pathname.includes('/publish/')) {
+      assert.equal(request.method(), 'GET');
+      assert(pathname.endsWith('/publish/' + publication.id));
+      publicationChecks++;
+      if (publicationOutcome === 'running') return route.fulfill({ json: publication });
+      if (publicationOutcome === 'offline') return route.abort('failed');
+      if (publicationOutcome === 'expired') return route.fulfill({ status: 409, json: { detail: 'Status expired.' } });
+      if (publicationOutcome === 'failed') return route.fulfill({ json: {
+        ...publication, stage: 'Publish failed', error: 'Storage rejected an upload.',
+      } });
+      const transferred = { ...publication, uploaded: publication.upload_files, transferred_bytes: publication.upload_bytes };
+      if (publicationOutcome === 'cleanup') return route.fulfill({ json: {
+        ...transferred, stage: 'Removing obsolete files (1 of 1)', timeout_seconds: 0,
+      } });
+      if (publicationOutcome === 'cache') return route.fulfill({ json: {
+        ...transferred, stage: 'Refreshing CloudFront paths', timeout_seconds: 0,
+      } });
+      published = true;
+      settings.receipts[destination] = receipt;
+      settings.incomplete = [];
+      return route.fulfill({ json: { ...transferred, stage: 'Published', receipt } });
+    }
+    if (request.method() === 'GET') return route.fulfill({ json: settings });
+    if (request.method() === 'PUT') {
+      const { destinations, revision } = request.postDataJSON();
+      assert.equal(revision, settings.revision);
+      settings.revision++;
+      settings.destinations = destinations;
+      return route.fulfill({ json: settings });
+    }
+    const action = pathname.split('/').pop();
+    const operationId = searchParams.get('operation_id');
+    if (action === 'build' || action === 'publish') {
+      assert.match(operationId, /^[0-9a-f]{32}$/);
+      assert(!operations.has(operationId));
+      operations.add(operationId);
+    } else assert.equal(operationId, null);
+    requests.push({ action, query: Object.fromEntries(searchParams), body: request.postData() });
+    if (action === 'check') return route.fulfill({ json: { message: 'Can list the site prefix.' } });
+    if (action === 'build') {
+      build.id = operationId;
+      build.started_at = new Date(Date.now() - 74000).toISOString();
+      build.stage_started_at = new Date(Date.now() - 9000).toISOString();
+      if (outcome === 'unconfirmed') return route.abort('failed');
+      return route.fulfill({ json: build });
+    }
+    const result = { files: 4, bytes: 42, digest: 'reviewed-' + requests.length };
+    if (action === 'plan') {
+      const changes = !published ? plan : searchParams.has('full')
+        ? { ...plan, full: true, added: 0, changed: 4, upload_bytes: 42, removed: 0, additions: [], updates: ['intro.html', 'site.css', 'index.html', 'clip.mp4'], removals: [] }
+        : { ...plan, needs_publish: false, added: 0, changed: 0, removed: 0, additions: [], updates: [], removals: [], upload_bytes: 0 };
+      return route.fulfill({ json: { ...result, ...changes, commit: '', pages: [] } });
+    }
+    assert.equal(action, 'publish');
+    assert.equal(request.method(), 'POST');
+    assert.equal(searchParams.get('background'), 'true');
+    destination = searchParams.get('name');
+    if (publicationOutcome === 'offline') settings.incomplete = [destination];
+    const full = searchParams.has('full');
+    // The browser's wall clock deliberately differs from the server timestamps.
+    publication = { id: operationId, stage: 'Uploading files', error: '', receipt: null,
+      uploaded: 1, upload_files: full ? 4 : 3, transferred_bytes: 6, upload_bytes: full ? 42 : 17,
+      started_at: '2026-01-05T00:00:00Z', stage_started_at: '2026-01-05T00:00:05Z',
+      last_progress_at: publicationOutcome === 'running' ? '2026-01-05T00:00:10Z' : '2026-01-05T00:01:13Z',
+      reported_at: '2026-01-05T00:01:14Z', timeout_seconds: 0 };
+    receipt = { ...result, commit: searchParams.has('build_id') ? commit : '', digest: searchParams.get('digest'),
+      public_url: 'https://docs.example.com/', published_by: 'admin', published_at: '2026-01-05T00:02:00Z',
+      uploaded: publication.upload_files, upload_bytes: publication.upload_bytes };
+    if (publicationOutcome === 'unconfirmed') return route.abort('failed');
+    return route.fulfill({ json: publication });
+  });
+  await go('settings/documentation');
+  await page.getByText(/No website destinations yet/).waitFor();
+  await button('Add website').click();
+  await page.getByLabel('Website name').fill('Guidebook');
+  assert.equal(await page.getByLabel('Site format').inputValue(), 'native');
+  await page.getByLabel('Site format').selectOption({ label: 'Astro' });
+  await page.getByText(/its own theme, components, styles and pages/).waitFor();
+  await page.getByText('MYCELIUM_ASTRO_IMAGE').waitFor();
+  await page.getByLabel('Site format').selectOption('native');
+  await page.getByLabel('Destination name', { exact: true }).fill('Help & guides');
+  await page.getByLabel('Public URL').fill('https://docs.example.com/?preview=true');
+  await page.getByLabel('Bucket', { exact: true }).fill('help-site');
+  await page.getByLabel('Region', { exact: true }).fill('eu-west-1');
+  await page.getByRole('combobox', { name: /^Writing profile/ }).selectOption('Public');
+  await page.getByLabel('CloudFront distribution ID').fill('E123');
+  await page.getByLabel('Storage provider').selectOption('s3');
+  assert.equal(await page.getByLabel('CloudFront distribution ID').count(), 0);
+  assert(await button('Save destination').isDisabled());
+  await page.getByLabel('Public URL').fill('https://docs.example.com/');
+  await button('Save destination').click();
+  await button('Test access').click();
+  await page.getByText('Can list the site prefix.').waitFor();
+  assert.equal(settings.destinations[0].connection, 'Other storage');
+  assert.equal(settings.destinations[0].distribution_id, '');
+  assert.deepEqual(JSON.parse(requests[0].body), { name: 'Help & guides', revision: 1 });
+  await button('Review changes').click();
+  await page.getByText(/2 added · 1 updated · 1 removed/).waitFor();
+  await page.getByText(/Upload 3 files · 17 bytes · 1 reused/).waitFor();
+  await page.getByText(/Older assets kept for cached pages/).click();
+  await page.getByText('_astro/walkthrough.old.mp4').waitFor();
+  assert.equal(requests[1].body, '{}');
+  await button('Confirm publish').click();
+  await publishing.getByText('Uploading files', { exact: true }).waitFor();
+  await publishing.getByText('Uploaded 1 of 3 files · 6 of 17 bytes').waitFor();
+  await publishing.getByText(/1m \d+s total · 1m \d+s in this stage/).waitFor();
+  await publishing.getByText(/Mycelium is responding.*no new progress for 1m \d+s/).waitFor();
+  assert.equal(await publishing.getByText(/Stage limit/).count(), 0);
+  assert.equal(await publishing.getByRole('progressbar', { name: 'Bytes uploaded' }).getAttribute('value'), '6');
+  assert.deepEqual(requests.at(-1), { action: 'publish', query: { name: 'Help & guides', revision: '1', digest: 'reviewed-2', background: 'true', operation_id: publication.id }, body: '{}' });
+  publicationOutcome = 'failed';
+  await page.getByText(/Publishing failed\. Storage rejected an upload\. Some changes may already be live.*Uploaded 1 of 3 files · 6 of 17 bytes/).waitFor();
+  assert.equal(await button('Confirm publish').count(), 0);
+  assert.equal(await button('Resume status checks').count(), 0);
+  publicationOutcome = 'unconfirmed';
+  await button('Review changes').click();
+  await button('Confirm publish').click();
+  await page.getByText(/did not confirm publication.*request may not have arrived/).waitFor();
+  assert.equal(await button('Confirm publish').count(), 0);
+  await page.reload();
+  publicationOutcome = 'failed';
+  await button('Resume status checks').click();
+  await page.getByText(/Publishing failed\. Storage rejected an upload/).waitFor();
+  assert.equal(publishPosts(), 2);
+  assert.equal(await button('Resume status checks').count(), 0);
+  await button('Edit destination').click();
+  await page.getByLabel('Site format').selectOption('bundle');
+  await button('Save destination').click();
+  await button('Review changes').waitFor();
+  assert(await button('Review changes').isDisabled());
+  const choose = text => page.getByLabel('Built website ZIP').setInputFiles({ name: 'site.zip', mimeType: 'application/zip', buffer: Buffer.from(text) });
+  await choose('first package');
+  await button('Review changes').click();
+  await button('Confirm publish').waitFor();
+  await button('Clear ZIP').click();
+  assert(await button('Review changes').isDisabled());
+  assert.equal(await button('Confirm publish').count(), 0);
+  await choose('second package');
+  assert.equal(await button('Confirm publish').count(), 0);
+  await button('Review changes').click();
+  await button('Confirm publish').waitFor();
+  assert.deepEqual(requests.map(r => r.action), ['check', 'plan', 'publish', 'plan', 'publish', 'plan', 'plan']);
+  publicationOutcome = 'offline';
+  await button('Confirm publish').click();
+  await publishing.getByText(/Could not reach the server.*Publishing may continue/).waitFor();
+  assert.deepEqual(requests.at(-1), { action: 'publish', query: { name: 'Help & guides', revision: '2', digest: 'reviewed-7', background: 'true', operation_id: publication.id }, body: 'second package' });
+  const checksBeforeRefresh = publicationChecks;
+  await page.reload();
+  await button('Resume status checks').waitFor();
+  await page.getByText(/A publish is in progress or stopped before completion/).waitFor();
+  assert.equal(publicationChecks, checksBeforeRefresh);
+  assert.equal(await page.getByLabel('Built website ZIP').inputValue(), '');
+  publicationOutcome = 'cleanup';
+  await button('Resume status checks').click();
+  await publishing.getByText('Removing obsolete files (1 of 1)', { exact: true }).waitFor();
+  await publishing.getByText('Uploaded 3 of 3 files · 17 of 17 bytes').waitFor();
+  assert.equal(await publishing.getByText(/no new progress/).count(), 0);
+  assert.equal(await page.getByText(/Publishing complete/).count(), 0);
+  publicationOutcome = 'ready';
+  await page.getByText(/Last uploaded/).waitFor();
+  assert.equal(await page.getByText(/A publish is in progress or stopped before completion/).count(), 0);
+  assert.equal(publishPosts(), 3);
+  assert(await button('Review changes').isDisabled());
+  await choose('second package');
+  await button('Review changes').click();
+  await page.getByText(/This build matches the last upload/).waitFor();
+  assert.equal(await button('Confirm publish').count(), 0);
+  const repair = page.getByLabel('Upload all files for this release');
+  await repair.check();
+  assert.equal(await button('Close review').count(), 0);
+  await button('Review changes').click();
+  await page.getByText(/Full upload 4 files · 42 bytes · 0 reused/).waitFor();
+  assert.equal(requests.at(-1).query.full, 'true');
+  publicationOutcome = 'expired';
+  await button('Confirm publish').click();
+  await page.getByText(/Publication status is unavailable.*check Last uploaded and review the site again/).waitFor();
+  assert.equal(await button('Confirm publish').count(), 0);
+  assert.equal(await button('Resume status checks').count(), 0);
+  assert.equal(publishPosts(), 4);
+  assert.equal(await repair.isChecked(), false);
+  await button('Review changes').click();
+  await page.getByText(/This build matches the last upload/).waitFor();
+  await repair.check();
+  publicationOutcome = 'ready';
+  await button('Review changes').click();
+  await button('Confirm publish').click();
+  await page.getByText(/Publishing complete/).waitFor();
+  assert.equal(requests.at(-1).query.full, 'true');
+  assert.equal(await repair.isChecked(), false);
+  await button('Remove destination').click();
+  await page.getByText(/No website destinations yet/).waitFor();
+  assert.deepEqual(settings.destinations, []);
+
+  settings.astro_enabled = true;
+  await button('Refresh destinations').click();
+  await button('Add website').click();
+  assert.equal(await page.getByLabel('Site format').inputValue(), 'astro');
+  await page.getByLabel('Website name').fill('Handbook');
+  await page.getByRole('combobox', { name: /^Writing profile/ }).selectOption('Public');
+  await page.getByRole('textbox', { name: 'GitHub repository' }).fill('example/handbook');
+  await page.getByLabel('Site URL module').fill('src/site.ts');
+  const addTarget = async (name, host, bucket) => {
+    await page.getByLabel('Destination name', { exact: true }).fill(name);
+    await page.getByLabel('Public URL').fill('https://' + host + '/');
+    await page.getByLabel('Bucket', { exact: true }).fill(bucket);
+    await page.getByLabel('Region', { exact: true }).fill('eu-west-1');
+    if (name === 'Main') {
+      await page.getByLabel('CloudFront distribution ID').fill('E123');
+      await page.getByLabel(/Refresh changed CloudFront paths/).check();
+    }
+    await button('Save destination').click();
+    await button('Build and review').waitFor();
+  };
+  await addTarget('Main', 'docs.example.com', 'docs-main');
+  assert.equal(settings.destinations[0].ref, 'main');
+  assert.equal(settings.destinations[0].selective_invalidation, true);
+  assert.equal(await page.getByLabel('Built website ZIP').count(), 0);
+  await button('Add destination to website').click();
+  assert.equal(await page.getByRole('textbox', { name: 'GitHub repository' }).inputValue(), 'example/handbook');
+  await addTarget('Second', 'help.example.com', 'docs-second');
+  assert.equal(settings.destinations[1].selective_invalidation, false);
+  await button('Edit destination').click();
+  await page.getByText(/also apply to Main/).waitFor();
+  await page.getByLabel('Branch, tag or commit').fill('release');
+  await button('Save destination').click();
+  await page.getByLabel('Website destination', { exact: true }).selectOption('Main');
+  assert.deepEqual(settings.destinations.map(d => [d.ref, d.bucket]), [['release', 'docs-main'], ['release', 'docs-second']]);
+  build.error = 'Repository not connected';
+  await button('Build and review').click();
+  await page.getByText('Repository not connected').waitFor();
+  assert.equal(await button('Confirm publish').count(), 0);
+  build.error = '';
+  outcome = 'unconfirmed';
+  await button('Build and review').click();
+  await page.getByText(/did not confirm the build.*request may not have arrived/).waitFor();
+  outcome = 'ready';
+  await button('Resume status checks').click();
+  await button('Confirm publish').waitFor();
+  await button('Cancel').click();
+  await page.reload();
+  await button('Build and review').waitFor();
+  assert.equal(await button('Resume review').count(), 0);
+  assert.equal(started(), 2);
+
+  outcome = 'failed';
+  await button('Build and review').click();
+  await page.getByText(/Build failed\. Worker did not start in time/).waitFor();
+  assert.equal(await button('Resume status checks').count(), 0);
+  assert.equal(await button('Confirm publish').count(), 0);
+
+  outcome = 'unresponsive';
+  build.stage = 'Waiting for the Astro worker';
+  await button('Build and review').click();
+  const status = page.getByRole('region', { name: 'Astro build status' });
+  await status.getByText(build.stage, { exact: true }).waitFor();
+  await status.getByText(/1m \d+s total · \d+s in this stage · Stage limit 1m 30s/).waitFor();
+  await status.getByText(/Last server response \d+s ago/).waitFor();
+  await status.getByText(/The server is slow to respond.*status is unknown/).waitFor();
+  await status.getByText(/Last reported stage/).waitFor();
+  assert.equal(await button('Confirm publish').count(), 0);
+  await button('Stop waiting').click();
+  await status.getByText(/Stopped waiting\. The build may still be running/).waitFor();
+  await stalledRequest.abort();
+  outcome = 'running';
+  build.stage = 'Checking the worker connection';
+  build.timeout_seconds = 5;
+  await button('Resume status checks').click();
+  await status.getByText(build.stage, { exact: true }).waitFor();
+  await status.getByText(/Waiting for the server to report the outcome/).waitFor();
+  assert.equal(await button('Confirm publish').count(), 0);
+  assert.equal(started(), 4);
+  await button('Stop waiting').click();
+  await button('Resume status checks').waitFor();
+  const checksBeforeReload = statusChecks;
+  await page.getByLabel('Website destination', { exact: true }).selectOption('Second');
+  assert.equal(await button('Resume status checks').count(), 0);
+  await page.reload();
+  await button('Resume status checks').waitFor();
+  assert.equal(await page.getByLabel('Website destination', { exact: true }).inputValue(), 'Main');
+  assert.equal(statusChecks, checksBeforeReload);
+  outcome = 'expired';
+  await button('Resume status checks').click();
+  await page.getByText(/This build is unavailable/).waitFor();
+  assert.equal(await button('Resume status checks').count(), 0);
+  assert.equal(started(), 4);
+
+  outcome = 'offline';
+  build.stage = 'Preparing media';
+  build.timeout_seconds = 0;
+  await button('Build and review').click();
+  await page.getByText('Preparing media').waitFor();
+  assert.equal(await status.getByText(/Stage limit/).count(), 0);
+  assert.deepEqual(JSON.parse(requests.at(-1).body), { name: 'Main', revision: settings.revision });
+  await status.getByText(/Could not reach the server/).waitFor();
+  assert.equal(await button('Confirm publish').count(), 0);
+  outcome = 'ready';
+  await button('Resume status checks').click();
+  const preview = page.frameLocator('iframe[title="Website preview"]');
+  await page.getByText('CloudFront paths to refresh (2)').waitFor();
+  assert.equal(started(), 5);
+  assert.equal(await button('Resume status checks').count(), 0);
+  await preview.getByRole('heading', { name: 'index.html' }).waitFor();
+  const readyChecks = statusChecks;
+  await page.reload();
+  await button('Resume review').waitFor();
+  assert.equal(await button('Confirm publish').count(), 0);
+  assert.equal(statusChecks, readyChecks);
+  await button('Resume review').click();
+  await preview.getByRole('heading', { name: 'index.html' }).waitFor();
+  assert.equal(statusChecks, readyChecks + 1);
+  assert.equal(started(), 5);
+  assert.equal(await page.locator('iframe[title="Website preview"]').getAttribute('sandbox'), '');
+  await page.getByLabel('Preview page').selectOption('intro.html');
+  await preview.getByRole('heading', { name: 'intro.html' }).waitFor();
+  assert.equal(await page.getByRole('link', { name: 'Download site ZIP' }).getAttribute('href'), '/api/documentation/deployments/build/' + build.id + '/download');
+  assert.equal(requests.at(-1).action, 'build');
+  publicationOutcome = 'cache';
+  await button('Confirm publish').click();
+  await publishing.getByText('Refreshing CloudFront paths', { exact: true }).waitFor();
+  await button('Stop waiting').click();
+  await publishing.getByText(/Stopped waiting\. Publishing may continue/).waitFor();
+  await page.getByLabel('Website destination', { exact: true }).selectOption('Second');
+  assert.equal(await button('Resume status checks').count(), 0);
+  await page.getByLabel('Website destination', { exact: true }).selectOption('Main');
+  publicationOutcome = 'ready';
+  await button('Resume status checks').click();
+  await page.getByText(/Last uploaded/).click();
+  await page.getByText(commit).waitFor();
+  assert.equal(publishPosts(), 6);
+  assert.deepEqual(requests.at(-1), { action: 'publish', query: { name: 'Main', revision: String(settings.revision), digest: 'reviewed-site', build_id: build.id, background: 'true', operation_id: publication.id }, body: '{}' });
+  await page.unroute(endpoint);
+}
+
 async function protectForms() {
   for (const [view, label] of [['media', 'Alt text'], ['settings/documentation', 'Profile name'], ['settings/prompts', 'Behavioural instructions']]) {
     await go(view);
@@ -485,6 +880,9 @@ async function readerAndDegradedSearch() {
   await go('settings/account');
   await page.getByRole('navigation', { name: 'Settings sections' }).waitFor();
   assert.equal(await page.getByRole('link', { name: 'Members & invites' }).count(), 0);
+  await go('settings/documentation');
+  await page.getByRole('heading', { name: 'Writing profiles & templates' }).waitFor();
+  assert.equal(await page.getByRole('heading', { name: 'Website deployments' }).count(), 0);
   await go('documentation');
   await page.getByRole('heading', { name: 'Saved documents' }).waitFor();
   assert.equal(await button('Generate document').count(), 0);
@@ -631,6 +1029,7 @@ try {
   await ingestAndReview();
   await focusedReads();
   await generateAndRecover();
+  await placeOnWebsite();
   await reviseLegacyDocument();
   await editTwoOperations();
   await retryDataRefresh();
@@ -638,6 +1037,7 @@ try {
   await reviewImpact();
   await browseAndReturn();
   await recoverSession();
+  await websiteDeployment();
   await protectForms();
   await gapDecision();
   await externalWork();

@@ -4,6 +4,7 @@ import { useCallback, useState, type FormEvent, type ReactNode } from 'react';
 import { ActionModels, DraftReviewSettings } from './ai-settings';
 import { AIUsage } from './ai-usage';
 import { AIInstructions, DocumentationProfiles } from './documentation-profiles';
+import { SiteDeployments } from './site-deployments';
 import { ProductSettings } from './product-settings';
 import { SetupSection } from './setup';
 import { AudiencesSettings, type AudiencesResponse } from './audiences';
@@ -35,7 +36,7 @@ const GROUPS: { title: string; sections: SectionDef[] }[] = [
     { id: 'usage', admin: true, label: 'AI usage', blurb: 'Tokens each AI action and model used. Spend and spend limits are on each provider’s billing dashboard.' },
   ] },
   { title: 'Publishing', sections: [
-    { id: 'documentation', label: 'Documentation', blurb: 'Writing profiles and templates, and the GitHub repositories documents publish to.' },
+    { id: 'documentation', label: 'Documentation', blurb: 'Writing profiles, templates, GitHub delivery and website publishing.' },
     { id: 'audiences', label: 'Audiences', blurb: 'Who documentation is written for, and which statements each audience may see.' },
   ] },
 ];
@@ -69,6 +70,7 @@ export function SettingsScreen({ section }: { section: SettingsSection }) {
 }
 
 function Section({ id }: { id: SettingsSection }) {
+  const me = useMe();
   switch (id) {
     case 'account': return <><AccountCard /><TokensCard /></>;
     case 'appearance': return <AppearanceCard />;
@@ -78,7 +80,7 @@ function Section({ id }: { id: SettingsSection }) {
     case 'prompts': return <AIInstructions />;
     case 'review': return <DraftReviewSettings />;
     case 'limits': return <ProductSettings kinds={['ask', 'ingest', 'docgen', 'draft_review', 'alias_discovery', 'audience_labelling', 'documentation_planning', 'documentation_maintenance', 'connect', 'concurrency', 'media']} />;
-    case 'documentation': return <><ProductSettings kinds={['documentation']} /><DocumentationProfiles /></>;
+    case 'documentation': return <>{me?.role === 'admin' && <SiteDeployments />}<ProductSettings kinds={['documentation']} /><DocumentationProfiles /></>;
     case 'usage': return <AIUsage />;
     case 'audiences': return <AudiencesSettings />;
   }

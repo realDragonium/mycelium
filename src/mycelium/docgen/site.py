@@ -8,19 +8,20 @@ Everything is read through the profile's audience. The substrate is read
 inside that audience's scope, so a concept, a relation or a description the
 audience may not see is absent here without a rule of this module's own: an
 external audience has no concept relations, and so no context block, no
-parent chain and no grouping. A document whose statements or media left the
-audience is left out and named.
+parent chain and no grouping. The offline download lists excluded documents
+in a report. A public release instead requires every page to pass its checks.
 """
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import re
 import sqlite3
 import unicodedata
 import zipfile
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from contextlib import closing
 from dataclasses import dataclass, field, replace
 from functools import cached_property
@@ -32,6 +33,7 @@ from .. import (
     audience_scope,
     databases,
     docs_store,
+    document_freshness,
     documentation_profiles,
     media,
     media_bytes,
@@ -51,6 +53,7 @@ IMAGES_WANTED = "images-wanted.html"
 REPORT = "site-report.html"
 MEDIA_DIRECTORY = "media"
 STUB_DIRECTORY = "concept"
+MAX_RELEASE = 256 * 1024 * 1024
 MAX_CONTEXT_ENTRIES = 12
 MAX_STUB_STATEMENTS = 10
 #: The most statements a generated page lists, folded after the first ones.
@@ -241,6 +244,7 @@ class _Export:
     slugs: dict[str, str]
     feedback_url: str | None
     locale: str | None
+    public: bool
     #: The generated pages: concepts a written page links to.
     stubs: dict[str, _Stub] = field(default_factory=dict)
 
@@ -376,11 +380,81 @@ def _refuse_unsafe_paths(rows: list[sqlite3.Row]) -> None:
                 )
 
 
+@dataclass
+class _PublicMedia:
+    """Check every placement, but load a shared recording only once per release.
+
+    With a package the manifest resolver fetches the original and verifies
+    its version and digest. Here we only require a pin for each placement.
+    """
+
+    pins: Collection[tuple[str, str]] | None
+    loaded: dict[media_bytes.BlobKey, bytes] = field(default_factory=dict)
+    remaining: int = MAX_RELEASE
+
+    def files(
+        self, body: str, audience: Audience, locale: str | None
+    ) -> tuple[tuple[sqlite3.Row, bytes], ...]:
+        files = []
+        for media_id in media.referenced(body):
+            try:
+                item = media.find(media_id)
+            except LookupError:
+                raise _NotExported("a media item no longer exists") from None
+            if not media.visible_to(item, audience):
+                raise _NotExported("the audience may not see this media")
+            if not media.matches_locale(item, locale):
+                raise _NotExported("the media does not match the document locale")
+            if (
+                not item["alt_text"]
+                or item["labelled_at"] is None
+                or item["content_changed_at"] is not None
+            ):
+                raise _NotExported("confirm the audience label for the current media")
+            if self.pins is None:
+                files.append((item, self._read(item)))
+            elif not locale or (media_id, locale) not in self.pins:
+                raise _NotExported(
+                    "a media reference is missing its locale-specific pin"
+                )
+        return tuple(files)
+
+    def _read(self, item: sqlite3.Row) -> bytes:
+        try:
+            key = media_store.key(item)
+        except ValueError as exc:
+            raise _NotExported("the media has no valid content digest") from exc
+        if key in self.loaded:
+            return self.loaded[key]
+        if item["byte_size"] > self.remaining:
+            raise _NotExported("the expanded site exceeds 256 MiB")
+        try:
+            data = media.stored_bytes(item)
+        except Exception as exc:
+            # The S3 client is optional. Its responses may contain private
+            # storage details, so do not forward them to the operator.
+            raise _NotExported("cannot read the private media store") from exc
+        if data is None:
+            raise _NotExported("the media bytes are missing")
+        kind = media_formats.sniff(data)
+        if (
+            kind is None
+            or media_formats.CONTENT_TYPES[kind] != item["content_type"]
+            or len(data) != item["byte_size"]
+            or hashlib.sha256(data).hexdigest() != item["sha256"]
+        ):
+            raise _NotExported("the stored media does not match its type or digest")
+        self.remaining -= len(data)
+        self.loaded[key] = data
+        return data
+
+
 def _admit(
     row: sqlite3.Row,
     revision: sqlite3.Row | None,
     scope: audience_scope.Scope,
     locale: str | None,
+    public_media: _PublicMedia | None,
 ) -> _Page:
     audience = scope.audience
     if revision is None:
@@ -408,6 +482,9 @@ def _admit(
                 f"its flow {flow.name} shows a statement that the audience "
                 f"{audience.name} can no longer see"
             )
+    if public_media is not None:
+        files = public_media.files(str(revision["body"]), audience, locale)
+        return _Page(row, revision, files, locale)
     try:
         placed = media.published_files(
             str(revision["body"]), (audience.id, audience.internal), locale
@@ -421,8 +498,72 @@ def _count(number: int, noun: str) -> str:
     return f"{number} {noun}{'' if number == 1 else 's'}"
 
 
-def _media_name(item: sqlite3.Row) -> str:
-    return f"{item['id']}.{media_formats.EXTENSIONS[str(item['content_type'])]}"
+def _media_name(item: sqlite3.Row, *, public: bool) -> str:
+    stem = item["sha256" if public else "id"]
+    return f"{stem}.{media_formats.EXTENSIONS[str(item['content_type'])]}"
+
+
+def _require_reviewed(
+    documents: sqlite3.Connection, page: _Page, audience: Audience
+) -> None:
+    """The review and its audience belong to the exact revision being released."""
+    row, revision = page.row, page.revision
+    run = docs_store.get_run(documents, str(revision["run_id"]))
+    if (
+        run is None
+        or run["outcome"] != "document_written"
+        or run["document_id"] != page.id
+        or run["result_revision"] != revision["revision"]
+        or revision["run_id"] != row["last_run_id"]
+    ):
+        raise _NotExported("this revision has no completed writing run")
+    target = json.loads(row["current_audience"] or "null")
+    if (
+        not isinstance(target, dict)
+        or target.get("id") != audience.id
+        or target.get("scope") != "external"
+    ):
+        raise _NotExported("this revision was not written for this external audience")
+    try:
+        review = schema.ReviewRecord.model_validate_json(
+            revision["review"], strict=True
+        )
+    except ValueError as exc:
+        raise _NotExported("this revision has no valid review") from exc
+    if (
+        not review.passed
+        or review.exposure.status != "pass"
+        or review.conformance.status != "pass"
+    ):
+        raise _NotExported(
+            "this revision needs a passing exposure and conformance review"
+        )
+    if row["source_revision"] != row["source_current_revision"]:
+        raise _NotExported("the translation is out of date")
+    cited = _cited(page)
+    if not cited or not set(cited).issubset(
+        json.loads(revision["cited_statements"] or "{}")
+    ):
+        raise _NotExported("the reviewed statement snapshot is incomplete")
+    if render.image_placeholders(page.body):
+        raise _NotExported("replace the image placeholders before publishing")
+
+
+def _require_current(
+    substrate: sqlite3.Connection, documents: sqlite3.Connection, pages: list[_Page]
+) -> None:
+    if not pages:
+        raise SiteRefused("The profile has no pages to publish.")
+    revisions = {page.id: int(page.revision["revision"]) for page in pages}
+    freshness = document_freshness.for_documents(
+        documents, lambda: substrate, list(revisions), revisions=revisions
+    )
+    for page in pages:
+        if freshness[page.id].status != "current":
+            raise SiteRefused(
+                f"Cannot publish {page.title!r}: check its statements, flows and "
+                "media, then revise the document."
+            )
 
 
 def _root(path: str) -> str:
@@ -678,12 +819,15 @@ def _render_body(substrate: sqlite3.Connection, export: _Export, page: _Page) ->
         entity_id: concept(entity_id)
         for entity_id in sorted(named | set(written.values()))
         if entity_id != own
+        # A generated stub lists raw statements that never went through review.
+        and (not export.public or entity_id in export.by_concept)
     }
     candidates = list(linkable.values())
     if own is not None:
         candidates.append(
             autolink.Concept(own, concepts.all_names.get(own, ()), href=None)
         )
+    media_root = f"{root}{MEDIA_DIRECTORY}/"
     lead, sections = render.render_frame(
         page.body,
         links={
@@ -696,7 +840,7 @@ def _render_body(substrate: sqlite3.Connection, export: _Export, page: _Page) ->
         },
         flows={flow.name: flow for flow in schema.revision_flows(page.revision)},
         media_urls={
-            str(item["id"]): f"{root}{MEDIA_DIRECTORY}/{_media_name(item)}"
+            str(item["id"]): media_root + _media_name(item, public=export.public)
             for item, _data in page.media
         },
         recordings={
@@ -937,6 +1081,15 @@ def _frame(
         return f'<a href="{root}{target}"{marked}>{text}</a>'
 
     full_title = export.title if path == INDEX else f"{title} — {export.title}"
+    maintenance = ""
+    if not export.public:
+        maintenance = (
+            '<footer class="site-footer"><p>Maintenance: '
+            + site_link(IMAGES_WANTED, "Images wanted")
+            + " · "
+            + site_link(REPORT, "Site report")
+            + "</p></footer>\n"
+        )
     return (
         f'<!doctype html>\n<html lang="{escape(locale or export.locale or "en")}"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
@@ -967,11 +1120,7 @@ def _frame(
         + _sidebar_list(export, root, path, _tree(export))
         + "</ul></nav>\n"
         + f'<main id="main"{_WITH_CONTENTS if contents else ""}>\n{main}</main>\n'
-        '<footer class="site-footer"><p>Maintenance: '
-        + site_link(IMAGES_WANTED, "Images wanted")
-        + " · "
-        + site_link(REPORT, "Site report")
-        + "</p></footer>\n</div>\n"
+        f"{maintenance}</div>\n"
         f'<script src="{root}{SEARCH_INDEX}"></script>'
         f'<script src="{root}{SCRIPT}" data-root="{root}"></script>\n'
         "</body></html>\n"
@@ -1048,7 +1197,7 @@ def _page_html(
         )
         + _heading_anchors(_scrolling(body.sections), headings)
         + '<footer class="page-footer">\n'
-        + _sources(substrate, page)
+        + ("" if export.public else _sources(substrate, page))
         + f'<p class="revision-date">Written <time datetime="{escape(written)}">'
         f"{escape(written)}</time></p>\n"
         + _feedback(export, page.title, page.path)
@@ -1290,6 +1439,42 @@ def _slugs(names: dict[str, str]) -> dict[str, str]:
     return slugs
 
 
+def _pages(
+    substrate: sqlite3.Connection,
+    documents: sqlite3.Connection,
+    rows: list[sqlite3.Row],
+    scope: audience_scope.Scope,
+    locale: str | None,
+    *,
+    public: bool,
+    media_pins: Collection[tuple[str, str]] | None = None,
+) -> tuple[list[_Page], list[LeftOut]]:
+    public_media = _PublicMedia(media_pins) if public else None
+    pages: list[_Page] = []
+    left_out: list[LeftOut] = []
+    for row in rows:
+        revision = (
+            None
+            if row["current_revision"] is None
+            else docs_store.get_revision(
+                documents, str(row["id"]), int(row["current_revision"])
+            )
+        )
+        try:
+            page = _admit(row, revision, scope, row["locale"] or locale, public_media)
+            if public:
+                _require_reviewed(documents, page, scope.audience)
+            pages.append(page)
+        except _NotExported as exc:
+            if public:
+                raise SiteRefused(f"Cannot publish {row['title']!r}: {exc}") from exc
+            left_out.append(LeftOut(str(row["title"]), str(exc)))
+
+    if public:
+        _require_current(substrate, documents, pages)
+    return pages, left_out
+
+
 def _build(
     substrate: sqlite3.Connection,
     documents: sqlite3.Connection,
@@ -1297,6 +1482,8 @@ def _build(
     scope: audience_scope.Scope,
     feedback_url: str | None,
     title: str,
+    *,
+    public: bool = False,
 ) -> tuple[dict[str, bytes], Site]:
     locale = (
         documentation_profiles.capture().locale(profile)
@@ -1316,22 +1503,12 @@ def _build(
         ),
     )
     _refuse_unsafe_paths(rows)
-    pages: list[_Page] = []
-    left_out: list[LeftOut] = []
-    for row in rows:
-        revision = (
-            None
-            if row["current_revision"] is None
-            else docs_store.get_revision(
-                documents, str(row["id"]), int(row["current_revision"])
-            )
-        )
-        try:
-            pages.append(_admit(row, revision, scope, row["locale"] or locale))
-        except _NotExported as exc:
-            left_out.append(LeftOut(str(row["title"]), str(exc)))
-
+    pages, left_out = _pages(substrate, documents, rows, scope, locale, public=public)
     concepts = _concepts(substrate)
+    if public:
+        # A reviewed body can link to another reviewed article. Its sidebar,
+        # search results and lead should not add aliases from the substrate.
+        concepts = replace(concepts, other_names={})
     by_concept: dict[str, list[_Page]] = {}
     for page in sorted(pages, key=lambda page: (page.template, page.path)):
         anchor = _anchor(page, concepts)
@@ -1339,6 +1516,7 @@ def _build(
             by_concept.setdefault(anchor, []).append(page)
     export = _Export(
         title=title,
+        public=public,
         locale=locale,
         concepts=concepts,
         pages=pages,
@@ -1365,7 +1543,7 @@ def _build(
         )
     }
 
-    wanted_html, wanted = _images_wanted(export)
+    wanted_html, wanted = ("", 0) if public else _images_wanted(export)
     site = Site(
         files=(),
         left_out=tuple(left_out),
@@ -1394,16 +1572,17 @@ def _build(
     here = Path(__file__).parent
     files: dict[str, bytes] = {
         INDEX: _index_html(export).encode(),
-        IMAGES_WANTED: wanted_html.encode(),
-        REPORT: _report_html(export, site).encode(),
         STYLESHEET: (here / STYLESHEET).read_bytes(),
         SCRIPT: (here / SCRIPT).read_bytes(),
         SEARCH_INDEX: _search_index(export, bodies).encode(),
     }
+    if not public:
+        files[IMAGES_WANTED] = wanted_html.encode()
+        files[REPORT] = _report_html(export, site).encode()
     for page in pages:
         files[page.path] = _page_html(substrate, export, page, bodies[page.id]).encode()
         for item, data in page.media:
-            files[f"{MEDIA_DIRECTORY}/{_media_name(item)}"] = data
+            files[f"{MEDIA_DIRECTORY}/{_media_name(item, public=public)}"] = data
     for stub in export.stubs.values():
         files[stub.path] = _stub_html(
             substrate, export, stub, linking[stub.entity_id]
@@ -1416,6 +1595,88 @@ def readable_title(profile: str) -> str:
     "Developer reference"."""
     words = " ".join(re.split(r"[-_\s]+", profile)).strip()
     return words[:1].upper() + words[1:]
+
+
+PRIVATE_ID = re.compile(rb"(?:stm|ent|nam|med|drn|gdc)_[0-9a-f]{12,}|/api/media/")
+
+
+def _public_scope(substrate: sqlite3.Connection, profile: str) -> audience_scope.Scope:
+    audience = profile_audience(profile)
+    if audience.scope != "external":
+        raise SiteRefused("A public site requires an external audience.")
+    return audience_scope.capture(substrate, audience)
+
+
+def validate_documents(
+    profile: str,
+    pins: Mapping[str, tuple[int, str]],
+    *,
+    media_pins: Collection[tuple[str, str]] | None = None,
+) -> dict[str, dict[str, str | int]]:
+    """Check only the reviewed revisions selected by a trusted static build.
+
+    With media_pins, the package resolver must verify each pin's version,
+    digest and bytes before publishing.
+    """
+    from ..runtime import db, drafts_db
+
+    substrate, documents = db(), drafts_db()
+    scope = _public_scope(substrate, profile)
+    rows = []
+    for key, (revision, locale) in pins.items():
+        row = docs_store.get_document(documents, key)
+        if (
+            row is None
+            or row["guideline_set"] != profile
+            or row["current_revision"] != revision
+            or row["locale"] != locale
+        ):
+            raise SiteRefused(f"Check the profile, revision and locale of {key}.")
+        rows.append(row)
+    with audience_scope.applied(substrate, scope):
+        pages, _ = _pages(
+            substrate, documents, rows, scope, None, public=True, media_pins=media_pins
+        )
+    # Optional build input. Never pass the underlying rows (review, evidence,
+    # authoring prompts and other private fields) into the template.
+    return {
+        p.id: {
+            "title": p.title,
+            "body": p.body,
+            "locale": pins[p.id][1],
+            "revision": pins[p.id][0],
+            "document_type": p.template,
+        }
+        for p in pages
+    }
+
+
+def render_public(profile: str, *, title: str) -> dict[str, bytes]:
+    """Render a complete release for an external audience, or raise SiteRefused.
+
+    Only the server chooses the audience. No authoring reports, evidence lists
+    or generated concept pages are included in these files.
+    """
+    from ..runtime import db, drafts_db
+
+    substrate = db()
+    scope = _public_scope(substrate, profile)
+    with audience_scope.applied(substrate, scope):
+        files, _ = _build(
+            substrate,
+            drafts_db(),
+            profile,
+            scope,
+            None,
+            title.strip() or readable_title(profile),
+            public=True,
+        )
+    for path, data in files.items():
+        if not path.startswith(f"{MEDIA_DIRECTORY}/") and (
+            PRIVATE_ID.search(path.encode()) or PRIVATE_ID.search(data)
+        ):
+            raise SiteRefused(f"Cannot publish {path!r}: remove internal IDs first.")
+    return files
 
 
 def _feedback_template(template: str | None) -> str | None:
