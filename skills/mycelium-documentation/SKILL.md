@@ -232,7 +232,12 @@ reviews and confirms the website; saving a page publishes nothing.
 
 ## Record a confirmed deployment
 
-Only after confirming the page went live externally, use a real writer or
+When an administrator publishes a website built from website pages, Mycelium
+saves each document's URL and revision itself, and clears them for pages it
+took down. Do not record those, and do not ask whether to. The exception is a
+writing profile with several website destinations.
+
+For any other deployment, only after confirming the page went live, use a real writer or
 admin connection to call `record_document_publication(document_id, url, revision, expected_publication_version)`.
 Use the document ID and exact revision from the deployment, even for a
 rollback or URL change. Read `publication_version` from

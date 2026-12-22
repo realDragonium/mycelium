@@ -330,8 +330,10 @@ return `publication` and `publication_version` for each document. They start
 at null and 0, including for existing documents with merged pull requests.
 `published_revision` and `delivery_status` describe GitHub delivery only.
 Writing, review, delivery and merging never change the live report.
+Publishing a website from Mycelium
+[updates it automatically](WEBSITE_DEPLOYMENT.md#live-addresses) in most setups.
 
-After confirming a deployment externally, a writer or admin can call
+After confirming a deployment made elsewhere, a writer or admin can call
 `record_document_publication` over MCP or `POST /record-document-publication`.
 For example, if revision 3 went live while revision 4 was being written,
 the first report would be

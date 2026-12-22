@@ -72,6 +72,7 @@ def _write(
     review=True,
     flow=None,
     cited=None,
+    **update,
 ):
     docs = drafts_store.connection()
     run = docs_store.create_run(
@@ -105,6 +106,7 @@ def _write(
         source_document_id=source,
         source_revision=1 if source else None,
         flows=[flow.model_dump(mode="json")] if flow else [],
+        **update,
     )
     docs_store.finish_run(docs, run, outcome="document_written", document_id=doc_id)
     return doc_id

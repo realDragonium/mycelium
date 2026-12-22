@@ -1613,6 +1613,38 @@ def validate_publication(
         raise ValueError("generated document revision not found")
 
 
+def _set_publication(
+    conn: sqlite3.Connection, row: sqlite3.Row, url: str | None, revision: int | None
+) -> None:
+    conn.execute(
+        "UPDATE generated_documents SET live_url = ?, live_revision = ?, "
+        "publication_version = publication_version + 1 WHERE id = ?",
+        (url, revision, row["id"]),
+    )
+    if row["live_revision"] != revision:
+        published_documents.reindex(conn, row["id"])
+
+
+def record_release(
+    conn: sqlite3.Connection, live: Mapping[str, tuple[str | None, int | None]]
+) -> None:
+    """Save what one website upload just put online or took down, all or nothing.
+
+    The server made this upload, so it replaces earlier reports.
+    """
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        for document_id, (url, revision) in live.items():
+            row = get_document(conn, document_id)
+            if row is None or (row["live_url"], row["live_revision"]) == (
+                url,
+                revision,
+            ):
+                continue
+            validate_publication(conn, document_id, url, revision)
+            _set_publication(conn, row, url, revision)
+
+
 def record_publication(
     conn: sqlite3.Connection,
     document_id: str,
@@ -1637,13 +1669,7 @@ def record_publication(
                 raise errors.Conflict(
                     "Publication changed. Check what is live before reporting again."
                 )
-            conn.execute(
-                "UPDATE generated_documents SET live_url = ?, live_revision = ?, "
-                "publication_version = publication_version + 1 WHERE id = ?",
-                (url, revision, document_id),
-            )
-            if row["live_revision"] != revision:
-                published_documents.reindex(conn, document_id)
+            _set_publication(conn, row, url, revision)
             row = get_document(conn, document_id)
             assert row is not None
         return {

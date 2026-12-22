@@ -150,15 +150,17 @@ def _refuse_taken(conn: sqlite3.Connection, row: sqlite3.Row, path: str | None) 
 
 def of_profile(
     conn: sqlite3.Connection, profile: str
-) -> tuple[list[sqlite3.Row], list[str]]:
-    """The profile's website articles, and titles of those without an address."""
+) -> tuple[list[sqlite3.Row], list[sqlite3.Row]]:
+    """The profile's website articles, and those without an address."""
     rows = conn.execute(
         "SELECT * FROM generated_documents WHERE guideline_set = ? "
         "ORDER BY page_path, locale, title",
         (profile,),
     ).fetchall()
-    placed = [row for row in rows if row["page_path"] is not None]
-    return placed, [str(row["title"]) for row in rows if row["page_path"] is None]
+    return (
+        [row for row in rows if row["page_path"] is not None],
+        [row for row in rows if row["page_path"] is None],
+    )
 
 
 def validate_archive(conn: sqlite3.Connection) -> None:

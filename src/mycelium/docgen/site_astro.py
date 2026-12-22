@@ -23,7 +23,7 @@ from pathlib import Path
 from .. import errors, media, media_formats, site_files, website_pages
 from ..audiences import Audience
 from ..site_settings import Destination
-from . import astro_worker, site, site_package, site_source
+from . import astro_worker, site, site_guides, site_package, site_source
 
 
 @dataclass(frozen=True)
@@ -34,6 +34,7 @@ class Artifact:
     unplaced: tuple[str, ...] = ()
     # The website pages and captions the review showed, by document.
     pages: dict[str, dict[str, object]] = field(default_factory=dict)
+    guides: tuple[site_guides.Placed, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,7 @@ class _Inputs:
     # Per document, what only a project without its own pins needs.
     pages: dict[str, dict[str, object]]
     unplaced: tuple[str, ...] = ()
+    guides: tuple[site_guides.Placed, ...] = ()
 
 
 def enabled() -> bool:
@@ -91,7 +93,18 @@ def _from_documents(destination: Destination) -> _Inputs:
             "position": row["page_position"],
             "media": files,
         }
-    return _Inputs(documents, list(pins.values()), pages, tuple(unplaced))
+    titles = tuple(str(row["title"]) for row in unplaced)
+    guides = tuple(
+        site_guides.Placed(
+            row["id"],
+            row["title"],
+            row["locale"],
+            row["current_revision"],
+            row["page_path"],
+        )
+        for row in placed
+    )
+    return _Inputs(documents, list(pins.values()), pages, titles, guides)
 
 
 def check_pages(artifact: Artifact, destination: Destination) -> None:
@@ -199,7 +212,13 @@ def build(
                 raise ValueError(
                     "The compressed build without pinned media exceeds 32 MiB."
                 )
-            return Artifact(commit, archive.getvalue(), inputs.unplaced, inputs.pages)
+            return Artifact(
+                commit,
+                archive.getvalue(),
+                inputs.unplaced,
+                inputs.pages,
+                inputs.guides,
+            )
     except site.SiteRefused as exc:
         raise ValueError(str(exc)) from exc
     except OSError:
