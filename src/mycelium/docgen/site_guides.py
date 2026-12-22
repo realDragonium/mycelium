@@ -12,13 +12,12 @@ import sqlite3
 from collections import Counter
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
+from html.parser import HTMLParser
 
 from pydantic import Field
 
 from .. import docs_store
 from ..site_settings import Model
-
-_LANG = re.compile(rb"<html\b[^>]*?\blang\s*=\s*[\"']?([A-Za-z-]+)", re.IGNORECASE)
 
 _INDEX = re.compile(r"(?<![^/])index\.html$")
 
@@ -60,10 +59,23 @@ class GuideChanges(Model):
     missing: list[str] = Field(default_factory=list)
 
 
+class _Language(HTMLParser):
+    """The language the page's own opening tag declares."""
+
+    page: str | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "html" and self.page is None:
+            self.page = dict(attrs).get("lang") or ""
+
+
 def _in_language(page: bytes, locale: str) -> bool:
-    found = _LANG.search(page)
-    language = locale.split("-")[0].lower()
-    return found is not None and found[1].decode().split("-")[0].lower() == language
+    parser = _Language()
+    for start in range(0, len(page), 4096):
+        parser.feed(page[start : start + 4096].decode("utf-8", "replace"))
+        if parser.page is not None:
+            break
+    return (parser.page or "").split("-")[0].lower() == locale.split("-")[0].lower()
 
 
 def _file(files: Mapping[str, bytes], path: str, locale: str) -> str | None:
@@ -179,6 +191,18 @@ def compare(
         f"{item.title} ({item.locale})" for item in placed if item.id not in shown
     )
     return changes
+
+
+def unsaved(
+    rows: Collection[sqlite3.Row],
+    located: Collection[Located],
+    removed: Collection[sqlite3.Row],
+) -> bool:
+    """Whether publishing has addresses to save, even when no file changes."""
+    saved = {row["id"]: (row["live_url"], row["live_revision"]) for row in rows}
+    return bool(removed) or any(
+        saved.get(item.id) != (item.url, item.revision) for item in located
+    )
 
 
 def save_addresses(

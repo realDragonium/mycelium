@@ -234,8 +234,10 @@ reviews and confirms the website; saving a page publishes nothing.
 
 When an administrator publishes a website built from website pages, Mycelium
 saves each document's URL and revision itself, and clears them for pages it
-took down. Do not record those, and do not ask whether to. The exception is a
-writing profile with several website destinations.
+took down. Do not record those, and do not ask whether to. The exceptions are a
+writing profile with several website destinations, and a document the review
+named as having no page in its language: record that one after confirming its
+page is live.
 
 For any other deployment, only after confirming the page went live, use a real writer or
 admin connection to call `record_document_publication(document_id, url, revision, expected_publication_version)`.

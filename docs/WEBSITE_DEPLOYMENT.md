@@ -337,7 +337,11 @@ Mycelium finds a document's page in the build at its page path, as
 `<path>/index.html` or `<path>.html`. It looks in a folder named after the
 locale (`nl-NL`, `nl-nl`) or its language (`nl`) first, and then in the root.
 The page's `<html lang>` must match the document's language. The review names
-documents without such a page and saves no address for them.
+documents without such a page and saves no address for them. If one is live
+at another address, report it yourself.
+
+If no file changed but addresses still need saving, **Confirm publish** saves
+those without uploading anything.
 
 With several destinations for one profile, such as a preview and a production
 site, Mycelium cannot tell which address readers use. The review then lists

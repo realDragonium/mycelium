@@ -331,7 +331,10 @@ def test_an_unchanged_website_still_repairs_addresses(client, library, template)
     _place(document)
     _save(_astro())
     _publish(client)
+    assert not _review(client)[1]["needs_publish"]
     server.record_document_publication(document, None, None, 1)
+    _, plan = _review(client)
+    assert plan["needs_publish"] and not plan["upload_bytes"]
     assert _urls(_publish(client)["new"]) == ["https://help.example/data/export/"]
     assert _live(document) == ("https://help.example/data/export/", 1)
     assert len(template[1]) == 1
@@ -396,8 +399,21 @@ def test_a_page_in_another_language_is_not_the_document():
     files["nl-nl/data/export.html"] = b'<html dir="ltr" lang="nl">'
     (found,) = site_guides.locate(placed, files, "https://help.example/docs")
     assert found.url == "https://help.example/docs/nl-nl/data/export.html"
-    unmarked = {"data/export/index.html": b"<html>"}
-    assert site_guides.locate(placed, unmarked, "https://help.example") == []
+
+
+@pytest.mark.parametrize(
+    "opening",
+    [
+        "<html>",
+        '<html data-lang="nl" lang="en">',
+        """<html title=' lang="nl"' lang=en>""",
+        '<!-- <html lang="nl"> --><html lang="en">',
+    ],
+)
+def test_only_the_language_of_the_page_itself_counts(opening):
+    placed = [site_guides.Placed("a", "Export", "nl-NL", 1, "data/export")]
+    files = {"data/export/index.html": opening.encode()}
+    assert site_guides.locate(placed, files, "https://help.example") == []
 
 
 def test_only_a_whole_index_file_is_left_out_of_an_address():

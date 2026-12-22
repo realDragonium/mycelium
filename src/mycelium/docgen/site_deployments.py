@@ -389,6 +389,13 @@ def _guide_changes(prepared: _Prepared) -> site_guides.GuideChanges | None:
     )
 
 
+def _addresses_unsaved(prepared: _Prepared) -> bool:
+    if not prepared.guides:
+        return False
+    guides = _guides(prepared)
+    return site_guides.unsaved(guides.rows, guides.located, guides.removed)
+
+
 def _save_addresses(prepared: _Prepared) -> None:
     if prepared.guides:
         guides = _guides(prepared)
@@ -468,6 +475,8 @@ def review_build(
             update={
                 "unplaced": list(artifact.unplaced),
                 "guides": _guide_changes(prepared),
+                "needs_publish": prepared.plan.needs_publish
+                or _addresses_unsaved(prepared),
             }
         )
         return plan, prepared.content
