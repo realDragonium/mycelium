@@ -224,6 +224,20 @@ def test_invalid_or_different_commit_is_refused(
         _zip(),
         b"broken ZIP",
     ],
+    # ZIP bytes hold the time, which would differ between parallel workers.
+    ids=[
+        "parent",
+        "other-root",
+        "case",
+        "file-as-folder",
+        "empty-part",
+        "absolute",
+        "backslash",
+        "link",
+        "linked-folder",
+        "empty",
+        "broken",
+    ],
 )
 def test_unsafe_archive_is_refused_before_writing_files(
     tmp_path: Path, github: list[Mock], archive: bytes

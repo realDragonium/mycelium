@@ -17,10 +17,10 @@ import sqlite3
 import tempfile
 import zipfile
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
-from .. import media, media_formats, site_files, website_pages
+from .. import errors, media, media_formats, site_files, website_pages
 from ..audiences import Audience
 from ..site_settings import Destination
 from . import astro_worker, site, site_package, site_source
@@ -32,6 +32,8 @@ class Artifact:
     package: bytes
     # Titles the profile holds that have no website page, for the review.
     unplaced: tuple[str, ...] = ()
+    # The website pages and captions the review showed, by document.
+    pages: dict[str, dict[str, object]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -90,6 +92,20 @@ def _from_documents(destination: Destination) -> _Inputs:
             "media": files,
         }
     return _Inputs(documents, list(pins.values()), pages, tuple(unplaced))
+
+
+def check_pages(artifact: Artifact, destination: Destination) -> None:
+    """Refuse a reviewed build once a page it shows was moved, removed or reworded.
+
+    A page added since is left for the next build.
+    """
+    if not artifact.pages:
+        return
+    current = _from_documents(destination).pages
+    if any(current.get(key) != page for key, page in artifact.pages.items()):
+        raise errors.Conflict(
+            "Website pages or captions changed after this build. Build and review again."
+        )
 
 
 def _inputs(root: Path, destination: Destination) -> _Inputs:
@@ -183,7 +199,7 @@ def build(
                 raise ValueError(
                     "The compressed build without pinned media exceeds 32 MiB."
                 )
-            return Artifact(commit, archive.getvalue(), inputs.unplaced)
+            return Artifact(commit, archive.getvalue(), inputs.unplaced, inputs.pages)
     except site.SiteRefused as exc:
         raise ValueError(str(exc)) from exc
     except OSError:

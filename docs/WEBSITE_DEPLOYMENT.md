@@ -309,6 +309,11 @@ profile that has a page path. The build stops if one is unreviewed, out of
 date or behind its translation source. The review lists documents without a
 page path, which the build leaves out.
 
+Page addresses, search descriptions and media captions are not part of a
+document's own review. Check them in the preview before you confirm. If one
+changes after the build, publishing stops and asks for a new build. A page
+added since then waits for the next one.
+
 `.mycelium/documents.json` then also holds `path`, `description`, `position`
 and `media` for each document. `media` maps each media ID placed in the body
 to its `asset`, a content-hashed file name in `src/assets/`, and the item's

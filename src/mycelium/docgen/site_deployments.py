@@ -278,6 +278,7 @@ def _prepare(
     ):
         raise ValueError("Use the configured website source for this destination.")
     if artifact:
+        site_astro.check_pages(artifact, d)
         package = artifact.package
     commit = artifact.commit if artifact else ""
     try:

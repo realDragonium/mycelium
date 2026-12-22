@@ -215,3 +215,40 @@ def test_a_newer_revision_after_review_blocks_publishing(client, library, templa
     result = client.post("/api/documentation/deployments/publish", params=params)
     assert result.status_code == 400
     assert not template[1]
+
+
+@pytest.mark.parametrize("change", ["remove", "move", "describe", "caption"])
+def test_a_changed_page_after_review_blocks_publishing(
+    client,  # noqa: F811
+    library,  # noqa: F811
+    template,
+    change,
+):
+    asset = _image()
+    document = _write(library, f"![Export](media:{asset})")
+    _place(document)
+    _save(_astro())
+    key, plan = _review(client)
+    if change == "remove":
+        _place(document, None, None, at=1)
+    elif change == "move":
+        _place(document, "data/download", at=1)
+    elif change == "describe":
+        _place(document, description="Something else", at=1)
+    else:
+        details = media.Details(alt_text="Export", locale="en", caption="New")
+        media.update(asset, details, actor="writer")
+    params = SELECTION | {"build_id": key, "digest": plan["digest"]}
+    result = client.post("/api/documentation/deployments/publish", params=params)
+    assert result.status_code in (400, 409)
+    assert not template[1]
+
+
+def test_a_page_added_after_review_waits_for_the_next_build(client, library, template):  # noqa: F811
+    _place(_write(library))
+    _save(_astro())
+    key, plan = _review(client)
+    _place(_write(library, slug="draft-guide"), "data/draft")
+    params = SELECTION | {"build_id": key, "digest": plan["digest"]}
+    result = client.post("/api/documentation/deployments/publish", params=params)
+    assert result.status_code == 200, result.text
