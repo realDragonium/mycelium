@@ -358,12 +358,14 @@ def test_several_websites_leave_addresses_to_a_person(client, library, template)
 
 
 @pytest.mark.parametrize("deleted", [(), ("data/export/index.html",)])
+@pytest.mark.parametrize("path", [None, "data/download"])
 def test_a_failed_upload_leaves_no_wrong_address(
     client,  # noqa: F811
     library,  # noqa: F811
     template,
     monkeypatch,
     deleted,
+    path,
 ):
     document = _write(library)
     kept = _write(library, slug="import")
@@ -371,7 +373,7 @@ def test_a_failed_upload_leaves_no_wrong_address(
     _place(kept, "data/import")
     _save(_astro())
     _publish(client)
-    server.set_website_page(document, None, None, None, 1)
+    _place(document, path, path and DESCRIPTION, at=1)
 
     def fail(*_, **__):
         raise site_publishers.PublisherError("Refused.", deleted=deleted)
@@ -382,7 +384,8 @@ def test_a_failed_upload_leaves_no_wrong_address(
     assert (_live(document) is None) == bool(deleted)
     assert _live(kept)
     _publish(client)
-    assert _live(document) is None
+    moved = path and (f"https://help.example/{path}/", 1)
+    assert _live(document) == moved
     assert _live(kept)
 
 
@@ -393,6 +396,22 @@ def test_a_page_in_another_language_is_not_the_document():
     files["nl-nl/data/export.html"] = b'<html dir="ltr" lang="nl">'
     (found,) = site_guides.locate(placed, files, "https://help.example/docs")
     assert found.url == "https://help.example/docs/nl-nl/data/export.html"
+    unmarked = {"data/export/index.html": b"<html>"}
+    assert site_guides.locate(placed, unmarked, "https://help.example") == []
+
+
+def test_only_a_whole_index_file_is_left_out_of_an_address():
+    placed = [
+        site_guides.Placed("a", "Reindex", "en", 1, "data/reindex"),
+        site_guides.Placed("b", "Export", "en", 1, "data/export"),
+    ]
+    page = b"<html lang=en>"
+    files = {"data/reindex.html": page, "data/export/index.html": page}
+    found = site_guides.locate(placed, files, "https://help.example")
+    assert [item.url.removeprefix("https://help.example") for item in found] == [
+        "/data/reindex.html",
+        "/data/export/",
+    ]
 
 
 def test_a_new_revision_counts_as_changed(client, library, template):  # noqa: F811

@@ -398,7 +398,7 @@ def _save_addresses(prepared: _Prepared) -> None:
 def _clear_addresses(prepared: _Prepared, deleted: Collection[str]) -> None:
     if prepared.guides and deleted:
         gone = site_guides.at_files(
-            _guides(prepared).removed, deleted, prepared.destination.public_url
+            _guides(prepared).rows, deleted, prepared.destination.public_url
         )
         site_guides.save_addresses(runtime.drafts_db(), [], gone)
 

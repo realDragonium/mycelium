@@ -20,6 +20,8 @@ from ..site_settings import Model
 
 _LANG = re.compile(rb"<html\b[^>]*?\blang\s*=\s*[\"']?([A-Za-z-]+)", re.IGNORECASE)
 
+_INDEX = re.compile(r"(?<![^/])index\.html$")
+
 
 @dataclass(frozen=True)
 class Placed:
@@ -61,7 +63,7 @@ class GuideChanges(Model):
 def _in_language(page: bytes, locale: str) -> bool:
     found = _LANG.search(page)
     language = locale.split("-")[0].lower()
-    return found is None or found[1].decode().split("-")[0].lower() == language
+    return found is not None and found[1].decode().split("-")[0].lower() == language
 
 
 def _file(files: Mapping[str, bytes], path: str, locale: str) -> str | None:
@@ -89,7 +91,7 @@ def locate(
             item.revision,
             item.path,
             name,
-            root + name.removesuffix("index.html"),
+            root + _INDEX.sub("", name),
         )
         for item, name in found
         if name is not None and shared[name] == 1
