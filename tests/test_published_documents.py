@@ -45,6 +45,7 @@ def article(
     audience=EXTERNAL,
     title="Export invoices",
     body="Download **invoices** as CSV.",
+    locale="en-GB",
     **fields,
 ):
     run = docs_store.create_run(conn, prompt="Guide", created_by=None)
@@ -67,7 +68,7 @@ def article(
         title=title,
         body=body,
         run_id=run,
-        locale="en-GB",
+        locale=locale,
         statement_ids=list(ids),
         cited_statements={key: store.get_statement(db, key)["text"] for key in ids},
         **fields,
@@ -222,17 +223,16 @@ def test_an_answer_links_the_guides_that_share_its_statements(db, drafts, monkey
         return doc
 
     english = publish("export", *provenance)
-    dutch = publish(
+    # The translation cites none of the answer's statements itself.
+    publish(
         "exporteren",
-        *provenance,
+        corpus.sso,
         title="Facturen exporteren",
         body="Download facturen als CSV.",
+        locale="nl-NL",
+        source_document_id=english,
+        source_revision=1,
     )
-    with drafts:
-        drafts.execute(
-            "UPDATE generated_documents SET group_id = ?, locale = 'nl-NL' WHERE id = ?",
-            (english, dutch),
-        )
     publish("staff", *provenance, audience=INTERNAL)
     publish("sign-in", corpus.sso)
     for slug in ("a", "b", "c"):
@@ -240,17 +240,14 @@ def test_an_answer_links_the_guides_that_share_its_statements(db, drafts, monkey
 
     def links(question, **options):
         guides = server.ask(question, **options)["published_documents"]
-        return [guide["url"].removeprefix(URL) for guide in guides]
+        return [(guide["url"].removeprefix(URL), guide["locale"]) for guide in guides]
 
-    assert links("How do I export invoices?") == ["export", "exporteren", "a", "b"]
-    assert links("Hoe kan ik facturen exporteren?", verbose=True) == [
-        "exporteren",
-        "export",
-        "a",
-        "b",
-    ]
+    en, nl = ("export", "en-GB"), ("exporteren", "nl-NL")
+    a, b, c = ((slug, "en-GB") for slug in ("a", "b", "c"))
+    assert links("How do I export invoices?") == [en, nl, a, b]
+    assert links("Hoe kan ik facturen exporteren?", verbose=True) == [nl, en, a, b]
     # Between guides sharing as many statements, the question's words decide.
-    assert links("guide c")[2:] == ["c", "a"]
+    assert links("guide c")[2:] == [c, a]
     result.provenance = []
     assert server.ask("CSV?") == compact
 
