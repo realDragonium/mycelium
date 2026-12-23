@@ -445,7 +445,10 @@ async function websiteDeployment() {
       if (outcome === 'expired') return route.fulfill({ status: 409, json: { detail: 'Build expired.' } });
       if (outcome === 'failed') return route.fulfill({ json: { ...build, stage: 'Build failed', error: 'Worker did not start in time.' } });
       return route.fulfill({ json: {
-        ...build, stage: 'Ready', plan: { ...plan, commit, digest: 'reviewed-site', pages: ['intro.html', 'index.html'], cache_paths: ['/index.html', '/'] },
+        ...build, stage: 'Ready', plan: { ...plan, commit, digest: 'reviewed-site', pages: ['intro.html', 'index.html'], cache_paths: ['/index.html', '/'],
+          guides: { new: [{ title: 'Introduction', locale: 'en-GB', url: 'https://docs.example.com/intro/', previous_url: '' }],
+            changed: [{ title: 'Exports', locale: 'nl-NL', url: 'https://docs.example.com/nl/exports/', previous_url: 'https://docs.example.com/nl/export/' }],
+            removed: [], same_text: 126, other_pages: ['index.html'], missing: ['Billing (nl-NL)'] } },
       } });
     }
     if (pathname.includes('/publish/')) {
@@ -747,6 +750,12 @@ async function websiteDeployment() {
   await button('Resume status checks').click();
   const preview = page.frameLocator('iframe[title="Website preview"]');
   await page.getByText('CloudFront paths to refresh (2)').waitFor();
+  await page.getByText('1 new · 1 changed', { exact: true }).waitFor();
+  await page.getByText('https://docs.example.com/intro/').waitFor();
+  await page.getByText(/Moved from https:\/\/docs\.example\.com\/nl\/export\//).waitFor();
+  await page.getByText(/126 more documents have the same text/).waitFor();
+  await page.getByText(/No page in the right language was found for: Billing \(nl-NL\)/).waitFor();
+  await page.getByText(/Files: 2 added · 1 updated · 1 removed/).waitFor();
   assert.equal(started(), 5);
   assert.equal(await button('Resume status checks').count(), 0);
   await preview.getByRole('heading', { name: 'index.html' }).waitFor();

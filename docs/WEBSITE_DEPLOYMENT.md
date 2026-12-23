@@ -246,7 +246,9 @@ and [CloudFront actions](https://docs.aws.amazon.com/service-authorization/lates
 5. Check the public URLs, languages, redirects, missing-page behavior, search,
    assets and video seeking. An upload receipt records the actor, time,
    public URL, release digest, site size and actual transfer. It does not assert that
-   the CDN has refreshed or that a document is live. Only after verification,
+   the CDN has refreshed. With [website pages](#website-pages) and one
+   destination for the profile, publishing has also
+   [saved the live addresses](#live-addresses). Otherwise, once verified,
    [record the deployed revisions](DOCUMENTATION_MODELS.md#external-publication-reports)
    for the canonical production site. Keep previews out of those reports.
 
@@ -303,6 +305,7 @@ agent call `set_website_page`:
 
 A path change moves every translation, and Mycelium adds no redirect for the
 old address. Add one in the website project when people may have the link.
+The review shows the old address next to the new one.
 
 **Build and review** takes the current revision of every document of the
 profile that has a page path. The build stops if one is unreviewed, out of
@@ -320,6 +323,31 @@ to its `asset`, a content-hashed file name in `src/assets/`, and the item's
 `caption`. The project's build script turns these into pages. It must replace
 every `media:` reference, because a private ID in the output stops the release.
 An optional `/src/assets/guide-*` ignore rule keeps local copies out of Git.
+
+### Live addresses
+
+When a writing profile has one website destination, the review lists new,
+changed and removed documents with their addresses, and counts documents whose
+page only changed around the same text. **Confirm publish** then saves each
+document's live URL and revision once the upload succeeds. It clears the
+address of a document whose page the release took down. Nobody has to
+[report them](DOCUMENTATION_MODELS.md#external-publication-reports).
+
+Mycelium finds a document's page in the build at its page path, as
+`<path>/index.html` or `<path>.html`. It looks in a folder named after the
+locale (`nl-NL`, `nl-nl`) or its language (`nl`) first, and then in the root.
+The page's `<html lang>` must match the document's language. The review names
+documents without such a page and saves no address for them. If one is live
+at another address, report it yourself.
+
+If no file changed but addresses still need saving, **Confirm publish** saves
+those without uploading anything.
+
+With several destinations for one profile, such as a preview and a production
+site, Mycelium cannot tell which address readers use. The review then lists
+files only, and you report the live addresses of the production site yourself.
+The same applies to projects with [pins](#document-and-media-pins), website
+ZIPs and the built-in renderer.
 
 ## Document and media pins
 

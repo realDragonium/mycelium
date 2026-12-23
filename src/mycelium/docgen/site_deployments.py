@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
 import threading
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 
@@ -16,12 +17,14 @@ from .. import (
     errors,
     prompt_store,
     quarantine,
+    runtime,
     site_settings,
     timestamps,
+    website_pages,
 )
 from ..audiences import Audience
 from ..site_settings import Destination, Model, Settings
-from . import site, site_astro, site_package
+from . import site, site_astro, site_guides, site_package
 from . import site_publishers as publishers
 
 # A single process owns an instance. Never hold a SQLite transaction across
@@ -80,6 +83,8 @@ class Plan(Release):
     needs_publish: bool
     # Documents of the profile this build leaves out: they have no website page.
     unplaced: list[str] = Field(default_factory=list)
+    # What changes for readers. Set when publishing also saves live addresses.
+    guides: site_guides.GuideChanges | None = None
 
 
 class Receipt(Release):
@@ -254,6 +259,7 @@ class _Prepared:
     last: Receipt | None
     inventory: _Inventory
     plan: Plan
+    guides: tuple[site_guides.Placed, ...] = ()
 
 
 def source(name: str, revision: int) -> tuple[Destination, Audience]:
@@ -330,7 +336,78 @@ def _prepare(
         full=full,
         selective=d.selective_invalidation,
     )
-    return _Prepared(d, target, key, files, hashes, last, inventory, plan)
+    return _Prepared(
+        d,
+        target,
+        key,
+        files,
+        hashes,
+        last,
+        inventory,
+        plan,
+        artifact.guides if artifact and _only_destination(d) else (),
+    )
+
+
+def _only_destination(d: Destination) -> bool:
+    """A profile on several sites has no single live address per document."""
+    settings = site_settings.read(prompt_store.connection())
+    return sum(other.profile == d.profile for other in settings.destinations) == 1
+
+
+@dataclass(frozen=True)
+class _Guides:
+    rows: list[sqlite3.Row]
+    located: list[site_guides.Located]
+    removed: list[sqlite3.Row]
+
+
+def _guides(prepared: _Prepared) -> _Guides:
+    url = prepared.destination.public_url
+    placed, others = website_pages.of_profile(
+        runtime.drafts_db(), prepared.destination.profile
+    )
+    rows = placed + others
+    located = site_guides.locate(prepared.guides, prepared.content, url)
+    removed = site_guides.withdrawn(
+        rows, located, prepared.content, prepared.inventory.active, url
+    )
+    return _Guides(rows, located, removed)
+
+
+def _guide_changes(prepared: _Prepared) -> site_guides.GuideChanges | None:
+    if not prepared.guides:
+        return None
+    guides, plan = _guides(prepared), prepared.plan
+    return site_guides.compare(
+        guides.rows,
+        prepared.guides,
+        guides.located,
+        guides.removed,
+        {*plan.additions, *plan.updates, *plan.removals},
+        prepared.destination.public_url,
+    )
+
+
+def _addresses_unsaved(prepared: _Prepared) -> bool:
+    if not prepared.guides:
+        return False
+    guides = _guides(prepared)
+    return site_guides.unsaved(guides.rows, guides.located, guides.removed)
+
+
+def _save_addresses(prepared: _Prepared) -> None:
+    if prepared.guides:
+        guides = _guides(prepared)
+        site_guides.save_addresses(runtime.drafts_db(), guides.located, guides.removed)
+
+
+def _clear_addresses(prepared: _Prepared, deleted: Collection[str]) -> None:
+    if prepared.guides and deleted:
+        gone = site_guides.at_files(
+            _guides(prepared).rows, deleted, prepared.destination.public_url
+        )
+        site_guides.save_addresses(runtime.drafts_db(), [], gone)
 
 
 def _changes(
@@ -394,7 +471,14 @@ def review_build(
 ) -> tuple[Plan, dict[str, bytes]]:
     with _exclusive():
         prepared = _prepare(name, revision, None, artifact, full)
-        plan = prepared.plan.model_copy(update={"unplaced": list(artifact.unplaced)})
+        plan = prepared.plan.model_copy(
+            update={
+                "unplaced": list(artifact.unplaced),
+                "guides": _guide_changes(prepared),
+                "needs_publish": prepared.plan.needs_publish
+                or _addresses_unsaved(prepared),
+            }
+        )
         return plan, prepared.content
 
 
@@ -418,6 +502,7 @@ def publish(
             )
         if not release.needs_publish:
             assert prepared.last is not None
+            _save_addresses(prepared)
             if progress is not None:
                 progress("No website changes to publish", 0, 0, 0, 0)
             return prepared.last
@@ -447,6 +532,8 @@ def publish(
                 **({"progress": progress} if progress is not None else {}),
             )
         except publishers.PublisherError as exc:
+            # A retry no longer knows these pages were part of this website.
+            _clear_addresses(prepared, exc.deleted)
             for path in exc.uploaded:
                 pending.active[path] = prepared.hashes[path]
                 pending.retired.pop(path, None)
@@ -454,6 +541,9 @@ def publish(
                 pending.active.pop(path, None)
             _record(prepared.key, prepared.last, pending)
             raise
+        # Before the receipt: if this fails, the release stays unfinished and
+        # publishing again saves the addresses.
+        _save_addresses(prepared)
         receipt = Receipt(
             digest=digest,
             files=release.files,

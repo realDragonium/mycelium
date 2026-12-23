@@ -1,0 +1,3 @@
+- [x] 1.1 Find each document's page in the built website
+- [x] 1.2 Save and clear live addresses when publishing
+- [x] 1.3 Show changes by document before confirming

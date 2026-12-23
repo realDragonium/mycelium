@@ -20,10 +20,14 @@ interface Release { digest: string; files: number; bytes: number; commit: string
 interface Receipt extends Release {
   published_at: string; published_by: string; public_url: string; uploaded: number | null; upload_bytes: number | null;
 }
+interface GuideChange { title: string; locale: string; url: string; previous_url: string }
+interface GuideChanges {
+  new: GuideChange[]; changed: GuideChange[]; removed: GuideChange[]; same_text: number; other_pages: string[]; missing: string[];
+}
 interface Plan extends Release {
   added: number; changed: number; removed: number; additions: string[]; updates: string[]; removals: string[]; pages: string[];
   upload_bytes: number; full: boolean; cache_paths: string[]; incomplete: boolean; needs_publish: boolean;
-  retained: Record<string, string>; unplaced?: string[];
+  retained: Record<string, string>; unplaced?: string[]; guides?: GuideChanges | null;
 }
 type JobKind = 'build' | 'publish';
 interface JobStatus {
@@ -408,12 +412,36 @@ function SitePreview({ buildId, pages }: { buildId: string; pages: string[] }) {
   );
 }
 
+const LONG_LIST = { maxHeight: '15rem', overflow: 'auto', overflowWrap: 'anywhere' } as const;
+
+function DocumentChanges({ guides }: { guides: GuideChanges }) {
+  const { same_text: same, other_pages: pages, missing } = guides;
+  const groups = ([['New', guides.new], ['Changed', guides.changed], ['Removed', guides.removed]] as const)
+    .filter(([, items]) => items.length > 0);
+  return <>
+    <p><strong>{groups.map(([label, items]) => `${items.length} ${label.toLowerCase()}`).join(' · ') || 'No new, changed or removed documents'}</strong></p>
+    {groups.map(([label, items]) => <details key={label} className="small" open={items.length <= 20}>
+      <summary>{label} ({items.length})</summary>
+      <ul style={LONG_LIST}>{items.map(item => <li key={item.url + item.locale}>
+        {item.title} <span className="muted">({item.locale})</span><br /><code>{item.url}</code>
+        {item.previous_url && <><br />Moved from <code>{item.previous_url}</code></>}
+      </li>)}</ul>
+    </details>)}
+    {same > 0 && <p className="small">{same} more {same === 1 ? 'document has' : 'documents have'} the same text. Only the page around it changed, such as the menu, design or a caption.</p>}
+    {!!pages.length && <details className="small"><summary>Other website pages that change ({pages.length})</summary>
+      <ul style={LONG_LIST}>{pages.map(path => <li key={path}><code>{path}</code></li>)}</ul></details>}
+    {!!missing.length && <Notice tone="warn">No page in the right language was found for: {missing.join(', ')}. Their live addresses will not be saved.</Notice>}
+    <p className="hint">Publishing also saves each document’s live address.</p>
+  </>;
+}
+
 function TransferSummary({ plan, destination }: { plan: Plan; destination: Destination }) {
   const uploads = plan.added + plan.changed;
   const retained = Object.entries(plan.retained);
   return <>
     {plan.incomplete && <Notice tone="warn">The previous publish did not finish. This plan includes the remaining work.</Notice>}
-    <p><strong>{plan.added} added · {plan.changed} updated · {plan.removed} removed</strong><br />
+    {plan.guides && <DocumentChanges guides={plan.guides} />}
+    <p><strong>{plan.guides && 'Files: '}{plan.added} added · {plan.changed} updated · {plan.removed} removed</strong><br />
       {plan.needs_publish && <>
         {plan.full ? 'Full upload' : 'Upload'} {size(uploads, plan.upload_bytes)} · {plan.files - uploads} reused<br />
       </>}
@@ -524,7 +552,9 @@ function PublishSite({ destination: d, revision, receipt, astroEnabled, disabled
         } else if ('receipt' in status && status.receipt) {
           onUpload();
           setFull(false);
-          setMessage('Publishing complete. Verify the public pages and media before recording publication.');
+          setMessage(plan?.guides ? 'Publishing complete. The live addresses are saved.'
+            : plan ? 'Publishing complete. Verify the public pages and media before recording publication.'
+            : 'Publishing complete. Check the public pages and media.');
         }
         return;
       }
