@@ -82,7 +82,8 @@ identifier, an error code or a quoted UI label, also run `grep_statements`.
 
 ## Share a documentation link
 
-Look for `published_documents` on the statements you read. To narrow by
+Look for `published_documents` on an `ask` answer or on the statements you
+read. An answer lists each guide in every live language. To narrow by
 language or find more matches, call `search_published_documents` with
 `statement_ids`, `locale` and the recipient's `audience` ID. You can also
 search by `query` using words from the question. Use statements as evidence.

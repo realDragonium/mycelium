@@ -111,13 +111,24 @@ def search_published_documents(
     }
 
 
+def _shareable() -> bool:
+    return (
+        not reading_evidence.get()
+        and audience_scope.active() is None
+        and drafts_store.is_configured()
+    )
+
+
+def guides_for_answer(question: str, statement_ids: list[str]) -> list[dict[str, Any]]:
+    """Live external guides citing the statements an Ask answer rests on."""
+    if not statement_ids or not _shareable():
+        return []
+    rows = published_documents.for_answer(drafts_db(), question, statement_ids)
+    return list(_links(rows).values())
+
+
 def attach_publications(statements: list[dict[str, Any]]) -> None:
-    if (
-        not statements
-        or reading_evidence.get()
-        or audience_scope.active() is not None
-        or not drafts_store.is_configured()
-    ):
+    if not statements or not _shareable():
         return
     rows = published_documents.citing(drafts_db(), {s["id"] for s in statements})
     if not rows:

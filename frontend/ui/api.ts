@@ -425,6 +425,10 @@ export const getActivity = (query: URLSearchParams) => getJSON<ActivityResponse>
 
 /* -------------------------------- Ask --------------------------------- */
 export type Confidence = 'high' | 'medium' | 'low';
+export interface GuideLink {
+  document_id: string; title: string; locale: string | null; url: string;
+  freshness: 'current' | 'out_of_date' | 'unknown'; translation_outdated: boolean;
+}
 export interface RawAnswered {
   outcome: 'answered';
   answer: string;
@@ -432,6 +436,7 @@ export interface RawAnswered {
   interpretation: { as_asked?: string; resolved_to?: string; reframed?: boolean; reframe_reason?: string };
   gaps: string[];
   provenance: string[];
+  published_documents?: GuideLink[];
   trace?: AskTrace;
 }
 export interface RawClarification {

@@ -101,10 +101,13 @@ async function focusedReads() {
   await page.route(url + '/ask', route => { asks++; return route.fulfill({ json: {
     outcome: 'answered', answer: 'Yes, invoices are included.', confidence: 'high',
     interpretation: { as_asked: 'Do exports include invoices?' }, provenance: [statement_id], gaps: [],
+    published_documents: [{ document_id: 'gdc_guide', title: 'Export invoices', locale: 'en-GB', url: 'https://help.example/exports/', freshness: 'out_of_date', translation_outdated: false }],
   } }); });
   await go('ask?q=Do+exports+include+invoices');
   await page.locator('.pv-title').filter({ hasText: /Workspace exports/ }).waitFor();
-  await page.locator('.prov-item').first().click();
+  const guide = page.getByRole('link', { name: /Export invoices.*may be out of date/ });
+  assert.equal(await guide.getAttribute('href'), 'https://help.example/exports/');
+  await page.locator('.prov-item').filter({ hasText: /Workspace exports/ }).click();
   await page.locator('.stmt-head').waitFor();
   await page.goBack();
   await page.locator('.pv-title').filter({ hasText: /Workspace exports/ }).waitFor();

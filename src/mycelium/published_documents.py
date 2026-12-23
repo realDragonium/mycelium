@@ -60,7 +60,7 @@ def reindex(conn: sqlite3.Connection, document_id: str | None = None) -> None:
 
 
 _LIVE = """
-    SELECT d.id, d.live_url, d.current_revision, r.revision, r.title, r.locale,
+    SELECT d.id, d.group_id, d.live_url, d.current_revision, r.revision, r.title, r.locale,
            r.source_revision IS NOT source.current_revision AS translation_outdated,
            json_extract(run.profile_snapshot, '$.audience.id') AS audience_id,
            json_extract(run.profile_snapshot, '$.audience.name') AS audience_name,
@@ -131,6 +131,46 @@ def search(
 
 
 LINK_LIMIT = 3
+
+
+def for_answer(
+    conn: sqlite3.Connection, question: str, ids: Iterable[str]
+) -> list[sqlite3.Row]:
+    """The guides sharing most statements with an answer, in every live language.
+
+    A guide's languages stay together, the one closest to the question's words
+    first, and count once toward `LINK_LIMIT`.
+    """
+    rows = conn.execute(
+        f"""
+        WITH live AS ({_LIVE}), cited AS (
+            SELECT document_id, count(*) AS matches FROM published_citations
+            WHERE statement_id IN (SELECT value FROM json_each(:ids))
+            GROUP BY document_id
+        ), worded AS (
+            SELECT document_id, sum(1 + 4 * in_title) AS score FROM published_terms
+            WHERE term IN (SELECT value FROM json_each(:terms))
+            GROUP BY document_id
+        )
+        SELECT p.*, ifnull(worded.score, 0) AS score
+        FROM live p JOIN cited ON cited.document_id = p.id
+        LEFT JOIN worded ON worded.document_id = p.id
+        WHERE p.scope = 'external'
+        ORDER BY cited.matches DESC, score DESC, p.title, p.id
+        """,
+        {
+            "ids": json.dumps(list(ids)),
+            "terms": json.dumps(sorted(_terms(question) - survey.STOPWORDS)),
+        },
+    ).fetchall()
+    guides: dict[str, list[sqlite3.Row]] = {}
+    for row in rows:
+        guides.setdefault(row["group_id"], []).append(row)
+    return [
+        row
+        for languages in list(guides.values())[:LINK_LIMIT]
+        for row in sorted(languages, key=lambda row: -row["score"])
+    ]
 
 
 def citing(conn: sqlite3.Connection, ids: Iterable[str]) -> list[sqlite3.Row]:

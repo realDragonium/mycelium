@@ -398,7 +398,8 @@ Check `freshness` (current, out_of_date or unknown) and
 include up to three matching external guides per statement in
 `published_documents`, without excerpts. When more match,
 `published_documents_truncated` gives the total. Use the statement ID and
-locale to narrow the search. These links are for readers. Model evidence
+locale to narrow the search. An `ask` answer lists the guides that share the
+most statements with it the same way. These links are for readers. Model evidence
 reads and audience-scoped tasks exclude them.
 
 ### Download as a website
