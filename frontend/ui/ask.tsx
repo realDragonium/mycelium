@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ReportGap } from './knowledge-gaps';
 import { I, useAskExternal } from './lib';
 import { canLeave, Link, useRouter } from './router';
-import { ask, postJSON, errorMessage, type AskEvent, type AskTrace, type Confidence, type RawAnswered, type RawClarification } from './api';
+import { ask, postJSON, errorMessage, type AskEvent, type AskTrace, type Confidence, type GuideLink, type RawAnswered, type RawClarification } from './api';
 import { titleOf, type Statement } from './data';
 import { dataOf, useAsync } from './use-async';
 
@@ -16,7 +16,7 @@ interface Answered {
   outcome: 'answered'; question: string; degraded: boolean;
   interpretation: { text: string; reframed: boolean; reframedNote: string };
   confidence: { level: Confidence; value: number; rationale: string };
-  answer: string[]; gaps: string[]; provenance: string[]; trace: TraceStep[];
+  answer: string[]; gaps: string[]; provenance: string[]; guides: GuideLink[]; trace: TraceStep[];
 }
 interface Clarification {
   outcome: 'needs_clarification'; question: string; clarifyingQuestion: string;
@@ -73,6 +73,7 @@ function adaptAnswered(raw: RawAnswered, question: string): Answered {
     },
     confidence: { level: raw.confidence, value: CONF_VALUE[raw.confidence], rationale: degraded ? `${base} The loop was force-finalised under load; treat this answer as provisional.` : base },
     answer: splitParas(raw.answer), gaps: raw.gaps, provenance: raw.provenance,
+    guides: raw.published_documents ?? [],
     trace: buildTrace(trace, raw.provenance),
   };
 }
@@ -138,6 +139,17 @@ function StatementRef({ id, index, citation }: { id: string; index: number; cita
   );
 }
 
+function GuideRef({ guide }: { guide: GuideLink }) {
+  const outdated = guide.freshness === 'out_of_date' || guide.translation_outdated;
+  return (
+    <a href={guide.url} target="_blank" rel="noopener noreferrer" className="prov-item">
+      <span className="pv-num">{guide.locale ?? '—'}</span>
+      <span className="pv-body"><span className="pv-title">{guide.title}</span><span className="pv-role">{guide.url}{outdated && ' · may be out of date'}</span></span>
+      <I.arrow className="pv-arrow" width="15" height="15" />
+    </a>
+  );
+}
+
 function AnsweredView({ r }: { r: Answered }) {
   const citations = useCitations(r);
   return (
@@ -153,6 +165,9 @@ function AnsweredView({ r }: { r: Answered }) {
       <div className="answer-prose">{r.answer.map((p, i) => <p key={i}>{p}</p>)}</div>
       <div className="conf-rationale"><b>Confidence: {r.confidence.level}.</b> {r.confidence.rationale}</div>
       <div className="ask-panels">
+        {r.guides.length > 0 && <Panel icon={<I.doc width="16" height="16" />} title="Published guides" cls="reveal-2">
+          {r.guides.map(guide => <GuideRef key={guide.document_id} guide={guide} />)}
+        </Panel>}
         <Panel icon={<I.interp width="16" height="16" />} title="Interpretation" cls="reveal-2">
           <div className="interp-text">
             {r.interpretation.text}

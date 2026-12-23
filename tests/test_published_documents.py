@@ -8,6 +8,7 @@ import pytest
 from docgen_corpus import EXTERNAL, INTERNAL, _corpus
 from docgen_corpus import db as db
 from mycelium import (
+    ask,
     audience_scope,
     docs_store,
     documentation_archive,
@@ -16,8 +17,10 @@ from mycelium import (
     server,
     store,
 )
+from mycelium.ask.schema import Interpretation
 from mycelium.ask.substrate import InProcessSubstrate
 from mycelium.server import search
+from settings_helpers import assume_configured_models
 
 URL = "https://help.example/"
 find = server.search_published_documents
@@ -42,6 +45,7 @@ def article(
     audience=EXTERNAL,
     title="Export invoices",
     body="Download **invoices** as CSV.",
+    locale="en-GB",
     **fields,
 ):
     run = docs_store.create_run(conn, prompt="Guide", created_by=None)
@@ -64,7 +68,7 @@ def article(
         title=title,
         body=body,
         run_id=run,
-        locale="en-GB",
+        locale=locale,
         statement_ids=list(ids),
         cited_statements={key: store.get_statement(db, key)["text"] for key in ids},
         **fields,
@@ -194,6 +198,58 @@ def test_statement_links_are_bounded_batched_and_never_used_as_evidence(
         with pytest.raises(PermissionError):
             find()
     assert server.get_statements([corpus.ready])["statements"][0] == first
+
+
+def test_an_answer_links_the_guides_that_share_its_statements(db, drafts, monkeypatch):
+    corpus = _corpus(db)
+    provenance = [corpus.ready, corpus.expired]
+    result = ask.Answered(
+        answer="Use CSV.",
+        confidence="high",
+        interpretation=Interpretation(
+            as_asked="CSV?", resolved_to="CSV?", reframed=False
+        ),
+        provenance=provenance,
+    )
+    assume_configured_models(monkeypatch)
+    monkeypatch.setenv("MYCELIUM_ASK_TRACE_LOG", "unused")
+    monkeypatch.setattr(ask, "run_ask", lambda question, *, config: result)
+    compact = {"outcome": "answered", "answer": "Use CSV.", "confidence": "high"}
+    assert server.ask("CSV?") == compact
+
+    def publish(slug, *ids, **fields):
+        doc = article(drafts, db, slug, *ids, **fields)
+        server.record_document_publication(doc, URL + slug, 1, 0)
+        return doc
+
+    english = publish("export", *provenance)
+    # The translation cites none of the answer's statements itself.
+    publish(
+        "exporteren",
+        corpus.sso,
+        title="Facturen exporteren",
+        body="Download facturen als CSV.",
+        locale="nl-NL",
+        source_document_id=english,
+        source_revision=1,
+    )
+    publish("staff", *provenance, audience=INTERNAL)
+    publish("sign-in", corpus.sso)
+    for slug in ("a", "b", "c"):
+        publish(slug, corpus.ready, title=f"Guide {slug}", body="Other.")
+
+    def links(question, **options):
+        guides = server.ask(question, **options)["published_documents"]
+        return [(guide["url"].removeprefix(URL), guide["locale"]) for guide in guides]
+
+    en, nl = ("export", "en-GB"), ("exporteren", "nl-NL")
+    a, b, c = ((slug, "en-GB") for slug in ("a", "b", "c"))
+    assert links("How do I export invoices?") == [en, nl, a, b]
+    assert links("Hoe kan ik facturen exporteren?", verbose=True) == [nl, en, a, b]
+    # Between guides sharing as many statements, the question's words decide.
+    assert links("guide c")[2:] == [c, a]
+    result.provenance = []
+    assert server.ask("CSV?") == compact
 
 
 def test_backfill_and_restore_rebuild_both_indexes(db, drafts, tmp_path):

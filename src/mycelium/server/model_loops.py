@@ -14,6 +14,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from ..runtime import context, db
 from .drafts import _auto_submit
+from .publications import guides_for_answer
 from .registry import tool
 
 if TYPE_CHECKING:
@@ -56,6 +57,10 @@ def ask(
     Important limitations remain in the answer text. Re-ask with the clarified
     question to resolve ambiguity.
 
+    An answer also has `published_documents` when live external guides cite
+    its statements: up to three guides, each in every live language. Share the
+    `url` in the reader's `locale`; check `audience` and `freshness` first.
+
     Set `verbose=True` for the full result: interpretation, gaps, provenance,
     and trace for answers; candidates, known_so_far, and trace for clarification.
     This affects response detail only, not retrieval or reasoning effort.
@@ -91,15 +96,15 @@ def ask(
             config, trace_log_path=str(context().data_dir / "ask_trace.jsonl")
         )
     result = run_ask(question, config=config)
-    if verbose:
-        return result.model_dump()
-    if result.outcome == "answered":
-        return {
-            "outcome": result.outcome,
-            "answer": result.answer,
-            "confidence": result.confidence,
-        }
-    return {"outcome": result.outcome, "question": result.question}
+    if result.outcome == "needs_clarification":
+        if verbose:
+            return result.model_dump()
+        return {"outcome": result.outcome, "question": result.question}
+    fields = None if verbose else {"outcome", "answer", "confidence"}
+    response = result.model_dump(include=fields)
+    if guides := guides_for_answer(question, result.provenance):
+        response["published_documents"] = guides
+    return response
 
 
 @tool(role="writer")

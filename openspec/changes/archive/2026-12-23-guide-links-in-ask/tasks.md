@@ -1,0 +1,3 @@
+- [x] 1.1 Rank live guides by the statements they share with an answer
+- [x] 1.2 Return them from `ask` over MCP and HTTP
+- [x] 1.3 Show them on the Ask screen

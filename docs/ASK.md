@@ -6,6 +6,14 @@ default over MCP and HTTP JSON/SSE:
 - Answer: `{"outcome":"answered","answer":"…","confidence":"medium"}`.
 - Clarification: `{"outcome":"needs_clarification","question":"…"}`.
 
+An answer, compact or full, also has `published_documents` when live guides for external
+audiences cite the statements the answer rests on: the three guides sharing the
+most statements, in every live language, with the language closest to the
+question first. Entries have the fields described in [Finding a guide to
+share](DOCUMENTATION_MODELS.md#finding-a-guide-to-share), without
+`description`. Code adds them after the run. The model never reads them, so
+they are not evidence and do not change the answer.
+
 Set `verbose: true` in the request arguments for the full result, including
 interpretation, gaps, provenance and trace, or clarification candidates and
 known_so_far. The web app's Ask screen requests this detailed result explicitly.
