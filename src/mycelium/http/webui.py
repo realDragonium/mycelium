@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter
-from fastapi.responses import RedirectResponse
+from fastapi.responses import PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.responses import Response
 from starlette.types import Scope
@@ -40,6 +40,12 @@ def _root_redirect() -> RedirectResponse:
     # the connect / setup page instead, which is public and tells them
     # how to authenticate and get a token.
     return RedirectResponse(url="/connect")
+
+
+@router.get("/robots.txt", include_in_schema=False)
+def _robots() -> PlainTextResponse:
+    """A Mycelium server is a private tool, so crawlers get none of it."""
+    return PlainTextResponse("User-agent: *\nDisallow: /\n")
 
 
 # The browser app is built from `frontend/` into `webui/`, which is committed so
