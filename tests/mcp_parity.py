@@ -312,6 +312,7 @@ ROUTES: dict[tuple[str, str], Parity] = {
     ("GET", "/"): _PAGE,
     ("GET", "/ui"): _PAGE,
     ("GET", "/connect"): _PAGE,
+    ("GET", "/robots.txt"): _PAGE,
     ("GET", "/cockpit"): _PAGE,
     ("GET", "/cockpit/{rest:path}"): _PAGE,
     # --- tool routes kept off MCP --------------------------------------------

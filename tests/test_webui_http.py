@@ -1,4 +1,5 @@
-"""/ui/ serves the committed frontend build, and the retired /cockpit redirects.
+"""/ui/ serves the committed frontend build, the retired /cockpit redirects, and
+robots.txt.
 
 The app loads its bundles from /ui/assets/ (see frontend/vite.config.ts), so
 the failure to guard is a page that is served while its bundles 404 — it loads
@@ -45,3 +46,12 @@ def test_cockpit_links_redirect_permanently_to_the_app(monkeypatch):
         response = client.get(path, follow_redirects=False)
         assert response.status_code == 301, path
         assert response.headers["location"] == "/ui/"
+
+
+def test_robots_txt_turns_every_crawler_away_without_a_login(monkeypatch):
+    monkeypatch.setenv("MYCELIUM_AUTH", "on")
+    monkeypatch.setenv("MYCELIUM_SESSION_SECRET", "test-secret")
+    response = TestClient(create_app()).get("/robots.txt", follow_redirects=False)
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/plain")
+    assert response.text == "User-agent: *\nDisallow: /\n"

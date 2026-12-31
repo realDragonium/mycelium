@@ -51,6 +51,7 @@ _AUTH_EXEMPT_PREFIXES = (
 _AUTH_EXEMPT_PATHS = {
     "/",
     "/connect",
+    "/robots.txt",
     "/api/server-info",
     # OAuth discovery + DCR + token exchange are unauthenticated by
     # design. /authorize is also exempt but redirects to /auth/login
